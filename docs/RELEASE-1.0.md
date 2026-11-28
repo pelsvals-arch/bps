@@ -36,7 +36,10 @@ PYTHONPATH=src .venv/bin/python -m pytest -q
 ## Known limitations
 
 - Metrics are honest but narrow: OOF Brier/calibration are measured; ROI and
-  CLV remain `n/a` without closing lines. Line-market predictions blend the
+  Brier are also reported from settled predictions when available, and CLV uses
+  closing lines. These are descriptive historical results, not out-of-sample
+  evidence or betting advice. Flat-stake ROI is skipped when decimal odds are
+  missing. Line-market predictions blend the
   fitted empirical/Markov score distribution with de-vigged bookmaker odds via
   the calibrated `alpha`; with no usable distribution they use market odds,
   with incomplete odds they use the score distribution alone, and a missing
