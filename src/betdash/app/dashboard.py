@@ -14,10 +14,10 @@ from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from betdash.backtest.engine import BacktestEngine
 from betdash.config import Settings
 from betdash.analytics import prediction_outcomes
 from betdash.analytics.forecast_quality import forecast_quality_report
+from betdash.analytics.settled_metrics import settled_prediction_report
 from betdash.db.repository import Repository
 from betdash.ingest.collector import Collector
 from betdash.live import fetch_live_events_cached
@@ -597,38 +597,16 @@ class StreamlitRuntime:
     def backtest_lab(self) -> dict[str, Any]:
         repo = self.repository
         if repo is None:
-            return {"report": None}
+            return {"report": None, "summary": {}, "n_events": 0, "n_results": 0, "paper_only": True}
         events = tennis_only(repo.events_for_resolution())
         results = repo.results()
-        # Minimal placeholder backtest using a dummy constant model over available data.
-        class _Const:
-            def fit(self, rows):
-                return self
-
-            def predict_prob(self, row):
-                return 0.5
-
-        report = None
-        if events and results:
-            try:
-                engine = BacktestEngine(repo, _Const())
-                starts = [e.start_at for e in events if e.start_at is not None]
-                if starts:
-                    start = min(starts)
-                    end = max(starts)
-                    if end <= start:
-                        from datetime import timedelta
-
-                        end = start + timedelta(days=1)
-                    report = engine.run(start, end)
-            except Exception:
-                report = None
+        result = settled_prediction_report(repo)
         return {
-            "report": report,
+            "report": result["report"],
+            "summary": {k: v for k, v in result.items() if k != "report"},
             "n_events": len(events),
             "n_results": len(results),
             "paper_only": True,
-            "placeholder": True,
         }
 
     def risk_panel(self) -> dict[str, Any]:
@@ -1006,12 +984,16 @@ class StreamlitRuntime:
 
     def _render_backtest_lab(self, st: Any, px: Any) -> None:
         st.header("Backtest lab")
-        st.caption("Paper-only placeholder/demo. No betting execution.")
+        st.caption(
+            "Metrics from settled predictions — historical, not an out-of-sample backtest. "
+            "No betting execution."
+        )
         data = self.backtest_lab()
         st.write({"n_events": data["n_events"], "n_results": data["n_results"], "paper_only": data.get("paper_only", True)})
+        st.write(data.get("summary", {}))
         report = data["report"]
         if report is None:
-            st.info("No backtest report available yet (need events and results).")
+            st.info("No settled predictions are available yet.")
             return
         preds = report.predictions
         st.write({"predictions": len(preds), "clv_sample_count": report.clv_sample_count})
