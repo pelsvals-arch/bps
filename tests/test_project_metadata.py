@@ -25,3 +25,12 @@ def test_release_version_is_1_0():
 
     assert 'version = "1.0.0"' in Path("pyproject.toml").read_text()
     assert __version__ == "1.0.0"
+
+
+def test_release_notes_describe_post_release_state():
+    text = Path("docs/RELEASE-1.0.md").read_text()
+
+    assert "point to a single root commit" not in text
+    assert "annotated tag `v1.0` still points to `4791dc2`" in text
+    assert "Local work after the release lives on `master` and `impl`" in text
+    assert "Backtest Lab" in text

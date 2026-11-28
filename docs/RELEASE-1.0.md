@@ -10,8 +10,8 @@ The first frozen release of the local, tennis-only betting research dashboard.
 - Walk-forward training with honest OOF calibration, Welo/player-history
   features, empirical and Markov score distributions, and an explicit
   `FEATURES_VERSION` gate for retraining.
-- Streamlit dashboard with market depth, accuracy and forecast-quality screens;
-  local tray controller for start/stop.
+- Streamlit dashboard with market depth, accuracy, forecast-quality and Backtest
+  Lab screens; local tray controller for start/stop.
 - Non-goals: pre-match tennis research only — no automated staking, no paid
   APIs, no commercial redistribution. Output is not financial advice.
 
@@ -65,9 +65,13 @@ change without notice — adapter health is recorded per source.
 ## History
 
 The 124 commits that led to this state are archived on the local branch
-`pre-1.0` and as `pre-1.0.bundle` in the repository root. The `impl` branch and
-annotated tag `v1.0` point to a single root commit containing the complete
-release tree. No remote was rewritten. Restore the archive with:
+`pre-1.0` and as `pre-1.0.bundle` in the repository root.
+The annotated tag `v1.0` still points to `4791dc2`, the frozen root commit
+containing the complete release tree.
+Local work after the release lives on `master` and `impl` and has not been
+pushed. It added score-engine wiring,
+settled-prediction metrics and Backtest Lab presentation. No remote was
+rewritten. Restore the archive with:
 
 ```bash
 git clone pre-1.0.bundle betdash-history
