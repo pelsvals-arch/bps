@@ -176,7 +176,10 @@ def market_probabilities_for_outcomes(
     set_index: int | None = None,
 ) -> dict[str, float]:
     """Resolve a distribution to bookmaker outcomes, dropping pushes."""
-    raw = market_probabilities(distribution, market, line, set_index=set_index)
+    key = canonical_tennis_market(market)
+    if line is None and key != "match_winner":
+        return {}
+    raw = market_probabilities(distribution, key, line, set_index=set_index)
     wanted = {str(outcome) for outcome in outcomes}
     selected = {key: float(value) for key, value in raw.items() if key in wanted}
     total = sum(selected.values())

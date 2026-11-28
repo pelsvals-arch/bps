@@ -65,8 +65,9 @@ MARKET_PRIOR_MAX_AGE_HOURS = 6
 MIN_EDGE_FOR_STAKE = 0.015
 TENNIS_MARKETS = frozenset({
     "match_winner", "total_points", "total_games", "spread",
-    "game_handicap", "set_handicap",
+    "game_handicap", "set_handicap", "set_game_handicap",
 })
+LINE_MARKETS = TENNIS_MARKETS - {"match_winner"}
 
 
 def real_market_blend_pairs(
@@ -613,10 +614,7 @@ class Trainer:
                 p1 = min(max(p1, 1e-6), 1 - 1e-6)
                 return {"p1": p1, "p2": 1 - p1}
             return {"p1": base, "p2": 1 - base}
-        if market in {
-            "total_points", "total_games", "spread", "game_handicap",
-            "set_handicap", "set_game_handicap",
-        }:
+        if market in LINE_MARKETS:
             keys = ["over", "under"] if market in {"total_points", "total_games"} else ["p1", "p2"]
             score_probs: dict[str, float] = {}
             if score_distribution:

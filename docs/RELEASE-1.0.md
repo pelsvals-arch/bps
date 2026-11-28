@@ -38,8 +38,11 @@ PYTHONPATH=src .venv/bin/python -m pytest -q
 - Metrics are honest but narrow: OOF Brier/calibration are measured; ROI and
   CLV remain `n/a` without closing lines. Line-market predictions blend the
   fitted empirical/Markov score distribution with de-vigged bookmaker odds via
-  the calibrated `alpha`; `match_winner` keeps using the calibrated model
-  probability.
+  the calibrated `alpha`; with no usable distribution they use market odds,
+  with incomplete odds they use the score distribution alone, and a missing
+  line falls back to market odds. `match_winner` keeps using the calibrated
+  model probability. `set_game_handicap` snapshots are priced from set 1 when
+  no set index is supplied.
 - `FEATURES_VERSION` is `baseline-v2`. A checkpoint with any other version is
   discarded on load (ratings and history reset, retraining from local results).
   Checkpoints live in the untracked `data/checkpoints/` directory.

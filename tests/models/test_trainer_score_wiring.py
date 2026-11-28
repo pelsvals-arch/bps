@@ -53,3 +53,20 @@ def test_match_winner_ignores_score_distribution():
         "match_winner", None, {}, 0.65, None, score_distribution=DIST
     )
     assert with_dist == base
+
+
+def test_market_probs_falls_back_when_line_is_missing():
+    got = t._market_probs(
+        "total_games", None, {"over": (2.0, None), "under": (2.0, None)},
+        0.6, None, score_distribution=DIST,
+    )
+    assert set(got) == {"over", "under"}
+    assert abs(sum(got.values()) - 1.0) < 1e-9
+
+
+def test_market_probs_prices_set_game_handicap():
+    got = t._market_probs(
+        "set_game_handicap", 1.5, {}, 0.6, None, score_distribution=DIST,
+    )
+    assert set(got) == {"p1", "p2"}
+    assert abs(sum(got.values()) - 1.0) < 1e-9

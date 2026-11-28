@@ -31,3 +31,9 @@ def test_helper_returns_empty_when_no_resolvable_mass():
     assert market_probabilities_for_outcomes(
         {((6, 6), (7, 5)): 1.0}, "set_total", 12.0, {"over", "under"}, set_index=9
     ) == {}
+
+
+def test_helper_returns_empty_for_missing_line():
+    assert market_probabilities_for_outcomes(
+        DIST, "total_games", None, {"over", "under"}
+    ) == {}
