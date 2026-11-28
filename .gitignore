@@ -1,0 +1,15 @@
+.superpowers/
+.worktrees/
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*code-dump*.txt
+betdash-project-code-for-review.txt
+src/*.egg-info/
+.firecrawl/
+/pre-1.0.bundle

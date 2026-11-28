@@ -1,0 +1,69 @@
+# BetDash 1.0
+
+The first frozen release of the local, tennis-only betting research dashboard.
+
+## Scope
+
+- Six public pre-match bookmaker adapters plus a live SofaScore scoreboard client.
+- Append-only SQLite snapshots as the source of truth; predictions, results and
+  score distributions are linked by participants and date.
+- Walk-forward training with honest OOF calibration, Welo/player-history
+  features, empirical and Markov score distributions, and an explicit
+  `FEATURES_VERSION` gate for retraining.
+- Streamlit dashboard with market depth, accuracy and forecast-quality screens;
+  local tray controller for start/stop.
+- Non-goals: pre-match tennis research only — no automated staking, no paid
+  APIs, no commercial redistribution. Output is not financial advice.
+
+## Running
+
+Python 3.12 is required (`>=3.12,<3.13`).
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+PYTHONPATH=src .venv/bin/python -m betdash.app --check
+PYTHONPATH=src .venv/bin/python -m streamlit run src/betdash/app/dashboard_page.py
+PYTHONPATH=src .venv/bin/python -m pytest -q
+```
+
+## Signals
+
+`betdash signals` and `python -m betdash.app signals` share one implementation.
+`edge_pct` is `(model_prob - 1 / odds) * 100`; candidates are deduplicated by
+(event, market, line, outcome) and keep the newest `observed_at` snapshot.
+
+## Known limitations
+
+- Metrics are honest but narrow: OOF Brier/calibration are measured; ROI and
+  CLV remain `n/a` without closing lines. Score-engine wiring into predictions
+  is not part of this release.
+- `FEATURES_VERSION` is `baseline-v2`. A checkpoint with any other version is
+  discarded on load (ratings and history reset, retraining from local results).
+  Checkpoints live in the untracked `data/checkpoints/` directory.
+- Dependencies have lower bounds only and there is no lock file; numpy, pandas
+  and scikit-learn versions can move research metrics. Markov sampling uses a
+  fixed seed (7); other estimators rely on library defaults.
+- The archive branch has no common ancestor with `v1.0` — it is read-only
+  archaeology, not a branch to merge.
+
+## Data terms
+
+Tennis archives from tennis-data.co.uk and the Jeff Sackmann archive are
+non-commercial with attribution; derived data stays local and is not
+redistributed. Bookmaker endpoints are undocumented research inputs and may
+change without notice — adapter health is recorded per source.
+
+## History
+
+The 124 commits that led to this state are archived on the local branch
+`pre-1.0` and as `pre-1.0.bundle` in the repository root. The `impl` branch and
+annotated tag `v1.0` point to a single root commit containing the complete
+release tree. No remote was rewritten. Restore the archive with:
+
+```bash
+git clone pre-1.0.bundle betdash-history
+```
+
+The bundle is ignored by git; keep a second copy on separate storage if the
+history matters long-term.

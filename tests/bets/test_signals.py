@@ -1,0 +1,68 @@
+import json
+
+from typer.testing import CliRunner
+
+from betdash.app.__main__ import app as app_module_app
+from betdash.bets.signals import list_signals
+from betdash.cli import app as console_app
+from betdash.db.repository import Repository
+
+
+ROWS = (
+    ("old-observed", "e1", "match_winner", "p1", 0.55, 2.0,
+     "2026-01-01T10:00:00+00:00", "2026-01-05T00:00:00+00:00"),
+    ("new-observed", "e2", "match_winner", "p2", 0.60, 2.0,
+     "2026-01-04T10:00:00+00:00", "2026-01-02T00:00:00+00:00"),
+)
+
+
+def _repo(tmp_path):
+    repo = Repository(str(tmp_path / "signals.sqlite"))
+    with repo.connection() as conn:
+        conn.executemany(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            ROWS,
+        )
+    return repo
+
+
+def test_list_signals_orders_by_observed_at_and_uses_probability_edge(tmp_path):
+    signals = list_signals(_repo(tmp_path))
+
+    assert [s["prediction_id"] for s in signals] == ["new-observed", "old-observed"]
+    assert signals[0]["edge_pct"] == 10.0
+    assert signals[1]["edge_pct"] == 5.0
+
+
+def test_list_signals_keeps_newest_observation_per_market_key(tmp_path):
+    repo = _repo(tmp_path)
+    with repo.connection() as conn:
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            ("stale-duplicate", "e2", "match_winner", "p2", 0.90, 2.0,
+             "2026-01-03T10:00:00+00:00", "2026-01-06T00:00:00+00:00"),
+        )
+
+    signals = list_signals(repo)
+
+    for_event = [s for s in signals if s["event"] == "e2"]
+    assert len(for_event) == 1
+    assert for_event[0]["prediction_id"] == "new-observed"
+
+
+def test_both_cli_entry_points_return_the_same_signals(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "signals.sqlite")
+    _repo(tmp_path)
+    monkeypatch.setenv("DB_PATH", db_path)
+    runner = CliRunner()
+
+    from_module = runner.invoke(app_module_app, ["signals"])
+    from_console = runner.invoke(console_app, ["signals"])
+
+    assert from_module.exit_code == 0, from_module.output
+    assert from_console.exit_code == 0, from_console.output
+    expected = list_signals(Repository(db_path))
+    assert json.loads(from_module.output) == expected
+    assert json.loads(from_console.output) == expected
