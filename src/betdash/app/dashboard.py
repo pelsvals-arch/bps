@@ -1001,19 +1001,40 @@ class StreamlitRuntime:
             st.warning(str(warning))
 
         st.metric("Settled predictions", settled_count)
+        sides_note = "All saved sides are counted, not a strategy; not a betting recommendation."
         if summary.get("roi") is not None:
-            st.metric("ROI (flat stake)", f"{float(summary['roi']) * 100:.1f}%")
+            st.metric(
+                "ROI (flat stake)",
+                f"{float(summary['roi']) * 100:.1f}%",
+                help=sides_note,
+            )
         if summary.get("brier") is not None:
             st.metric("Brier", f"{float(summary['brier']):.3f}")
         clv_samples = int(summary.get("clv_sample_count", 0) or 0)
         if clv_samples > 0 and summary.get("clv") is not None:
-            st.metric("CLV", f"{float(summary['clv']):.3f}")
+            st.metric(
+                "CLV",
+                f"{float(summary['clv']):.3f}",
+                help=f"Closing lines available for {clv_samples}/{settled_count} settled rows.",
+            )
         if summary.get("hit_rate") is not None:
-            st.metric("Settled hit rate", f"{float(summary['hit_rate']) * 100:.1f}%")
+            st.metric(
+                "Settled hit rate",
+                f"{float(summary['hit_rate']) * 100:.1f}%",
+                help=sides_note,
+            )
 
         report = data["report"]
         preds = report.predictions if report is not None else []
-        st.write({"predictions": len(preds), "clv_sample_count": report.clv_sample_count if report is not None else 0})
+        st.write(
+            {
+                "predictions": len(preds),
+                "clv_samples": f"{clv_samples}/{settled_count} settled rows",
+                "n_events": summary.get("n_events", 0),
+                "n_rows": summary.get("n_rows", settled_count),
+                "coverage_settled": summary.get("coverage_settled", 0.0),
+            }
+        )
         if preds:
             import pandas as pd
 

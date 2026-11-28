@@ -80,12 +80,15 @@ def test_known_metrics_come_from_settled_rows(tmp_path):
 
     report = settled_prediction_report(repo)
 
-    assert report["settled_count"] == 3
-    assert report["roi"] == pytest.approx(2 / 3)
-    assert report["brier"] == pytest.approx((0.25 + 0.25 + 0.16) / 3)
-    assert report["clv"] == pytest.approx(0.15)
-    assert report["clv_sample_count"] == 2
-    assert len(report["report"].predictions) == 3
+    assert report["settled_count"] == 1
+    assert report["n_rows"] == 3
+    assert report["n_events"] == 1
+    assert report["coverage_settled"] == pytest.approx(1.0)
+    assert report["roi"] == pytest.approx(2.0)
+    assert report["brier"] == pytest.approx(0.16)
+    assert report["clv"] == pytest.approx(0.2)
+    assert report["clv_sample_count"] == 1
+    assert len(report["report"].predictions) == 1
 
 
 def test_missing_odds_are_skipped(tmp_path):

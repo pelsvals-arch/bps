@@ -41,8 +41,15 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
 
     with repo.connection() as conn:
         rows = conn.execute(_QUERY).fetchall()
+        total_events = int(conn.execute("SELECT COUNT(*) FROM canonical_events").fetchone()[0])
 
+    n_rows = len(rows)
+    latest: dict[tuple[str, str, str], Any] = {}
     for row in rows:
+        key = (row["event_uid"], row["market"], row["outcome"])
+        latest[key] = row
+
+    for row in latest.values():
         odds = row["odds_decimal"]
         if odds is None or not isfinite(float(odds)):
             continue
@@ -77,10 +84,14 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
     )
     summary = metrics_all(report)
     summary["report"] = report
+    n_events = len({record.event_uid for record in records})
     summary["settled_count"] = len(records)
+    summary["n_events"] = n_events
+    summary["n_rows"] = n_rows
+    summary["coverage_settled"] = n_events / total_events if total_events else 0.0
     summary["source"] = "settled_predictions_not_oof"
     summary["note"] = (
-        "Historical settled predictions, not an out-of-sample backtest; "
-        "no betting recommendation."
+        "Historical settled predictions for all saved sides, not a strategy or "
+        "an out-of-sample backtest; no betting recommendation."
     )
     return summary

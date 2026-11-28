@@ -18,6 +18,7 @@ class _St:
         self.infos = []
         self.warnings = []
         self.metrics = []
+        self.metric_help = {}
         self.subheaders = []
         self.dataframes = []
         self.charts = []
@@ -39,6 +40,7 @@ class _St:
 
     def metric(self, label, value, *args, **kwargs):
         self.metrics.append((label, value))
+        self.metric_help[label] = kwargs
 
     def subheader(self, text, *args, **kwargs):
         self.subheaders.append(text)
@@ -168,6 +170,7 @@ def test_render_shows_metric_cards(monkeypatch):
         "roi": 0.25,
         "brier": 0.2,
         "clv": 0.1,
+        "clv_sample_count": 2,
         "hit_rate": 0.5,
     }
     monkeypatch.setattr(runtime, "backtest_lab", lambda: _data(summary))
@@ -177,6 +180,10 @@ def test_render_shows_metric_cards(monkeypatch):
     labels = [label for label, _ in st.metrics]
     assert "Settled predictions" in labels
     assert "ROI (flat stake)" in labels
+    help_text = " ".join(str(v) for v in st.metric_help.values())
+    assert "all saved sides" in help_text.lower()
+    assert "not a strategy" in help_text.lower()
+    assert any("2" in str(value) and "3" in str(value) for value in st.writes)
     assert all(value != summary for value in st.writes)
 
 
