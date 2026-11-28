@@ -1035,7 +1035,11 @@ class Trainer:
                 and (start_at - dt).total_seconds() <= MARKET_PRIOR_MAX_AGE_HOURS * 3600
             ]
             decision_at = max((_to_dt(getattr(s, "observed_at", None)) for s in snaps), default=None)
-            market_p1, market_coverage = self._market_p1_from_snapshots(snaps, start_at)
+            winner_snaps = [
+                s for s in snaps
+                if canonical_tennis_market(getattr(s, "market", "")) == "match_winner"
+            ]
+            market_p1, market_coverage = self._market_p1_from_snapshots(winner_snaps, start_at)
             grouped: dict[tuple[str, float | None], list[tuple[Any, float | None]]] = {}
             for snap in snaps:
                 market = canonical_tennis_market(snap.market)

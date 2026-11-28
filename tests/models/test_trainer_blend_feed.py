@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from betdash.config import Settings
-from betdash.db.repository import Repository, init_db
+from betdash.db.repository import Repository, Snapshot, init_db
 from betdash.models.baseline import EloRating, GlickoRating
 from betdash.models.trainer import Trainer
 from betdash.normalize.models import CanonicalEvent
@@ -44,3 +44,40 @@ def test_generate_predictions_passes_blend_distribution(tmp_path, monkeypatch):
         "run", None, {"tennis": EloRating()}, {"tennis": GlickoRating()}
     )
     assert seen.get("score_distribution") == DIST
+
+
+def test_generate_predictions_filters_winner_snaps_for_prior(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "feed.db"))
+    init_db(repo.path)
+    start_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    observed_at = datetime.now(timezone.utc)
+    repo.upsert_canonical_event(CanonicalEvent(
+        event_uid="feed-match", sport="tennis", league="ATP",
+        participant_ids=("p1", "p2"),
+        start_at=start_at,
+        mapping_confidence=1.0,
+    ))
+    snaps = [
+        Snapshot("feed-match", "a", "match_winner", "p1", 2.0, observed_at, "a-p1", "1"),
+        Snapshot("feed-match", "a", "match_winner", "p2", 2.0, observed_at, "a-p2", "1"),
+        Snapshot("feed-match", "b", "match_winner", "p1", 1.8, observed_at, "b-p1", "1"),
+        Snapshot("feed-match", "b", "match_winner", "p2", 2.2, observed_at, "b-p2", "1"),
+        Snapshot("feed-match", "a", "total_games", "over", 1.9, observed_at, "a-over", "1", line=2.5),
+        Snapshot("feed-match", "a", "total_games", "under", 1.9, observed_at, "a-under", "1", line=2.5),
+    ]
+    monkeypatch.setattr(repo, "last_snapshots", lambda event_uid: snaps)
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(trainer, "_score_distribution_rows", lambda *args, **kwargs: [])
+    seen = {}
+
+    def capture(passed_snaps, *args, **kwargs):
+        seen["snaps"] = passed_snaps
+        return 0.5, 2
+
+    monkeypatch.setattr(trainer, "_market_p1_from_snapshots", capture)
+    trainer._generate_predictions(
+        "run", None, {"tennis": EloRating()}, {"tennis": GlickoRating()}
+    )
+
+    assert seen["snaps"]
+    assert all(str(s.market) == "match_winner" for s in seen["snaps"])

@@ -13,35 +13,38 @@ from betdash.markets.de_vig import implied_probs
 def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]:
     """Return (consensus probability, coverage) for an outcome.
 
-    Each bookmaker is de-vigged separately. Only books with at least two
-    outcomes present are included. Coverage is the number of qualifying books.
-    When coverage < 2, returns ``(0.0, coverage)``.
+    Each bookmaker is de-vigged separately within one (market, line) group.
+    Only books with at least two outcomes present in that group are included.
+    Coverage is the number of qualifying books. When coverage < 2, returns
+    ``(0.0, coverage)``.
     """
-    by_book: dict[str, list[Snapshot]] = {}
+    by_market_line: dict[tuple[str, float | None], dict[str, list[Snapshot]]] = {}
     for snap in snapshots:
-        by_book.setdefault(snap.bookmaker, []).append(snap)
+        group = by_market_line.setdefault((snap.market, snap.line), {})
+        group.setdefault(snap.bookmaker, []).append(snap)
 
     probs: list[float] = []
     coverage = 0
-    for book_snaps in by_book.values():
-        # Latest snapshot per outcome for this bookmaker.
-        latest_by_outcome: dict[str, Snapshot] = {}
-        for snap in book_snaps:
-            prev = latest_by_outcome.get(snap.outcome)
-            if prev is None or snap.observed_at >= prev.observed_at:
-                latest_by_outcome[snap.outcome] = snap
+    for by_book in by_market_line.values():
+        for book_snaps in by_book.values():
+            # Latest snapshot per outcome for this bookmaker and market/line.
+            latest_by_outcome: dict[str, Snapshot] = {}
+            for snap in book_snaps:
+                prev = latest_by_outcome.get(snap.outcome)
+                if prev is None or snap.observed_at >= prev.observed_at:
+                    latest_by_outcome[snap.outcome] = snap
 
-        if len(latest_by_outcome) < 2:
-            continue
-        if outcome not in latest_by_outcome:
-            continue
+            if len(latest_by_outcome) < 2:
+                continue
+            if outcome not in latest_by_outcome:
+                continue
 
-        outcomes = list(latest_by_outcome.keys())
-        odds = [latest_by_outcome[o].odds_decimal for o in outcomes]
-        devigged = implied_probs(odds)
-        outcome_prob = devigged[outcomes.index(outcome)]
-        probs.append(outcome_prob)
-        coverage += 1
+            outcomes = list(latest_by_outcome.keys())
+            odds = [latest_by_outcome[o].odds_decimal for o in outcomes]
+            devigged = implied_probs(odds)
+            outcome_prob = devigged[outcomes.index(outcome)]
+            probs.append(outcome_prob)
+            coverage += 1
 
     if coverage < 2:
         return 0.0, coverage

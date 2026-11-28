@@ -10,7 +10,7 @@ from betdash.markets.de_vig import implied_probs
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
 
 
-def make_snapshot(bookmaker: str, outcome: str, odds_decimal: float, *, market: str = "match_winner", event_uid: str = "e1") -> Snapshot:
+def make_snapshot(bookmaker: str, outcome: str, odds_decimal: float, *, market: str = "match_winner", event_uid: str = "e1", line: float | None = None) -> Snapshot:
     return Snapshot(
         event_uid=event_uid,
         bookmaker=bookmaker,
@@ -20,6 +20,7 @@ def make_snapshot(bookmaker: str, outcome: str, odds_decimal: float, *, market: 
         observed_at=NOW,
         source_event_id=f"{bookmaker}-{outcome}",
         adapter_version="1",
+        line=line,
     )
 
 
@@ -84,6 +85,24 @@ def test_consensus_excludes_book_missing_target_outcome():
     prob, coverage = consensus_prob(snaps, "p1")
     assert coverage == 2
     assert 0.0 < prob < 1.0
+
+
+def test_consensus_isolates_markets_and_lines():
+    snaps = [
+        make_snapshot("a", "p1", 2.0),
+        make_snapshot("a", "p2", 2.0),
+        make_snapshot("b", "p1", 1.8),
+        make_snapshot("b", "p2", 2.2),
+        make_snapshot("a", "over", 1.9, market="total_games", line=2.5),
+        make_snapshot("a", "under", 1.9, market="total_games", line=2.5),
+        make_snapshot("b", "over", 1.9, market="total_games", line=3.5),
+        make_snapshot("b", "under", 1.9, market="total_games", line=3.5),
+    ]
+
+    prob, coverage = consensus_prob(snaps, "p1")
+
+    assert coverage == 2
+    assert abs(prob - 0.525) < 1e-9
 
 
 def test_best_price_returns_maximum_or_none():
