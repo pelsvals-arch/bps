@@ -188,6 +188,40 @@ def test_render_shows_metric_cards(monkeypatch):
     assert all(value != summary for value in st.writes)
 
 
+def test_render_hides_roi_when_no_priced_rows(monkeypatch):
+    st = _St()
+    runtime = object.__new__(dashboard.StreamlitRuntime)
+    runtime.repository = _Repo()
+    monkeypatch.setattr(
+        runtime,
+        "backtest_lab",
+        lambda: _data({"settled_count": 2, "roi": None, "priced_count": 0}),
+    )
+
+    runtime._render_backtest_lab(st, px=None)
+
+    assert all(label != "All-sides P&L (descriptive)" for label, _ in st.metrics)
+
+
+def test_render_does_not_invent_odds(monkeypatch):
+    st = _St()
+    runtime = object.__new__(dashboard.StreamlitRuntime)
+    runtime.repository = _Repo()
+    pred = SimpleNamespace(
+        event_uid="e1", market="match_winner", outcome="p1",
+        odds_decimal=None, model_prob=0.4, actual=0, clv=None,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "backtest_lab",
+        lambda: _data({"settled_count": 1}, preds=[pred]),
+    )
+
+    runtime._render_backtest_lab(st, px=None)
+
+    assert 1.0 not in st.dataframes[0]["odds_decimal"].tolist()
+
+
 def test_render_keeps_prediction_table(monkeypatch):
     st = _St()
     runtime = object.__new__(dashboard.StreamlitRuntime)

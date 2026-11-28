@@ -61,7 +61,7 @@ def test_empty_database_returns_guarded_report(tmp_path):
     report = settled_prediction_report(repo)
 
     assert report["settled_count"] == 0
-    assert report["roi"] == 0.0
+    assert report["roi"] is None
     assert report["edge_report_allowed"] is False
     assert "edge_warning" in report
     assert report["source"] == "settled_predictions_not_oof"
@@ -125,6 +125,48 @@ def test_missing_odds_keep_accuracy_rows_but_not_roi(tmp_path):
     assert report["clv_sample_count"] == 2
     assert report["roi"] == pytest.approx(1.0)
     assert report["priced_count"] == 1
+
+
+def test_unpriced_rows_keep_unknown_odds_and_undefined_roi(tmp_path):
+    repo = _seed(tmp_path / "unpriced.db", [(None, 0.4, 0, 0.2)])
+
+    report = settled_prediction_report(repo)
+
+    assert report["settled_count"] == 1
+    assert report["priced_count"] == 0
+    assert report["roi"] is None
+    assert report["report"].predictions[0].odds_decimal is None
+    assert report["brier"] == pytest.approx(0.16)
+
+
+def test_edge_guard_uses_priced_count(tmp_path):
+    db_path = tmp_path / "priced-guard.db"
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
+        ("e1", "tennis", "ATP", '["name:A","name:B"]', NOW, 1.0),
+    )
+    for index in range(31):
+        prediction_id = f"p{index}"
+        odds = 2.0 if index == 0 else None
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,event_start_at) VALUES(?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", f"m{index}", "p1", 0.5, odds, NOW, NOW),
+        )
+        conn.execute(
+            "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,actual,brier,log_loss,clv,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", f"m{index}", "p1", 0.5, odds, 1, 0.0, 0.0, None, NOW),
+        )
+    conn.commit()
+    conn.close()
+
+    report = settled_prediction_report(repo)
+
+    assert report["sample_count"] == 31
+    assert report["priced_count"] == 1
+    assert report["edge_report_allowed"] is False
+    assert "edge_warning" in report
 
 
 def test_small_sample_guard_is_exposed(tmp_path):

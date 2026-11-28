@@ -1054,11 +1054,14 @@ class Trainer:
             by_market: dict[tuple[str, float | None], dict[str, tuple[float, str | None]]] = {}
             for (market, _), entries in grouped.items():
                 handicap = market in {"game_handicap", "set_handicap", "set_game_handicap"}
+                lines = [line for _, line in entries if line is not None]
                 p1_lines = [line for snap, line in entries if snap.outcome == "p1" and line is not None]
                 if handicap and p1_lines:
                     line = p1_lines[0]
-                elif handicap and entries and entries[0][1] is not None:
-                    line = -entries[0][1]
+                elif handicap and lines:
+                    line = -lines[0]
+                elif market in LINE_MARKETS and lines:
+                    line = lines[0]
                 else:
                     line = None
                 slot: dict[str, tuple[float, str | None]] = {}

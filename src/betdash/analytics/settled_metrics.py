@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from math import isfinite
 from typing import Any
 
 from betdash.backtest.engine import BacktestReport, PredictionRecord
-from betdash.backtest.metrics import all as metrics_all
+from betdash.backtest.metrics import MIN_EDGE_SAMPLES, all as metrics_all
 
 _QUERY = """
 SELECT po.prediction_id, po.event_uid, po.market, po.outcome, po.model_prob,
@@ -38,6 +39,7 @@ def _parse_dt(value: Any) -> datetime | None:
 def settled_prediction_report(repo: Any) -> dict[str, Any]:
     """Build a BacktestReport from settled prediction_outcomes rows."""
     records: list[PredictionRecord] = []
+    priced_records: list[PredictionRecord] = []
     clv_sample_count = 0
 
     with repo.connection() as conn:
@@ -65,7 +67,6 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
         if previous is None or recency(row) >= recency(previous):
             latest[key] = row
 
-    priced_records: list[PredictionRecord] = []
     for row in latest.values():
         observed_at = _parse_dt(row["observed_at"])
         event_start_at = _parse_dt(row["event_start_at"])
@@ -82,7 +83,7 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
             event_uid=row["event_uid"],
             market=row["market"],
             outcome=row["outcome"],
-            odds_decimal=float(odds) if priced else 1.0,
+            odds_decimal=float(odds) if priced else None,
             model_prob=float(row["model_prob"]),
             observed_at=observed_at,
             event_start_at=event_start_at,
@@ -99,7 +100,17 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
         clv_sample_count=clv_sample_count,
         signals=[],
     )
-    summary = metrics_all(report)
+    metric_records = [
+        replace(record, odds_decimal=1.0 if record.odds_decimal is None else record.odds_decimal)
+        for record in records
+    ]
+    summary = metrics_all(
+        BacktestReport(
+            predictions=metric_records,
+            clv_sample_count=clv_sample_count,
+            signals=[],
+        )
+    )
     priced_summary = metrics_all(
         BacktestReport(
             predictions=priced_records,
@@ -109,6 +120,16 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
     )
     for key in ("roi", "max_drawdown", "profit_by_market", "profit_by_league"):
         summary[key] = priced_summary[key]
+    if not priced_records:
+        summary["roi"] = None
+    edge_ok = len(priced_records) >= MIN_EDGE_SAMPLES
+    summary["edge_report_allowed"] = edge_ok
+    if edge_ok:
+        summary.pop("edge_warning", None)
+    else:
+        summary["edge_warning"] = (
+            f"minimum sample guard: need >= {MIN_EDGE_SAMPLES} priced settled rows"
+        )
     summary["priced_count"] = len(priced_records)
     summary["report"] = report
     n_events = len({record.event_uid for record in records})
@@ -119,6 +140,7 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
     summary["source"] = "settled_predictions_not_oof"
     summary["note"] = (
         "Historical settled predictions for all saved sides, not a strategy or "
-        "an out-of-sample backtest; no betting recommendation."
+        "an out-of-sample backtest; P&L uses only rows with decimal odds, "
+        "accuracy metrics keep every settled row; no betting recommendation."
     )
     return summary
