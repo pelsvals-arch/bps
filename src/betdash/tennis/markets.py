@@ -1,7 +1,7 @@
 """Resolve tennis markets from a distribution of set-score atoms."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 
 from betdash.tennis.score import TennisScore, is_match_tiebreak, is_set_finished
@@ -166,6 +166,23 @@ def market_probabilities(
         outcome = _resolve_outcome(market, line, _atom_score(atom), set_index)
         result[outcome] += float(probability)
     return result
+
+
+def market_probabilities_for_outcomes(
+    distribution: Mapping[ScoreAtom, float],
+    market: str,
+    line: float | None,
+    outcomes: Collection[str],
+    set_index: int | None = None,
+) -> dict[str, float]:
+    """Resolve a distribution to bookmaker outcomes, dropping pushes."""
+    raw = market_probabilities(distribution, market, line, set_index=set_index)
+    wanted = {str(outcome) for outcome in outcomes}
+    selected = {key: float(value) for key, value in raw.items() if key in wanted}
+    total = sum(selected.values())
+    if total <= 0:
+        return {}
+    return {key: value / total for key, value in selected.items()}
 
 
 def resolve_tennis_market(
