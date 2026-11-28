@@ -105,6 +105,22 @@ def test_consensus_isolates_markets_and_lines():
     assert abs(prob - 0.525) < 1e-9
 
 
+def test_consensus_ignores_shared_outcome_labels_in_other_markets():
+    snaps = [
+        make_snapshot("a", "p1", 2.0),
+        make_snapshot("a", "p2", 2.0),
+        make_snapshot("b", "p1", 1.8),
+        make_snapshot("b", "p2", 2.2),
+        make_snapshot("a", "p1", 1.5, market="game_handicap", line=-1.5),
+        make_snapshot("a", "p2", 2.5, market="game_handicap", line=-1.5),
+        make_snapshot("b", "p1", 1.5, market="game_handicap", line=-1.5),
+        make_snapshot("b", "p2", 2.5, market="game_handicap", line=-1.5),
+    ]
+    prob, coverage = consensus_prob(snaps, "p1")
+    assert coverage == 2
+    assert abs(prob - 0.525) < 1e-9
+
+
 def test_best_price_returns_maximum_or_none():
     snaps = [
         make_snapshot("a", "p1", 2.0),

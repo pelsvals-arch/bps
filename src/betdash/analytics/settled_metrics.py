@@ -12,12 +12,13 @@ from betdash.backtest.metrics import all as metrics_all
 _QUERY = """
 SELECT po.prediction_id, po.event_uid, po.market, po.outcome, po.model_prob,
        po.odds_decimal, po.actual, po.clv,
-       p.observed_at, COALESCE(p.event_start_at, c.start_at) AS event_start_at,
+       p.observed_at, po.settled_at, p.line,
+       COALESCE(p.event_start_at, c.start_at) AS event_start_at,
        c.league
 FROM prediction_outcomes po
 JOIN predictions p ON p.prediction_id = po.prediction_id
 LEFT JOIN canonical_events c ON c.event_uid = po.event_uid
-ORDER BY po.event_uid, po.prediction_id
+ORDER BY po.event_uid, p.observed_at, po.settled_at, po.prediction_id
 """
 
 
@@ -44,10 +45,19 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
         total_events = int(conn.execute("SELECT COUNT(*) FROM canonical_events").fetchone()[0])
 
     n_rows = len(rows)
-    latest: dict[tuple[str, str, str], Any] = {}
+
+    def recency(row: Any) -> tuple[datetime, str]:
+        moment = _parse_dt(row["settled_at"]) or _parse_dt(row["observed_at"])
+        if moment is None:
+            moment = datetime.min.replace(tzinfo=timezone.utc)
+        return moment, str(row["prediction_id"])
+
+    latest: dict[tuple[str, str, str, Any], Any] = {}
     for row in rows:
-        key = (row["event_uid"], row["market"], row["outcome"])
-        latest[key] = row
+        key = (row["event_uid"], row["market"], row["outcome"], row["line"])
+        previous = latest.get(key)
+        if previous is None or recency(row) >= recency(previous):
+            latest[key] = row
 
     for row in latest.values():
         odds = row["odds_decimal"]

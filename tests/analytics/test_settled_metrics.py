@@ -108,3 +108,34 @@ def test_small_sample_guard_is_exposed(tmp_path):
     assert report["sample_count"] == 1
     assert report["edge_report_allowed"] is False
     assert "edge_warning" in report
+
+
+def test_latest_duplicate_uses_timestamp_not_prediction_id(tmp_path):
+    db_path = tmp_path / "uuid.db"
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
+        ("e1", "tennis", "ATP", '["name:A","name:B"]', NOW, 1.0),
+    )
+    rows = [
+        ("zzzz", "2026-11-28T10:00:00+00:00", 2.0, 0.5, 1, 0.1),
+        ("aaaa", "2026-11-28T11:00:00+00:00", 3.0, 0.6, 1, 0.2),
+    ]
+    for prediction_id, observed, odds, prob, actual, clv in rows:
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,event_start_at) VALUES(?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", "match_winner", "p1", prob, odds, observed, NOW),
+        )
+        conn.execute(
+            "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,actual,brier,log_loss,clv,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", "match_winner", "p1", prob, odds, actual, 0.0, 0.0, clv, observed),
+        )
+    conn.commit()
+    conn.close()
+
+    report = settled_prediction_report(repo)
+
+    assert report["settled_count"] == 1
+    assert report["roi"] == pytest.approx(2.0)
+    assert report["clv"] == pytest.approx(0.2)

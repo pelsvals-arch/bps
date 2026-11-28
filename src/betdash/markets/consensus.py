@@ -15,7 +15,9 @@ def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]
 
     Each bookmaker is de-vigged separately within one (market, line) group.
     Only books with at least two outcomes present in that group are included.
-    Coverage is the number of qualifying books. When coverage < 2, returns
+    Coverage is the number of qualifying books. If several groups contain the
+    outcome, the first qualifying group in input order is used; callers should
+    pass snapshots for one market/line. When coverage < 2, returns
     ``(0.0, coverage)``.
     """
     by_market_line: dict[tuple[str, float | None], dict[str, list[Snapshot]]] = {}
@@ -25,7 +27,10 @@ def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]
 
     probs: list[float] = []
     coverage = 0
+    best_coverage = 0
     for by_book in by_market_line.values():
+        group_probs: list[float] = []
+        group_coverage = 0
         for book_snaps in by_book.values():
             # Latest snapshot per outcome for this bookmaker and market/line.
             latest_by_outcome: dict[str, Snapshot] = {}
@@ -43,11 +48,17 @@ def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]
             odds = [latest_by_outcome[o].odds_decimal for o in outcomes]
             devigged = implied_probs(odds)
             outcome_prob = devigged[outcomes.index(outcome)]
-            probs.append(outcome_prob)
-            coverage += 1
+            group_probs.append(outcome_prob)
+            group_coverage += 1
+
+        best_coverage = max(best_coverage, group_coverage)
+        if group_coverage >= 2:
+            probs = group_probs
+            coverage = group_coverage
+            break
 
     if coverage < 2:
-        return 0.0, coverage
+        return 0.0, max(coverage, best_coverage)
     return sum(probs) / len(probs), coverage
 
 
