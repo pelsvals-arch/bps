@@ -42,8 +42,10 @@ PYTHONPATH=src .venv/bin/python -m pytest -q
   missing. Line-market predictions blend the
   fitted empirical/Markov score distribution with de-vigged bookmaker odds via
   the calibrated `alpha`; with no usable distribution they use market odds,
-  with incomplete odds they use the score distribution alone, and a missing
-  line falls back to market odds. `match_winner` keeps using the calibrated
+  with incomplete odds they use the score distribution alone. Line markets
+  with no resolvable line are skipped; when no score distribution is available
+  handicap predictions fall back to pure de-vigged market odds without the
+  removed 0.15 edge heuristic. `match_winner` keeps using the calibrated
   model probability. `set_game_handicap` snapshots are priced from set 1 when
   no set index is supplied.
 - `FEATURES_VERSION` is `baseline-v2`. A checkpoint with any other version is

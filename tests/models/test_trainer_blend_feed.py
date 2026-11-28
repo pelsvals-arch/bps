@@ -81,3 +81,30 @@ def test_generate_predictions_filters_winner_snaps_for_prior(tmp_path, monkeypat
 
     assert seen["snaps"]
     assert all(str(s.market) == "match_winner" for s in seen["snaps"])
+
+
+def test_generate_predictions_skips_handicap_without_line(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "feed.db"))
+    init_db(repo.path)
+    start_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    observed_at = datetime.now(timezone.utc)
+    repo.upsert_canonical_event(CanonicalEvent(
+        event_uid="feed-match", sport="tennis", league="ATP",
+        participant_ids=("p1", "p2"),
+        start_at=start_at,
+        mapping_confidence=1.0,
+    ))
+    snaps = [
+        Snapshot("feed-match", "a", "match_winner", "p1", 2.0, observed_at, "a-p1", "1"),
+        Snapshot("feed-match", "a", "match_winner", "p2", 2.0, observed_at, "a-p2", "1"),
+        Snapshot("feed-match", "a", "game_handicap", "p1", 2.0, observed_at, "a-hcp", "1", line=None),
+    ]
+    monkeypatch.setattr(repo, "last_snapshots", lambda event_uid: snaps)
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(trainer, "_score_distribution_rows", lambda *args, **kwargs: [])
+
+    preds = trainer._generate_predictions(
+        "run", None, {"tennis": EloRating()}, {"tennis": GlickoRating()}
+    )
+
+    assert not any(str(p["market"]) == "game_handicap" for p in preds)

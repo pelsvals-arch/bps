@@ -1073,6 +1073,8 @@ class Trainer:
                 ("match_winner", None), by_market.get(("match_winner", None), {})
             )
             for (market, line), outcomes in by_market.items():
+                if market in LINE_MARKETS and line is None:
+                    continue
                 market_probs = self._market_probs(
                     market, line, outcomes, p1_prob, model,
                     alpha=alpha,
