@@ -989,14 +989,30 @@ class StreamlitRuntime:
             "No betting execution."
         )
         data = self.backtest_lab()
+        summary = data.get("summary", {})
         st.write({"n_events": data["n_events"], "n_results": data["n_results"], "paper_only": data.get("paper_only", True)})
-        st.write(data.get("summary", {}))
-        report = data["report"]
-        if report is None:
+
+        settled_count = int(summary.get("settled_count", 0) or 0)
+        if settled_count == 0:
             st.info("No settled predictions are available yet.")
             return
-        preds = report.predictions
-        st.write({"predictions": len(preds), "clv_sample_count": report.clv_sample_count})
+        warning = summary.get("edge_warning")
+        if warning:
+            st.warning(str(warning))
+
+        st.metric("Settled predictions", settled_count)
+        if summary.get("roi") is not None:
+            st.metric("ROI (flat stake)", f"{float(summary['roi']) * 100:.1f}%")
+        if summary.get("brier") is not None:
+            st.metric("Brier", f"{float(summary['brier']):.3f}")
+        if summary.get("clv") is not None:
+            st.metric("CLV", f"{float(summary['clv']):.3f}")
+        if summary.get("hit_rate") is not None:
+            st.metric("Settled hit rate", f"{float(summary['hit_rate']) * 100:.1f}%")
+
+        report = data["report"]
+        preds = report.predictions if report is not None else []
+        st.write({"predictions": len(preds), "clv_sample_count": report.clv_sample_count if report is not None else 0})
         if preds:
             import pandas as pd
 
