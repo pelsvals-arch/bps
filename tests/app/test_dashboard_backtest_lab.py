@@ -179,7 +179,8 @@ def test_render_shows_metric_cards(monkeypatch):
 
     labels = [label for label, _ in st.metrics]
     assert "Settled predictions" in labels
-    assert "ROI (flat stake)" in labels
+    assert "All-sides P&L (descriptive)" in labels
+    assert "Paired-outcome rate" in labels
     help_text = " ".join(str(v) for v in st.metric_help.values())
     assert "all saved sides" in help_text.lower()
     assert "not a strategy" in help_text.lower()
@@ -212,3 +213,31 @@ def test_render_keeps_prediction_table(monkeypatch):
     assert len(st.dataframes) == 1
     assert len(st.charts) == 1
     assert len(px.histograms) == 1
+
+
+def test_render_uses_descriptive_all_sides_labels(monkeypatch):
+    st = _St()
+    runtime = object.__new__(dashboard.StreamlitRuntime)
+    runtime.repository = _Repo()
+    monkeypatch.setattr(
+        runtime,
+        "backtest_lab",
+        lambda: _data(
+            {
+                "settled_count": 2,
+                "roi": -0.05,
+                "brier": 0.25,
+                "hit_rate": 0.5,
+                "clv": 0.0,
+                "clv_sample_count": 0,
+            }
+        ),
+    )
+
+    runtime._render_backtest_lab(st, px=None)
+
+    labels = [label for label, _ in st.metrics]
+    assert "All-sides P&L (descriptive)" in labels
+    assert "Paired-outcome rate" in labels
+    assert "ROI (flat stake)" not in labels
+    assert "Settled hit rate" not in labels

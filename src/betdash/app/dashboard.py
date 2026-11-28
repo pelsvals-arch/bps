@@ -1004,7 +1004,7 @@ class StreamlitRuntime:
         sides_note = "All saved sides are counted, not a strategy; not a betting recommendation."
         if summary.get("roi") is not None:
             st.metric(
-                "ROI (flat stake)",
+                "All-sides P&L (descriptive)",
                 f"{float(summary['roi']) * 100:.1f}%",
                 help=sides_note,
             )
@@ -1019,7 +1019,7 @@ class StreamlitRuntime:
             )
         if summary.get("hit_rate") is not None:
             st.metric(
-                "Settled hit rate",
+                "Paired-outcome rate",
                 f"{float(summary['hit_rate']) * 100:.1f}%",
                 help=sides_note,
             )
