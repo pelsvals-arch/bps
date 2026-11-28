@@ -1005,7 +1005,8 @@ class StreamlitRuntime:
             st.metric("ROI (flat stake)", f"{float(summary['roi']) * 100:.1f}%")
         if summary.get("brier") is not None:
             st.metric("Brier", f"{float(summary['brier']):.3f}")
-        if summary.get("clv") is not None:
+        clv_samples = int(summary.get("clv_sample_count", 0) or 0)
+        if clv_samples > 0 and summary.get("clv") is not None:
             st.metric("CLV", f"{float(summary['clv']):.3f}")
         if summary.get("hit_rate") is not None:
             st.metric("Settled hit rate", f"{float(summary['hit_rate']) * 100:.1f}%")

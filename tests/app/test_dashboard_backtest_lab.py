@@ -19,6 +19,8 @@ class _St:
         self.warnings = []
         self.metrics = []
         self.subheaders = []
+        self.dataframes = []
+        self.charts = []
 
     def header(self, *args, **kwargs):
         pass
@@ -42,10 +44,19 @@ class _St:
         self.subheaders.append(text)
 
     def dataframe(self, *args, **kwargs):
-        pass
+        self.dataframes.append(args[0] if args else None)
 
     def plotly_chart(self, *args, **kwargs):
-        pass
+        self.charts.append(args[0] if args else None)
+
+
+class _Px:
+    def __init__(self):
+        self.histograms = []
+
+    def histogram(self, *args, **kwargs):
+        self.histograms.append((args, kwargs))
+        return "figure"
 
 
 def test_backtest_lab_uses_settled_report(monkeypatch):
@@ -133,6 +144,21 @@ def test_render_surfaces_edge_warning(monkeypatch):
     assert "Need 30 samples" in st.warnings
 
 
+def test_render_hides_clv_without_samples(monkeypatch):
+    st = _St()
+    runtime = object.__new__(dashboard.StreamlitRuntime)
+    runtime.repository = _Repo()
+    monkeypatch.setattr(
+        runtime,
+        "backtest_lab",
+        lambda: _data({"settled_count": 1, "clv": 0.0, "clv_sample_count": 0}),
+    )
+
+    runtime._render_backtest_lab(st, px=None)
+
+    assert all(label != "CLV" for label, _ in st.metrics)
+
+
 def test_render_shows_metric_cards(monkeypatch):
     st = _St()
     runtime = object.__new__(dashboard.StreamlitRuntime)
@@ -165,14 +191,17 @@ def test_render_keeps_prediction_table(monkeypatch):
         odds_decimal=2.0,
         model_prob=0.6,
         actual=1,
-        clv=None,
+        clv=0.12,
     )
     monkeypatch.setattr(
         runtime,
         "backtest_lab",
         lambda: _data({"settled_count": 1}, preds=[pred]),
     )
+    px = _Px()
 
-    runtime._render_backtest_lab(st, px=None)
+    runtime._render_backtest_lab(st, px=px)
 
-    assert len(st.writes) >= 1
+    assert len(st.dataframes) == 1
+    assert len(st.charts) == 1
+    assert len(px.histograms) == 1
