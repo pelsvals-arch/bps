@@ -33,7 +33,11 @@ from betdash.models.features import build_features
 from betdash.tennis.blend import blend_score_distributions, fit_blend_weight_from_repository
 from betdash.tennis.empirical_provider import empirical_provider_distribution
 from betdash.tennis.markov import markov_score_distribution, point_probability_from_hold
-from betdash.tennis.markets import canonical_tennis_market
+from betdash.tennis.markets import (
+    ScoreAtom,
+    canonical_tennis_market,
+    market_probabilities_for_outcomes,
+)
 from betdash.tennis.score import winner_side_with_source_fallback
 
 if TYPE_CHECKING:
@@ -589,6 +593,7 @@ class Trainer:
         alpha: float = 0.0,
         market_p1: float | None = None,
         coverage_books: int = 0,
+        score_distribution: Mapping[ScoreAtom, float] | None = None,
     ) -> dict[str, float]:
         implied = self._implied_probs_from_outcomes(outcomes)
         market = str(market)
@@ -608,8 +613,26 @@ class Trainer:
                 p1 = min(max(p1, 1e-6), 1 - 1e-6)
                 return {"p1": p1, "p2": 1 - p1}
             return {"p1": base, "p2": 1 - base}
-        if market in {"total_points", "total_games", "spread", "game_handicap", "set_handicap"}:
+        if market in {
+            "total_points", "total_games", "spread", "game_handicap",
+            "set_handicap", "set_game_handicap",
+        }:
             keys = ["over", "under"] if market in {"total_points", "total_games"} else ["p1", "p2"]
+            score_probs: dict[str, float] = {}
+            if score_distribution:
+                score_probs = market_probabilities_for_outcomes(
+                    score_distribution, canonical_tennis_market(market), line, keys
+                )
+            if score_probs:
+                if implied and all(k in implied for k in score_probs):
+                    blended = {
+                        k: apply_blend(score_probs[k], implied[k], alpha)
+                        for k in score_probs
+                    }
+                    total = sum(blended.values())
+                    return {k: v / total for k, v in blended.items()} if total > 0 else {}
+                total = sum(score_probs.values())
+                return {k: v / total for k, v in score_probs.items()} if total > 0 else {}
             out: dict[str, float] = {}
             if implied:
                 for k in keys:
@@ -617,10 +640,6 @@ class Trainer:
                         out[k] = float(implied[k])
             for k in keys:
                 out.setdefault(k, 0.5)
-            if keys == ["p1", "p2"]:
-                edge = (float(p1_prob) - 0.5) * 0.15
-                out["p1"] = min(max(out["p1"] + edge, 1e-6), 1 - 1e-6)
-                out["p2"] = 1.0 - out["p1"]
             s = sum(out.values())
             return {k: v / s for k, v in out.items()} if s > 0 else {}
         if implied:
