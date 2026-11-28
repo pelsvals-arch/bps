@@ -851,7 +851,10 @@ class Trainer:
         )
         market_cmp = market_comparison(blend_pairs)
         stakes = []
-        for row in rows:
+        stake_rows = oof_rows or [
+            (row.get("p1_prob"), None, row) for row in processed_rows
+        ]
+        for p, _actual, row in stake_rows:
             coverage = int(row.get("market_coverage") or 0)
             odds = row.get("offered_odds")
             if coverage < 2 or not odds:
@@ -860,7 +863,7 @@ class Trainer:
                 odds_value = float(odds)
             except (TypeError, ValueError):
                 continue
-            p_value = stake_probability(row.get("p1_prob"))
+            p_value = stake_probability(p, row.get("market_p1"))
             if p_value <= 0.0:
                 continue
             if p_value * odds_value - 1.0 < MIN_EDGE_FOR_STAKE:

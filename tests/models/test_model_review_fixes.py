@@ -99,14 +99,17 @@ def test_oof_metrics_use_actual_market_pairs_and_stakes(tmp_path):
                 "features": {"signal": float(actual)},
                 "actual": actual,
                 "p1": f"name:Player {i}",
-                "p1_prob": 0.65 if actual else 0.35,
                 "market_p1": 0.99 if actual else 0.01,
                 "market_coverage": 2,
                 "offered_odds": 2.0,
             }
         )
+    oof_rows = [
+        (0.65 if actual else 0.35, actual, row)
+        for row, actual in zip(rows, [1, 0, 1, 0, 1, 0])
+    ]
 
-    metrics = trainer._build_metrics(rows, [], {"accuracy": None})
+    metrics = trainer._build_metrics(rows, [], {"accuracy": None}, oof_rows=oof_rows)
 
     assert metrics["blend_alpha"] > 0.0
     assert metrics["suggested_stake"] > 0.0
