@@ -36,8 +36,10 @@ PYTHONPATH=src .venv/bin/python -m pytest -q
 ## Known limitations
 
 - Metrics are honest but narrow: OOF Brier/calibration are measured; ROI and
-  CLV remain `n/a` without closing lines. Score-engine wiring into predictions
-  is not part of this release.
+  CLV remain `n/a` without closing lines. Line-market predictions blend the
+  fitted empirical/Markov score distribution with de-vigged bookmaker odds via
+  the calibrated `alpha`; `match_winner` keeps using the calibrated model
+  probability.
 - `FEATURES_VERSION` is `baseline-v2`. A checkpoint with any other version is
   discarded on load (ratings and history reset, retraining from local results).
   Checkpoints live in the untracked `data/checkpoints/` directory.

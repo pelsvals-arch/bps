@@ -1008,17 +1008,27 @@ class Trainer:
                     predict_isotonic(list(calibration_breaks), [p1_prob])[0]
                 )
                 p1_prob = min(max(p1_prob, 1e-6), 1 - 1e-6)
+            event_score_rows: list[dict[str, Any]] = []
             try:
-                score_rows.extend(
-                    self._score_distribution_rows(
-                        event, p1_prob, run_id, now, cached_results=all_results
-                    )
+                event_score_rows = self._score_distribution_rows(
+                    event, p1_prob, run_id, now, cached_results=all_results
                 )
+                score_rows.extend(event_score_rows)
             except Exception:
                 logger.exception(
                     "score distribution failed for event %s; keeping legacy predictions",
                     event.event_uid,
                 )
+            score_distribution = next(
+                (
+                    row["distribution"]
+                    for row in event_score_rows
+                    if row.get("provider") == "blend"
+                    and isinstance(row.get("distribution"), Mapping)
+                    and row.get("distribution")
+                ),
+                None,
+            )
             snaps = [
                 s for s in self.repo.last_snapshots(event.event_uid)
                 if not bool(getattr(s, "is_live", False))
@@ -1063,6 +1073,7 @@ class Trainer:
                     alpha=alpha,
                     market_p1=market_p1,
                     coverage_books=market_coverage,
+                    score_distribution=score_distribution,
                 )
                 if not market_probs:
                     continue
