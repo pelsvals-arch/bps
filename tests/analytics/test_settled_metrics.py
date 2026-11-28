@@ -91,13 +91,40 @@ def test_known_metrics_come_from_settled_rows(tmp_path):
     assert len(report["report"].predictions) == 1
 
 
-def test_missing_odds_are_skipped(tmp_path):
-    repo = _seed(tmp_path / "missing-odds.db", [(None, 0.5, 1, 0.1)])
+def test_missing_odds_keep_accuracy_rows_but_not_roi(tmp_path):
+    db_path = tmp_path / "missing-odds.db"
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
+        ("e1", "tennis", "ATP", '["name:A","name:B"]', NOW, 1.0),
+    )
+    rows = [
+        ("p1", "p1", 2.0, 0.7, 1, 0.1),
+        ("p2", "p2", None, 0.4, 0, 0.2),
+    ]
+    for prediction_id, outcome, odds, prob, actual, clv in rows:
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,event_start_at) VALUES(?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", "match_winner", outcome, prob, odds, NOW, NOW),
+        )
+        conn.execute(
+            "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,actual,brier,log_loss,clv,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", "match_winner", outcome, prob, odds, actual, 0.0, 0.0, clv, NOW),
+        )
+    conn.commit()
+    conn.close()
 
     report = settled_prediction_report(repo)
 
-    assert report["settled_count"] == 0
-    assert report["report"].predictions == []
+    assert report["settled_count"] == 2
+    assert report["sample_count"] == 2
+    assert report["brier"] == pytest.approx(0.125)
+    assert report["hit_rate"] == 0.5
+    assert report["clv"] == pytest.approx(0.15)
+    assert report["clv_sample_count"] == 2
+    assert report["roi"] == pytest.approx(1.0)
+    assert report["priced_count"] == 1
 
 
 def test_small_sample_guard_is_exposed(tmp_path):
@@ -130,6 +157,63 @@ def test_latest_duplicate_uses_timestamp_not_prediction_id(tmp_path):
         conn.execute(
             "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,actual,brier,log_loss,clv,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (prediction_id, "e1", "match_winner", "p1", prob, odds, actual, 0.0, 0.0, clv, observed),
+        )
+    conn.commit()
+    conn.close()
+
+    report = settled_prediction_report(repo)
+
+    assert report["settled_count"] == 1
+    assert report["roi"] == pytest.approx(2.0)
+    assert report["clv"] == pytest.approx(0.2)
+
+
+def test_coverage_denominator_counts_prediction_events(tmp_path):
+    db_path = tmp_path / "coverage.db"
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    for event_uid in ("e1", "e2"):
+        conn.execute(
+            "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
+            (event_uid, "tennis", "ATP", '["name:A","name:B"]', NOW, 1.0),
+        )
+    conn.execute(
+        "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,event_start_at) VALUES(?,?,?,?,?,?,?,?)",
+        ("p1", "e1", "match_winner", "p1", 0.6, 2.0, NOW, NOW),
+    )
+    conn.execute(
+        "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,actual,brier,log_loss,clv,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        ("p1", "e1", "match_winner", "p1", 0.6, 2.0, 1, 0.0, 0.0, 0.1, NOW),
+    )
+    conn.commit()
+    conn.close()
+
+    report = settled_prediction_report(repo)
+
+    assert report["n_events"] == 1
+    assert report["coverage_settled"] == pytest.approx(1.0)
+
+
+def test_recency_prefers_observed_at_over_settled_at(tmp_path):
+    db_path = tmp_path / "recency.db"
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
+        ("e1", "tennis", "ATP", '["name:A","name:B"]', NOW, 1.0),
+    )
+    rows = [
+        ("old_decision", "2026-11-28T10:00:00+00:00", "2026-11-28T12:00:00+00:00", 2.0, 0.5, 1, 0.1),
+        ("new_decision", "2026-11-28T11:00:00+00:00", "2026-11-28T09:00:00+00:00", 3.0, 0.6, 1, 0.2),
+    ]
+    for prediction_id, observed, settled, odds, prob, actual, clv in rows:
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,event_start_at) VALUES(?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", "match_winner", "p1", prob, odds, observed, NOW),
+        )
+        conn.execute(
+            "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,actual,brier,log_loss,clv,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", "match_winner", "p1", prob, odds, actual, 0.0, 0.0, clv, settled),
         )
     conn.commit()
     conn.close()

@@ -42,15 +42,21 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
 
     with repo.connection() as conn:
         rows = conn.execute(_QUERY).fetchall()
-        total_events = int(conn.execute("SELECT COUNT(*) FROM canonical_events").fetchone()[0])
+        total_events = int(
+            conn.execute("SELECT COUNT(DISTINCT event_uid) FROM predictions").fetchone()[0]
+        )
 
     n_rows = len(rows)
 
-    def recency(row: Any) -> tuple[datetime, str]:
-        moment = _parse_dt(row["settled_at"]) or _parse_dt(row["observed_at"])
-        if moment is None:
-            moment = datetime.min.replace(tzinfo=timezone.utc)
-        return moment, str(row["prediction_id"])
+    def _moment(value: Any) -> datetime:
+        return _parse_dt(value) or datetime.min.replace(tzinfo=timezone.utc)
+
+    def recency(row: Any) -> tuple[datetime, datetime, str]:
+        return (
+            _moment(row["observed_at"]),
+            _moment(row["settled_at"]),
+            str(row["prediction_id"]),
+        )
 
     latest: dict[tuple[str, str, str, Any], Any] = {}
     for row in rows:
@@ -59,10 +65,8 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
         if previous is None or recency(row) >= recency(previous):
             latest[key] = row
 
+    priced_records: list[PredictionRecord] = []
     for row in latest.values():
-        odds = row["odds_decimal"]
-        if odds is None or not isfinite(float(odds)):
-            continue
         observed_at = _parse_dt(row["observed_at"])
         event_start_at = _parse_dt(row["event_start_at"])
         if observed_at is None or event_start_at is None:
@@ -72,20 +76,23 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
             clv = None
         if clv is not None:
             clv_sample_count += 1
-        records.append(
-            PredictionRecord(
-                event_uid=row["event_uid"],
-                market=row["market"],
-                outcome=row["outcome"],
-                odds_decimal=float(odds),
-                model_prob=float(row["model_prob"]),
-                observed_at=observed_at,
-                event_start_at=event_start_at,
-                actual=int(row["actual"]),
-                clv=None if clv is None else float(clv),
-                league=row["league"] or "unknown",
-            )
+        odds = row["odds_decimal"]
+        priced = odds is not None and isfinite(float(odds))
+        record = PredictionRecord(
+            event_uid=row["event_uid"],
+            market=row["market"],
+            outcome=row["outcome"],
+            odds_decimal=float(odds) if priced else 1.0,
+            model_prob=float(row["model_prob"]),
+            observed_at=observed_at,
+            event_start_at=event_start_at,
+            actual=int(row["actual"]),
+            clv=None if clv is None else float(clv),
+            league=row["league"] or "unknown",
         )
+        records.append(record)
+        if priced:
+            priced_records.append(record)
 
     report = BacktestReport(
         predictions=records,
@@ -93,6 +100,16 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
         signals=[],
     )
     summary = metrics_all(report)
+    priced_summary = metrics_all(
+        BacktestReport(
+            predictions=priced_records,
+            clv_sample_count=clv_sample_count,
+            signals=[],
+        )
+    )
+    for key in ("roi", "max_drawdown", "profit_by_market", "profit_by_league"):
+        summary[key] = priced_summary[key]
+    summary["priced_count"] = len(priced_records)
     summary["report"] = report
     n_events = len({record.event_uid for record in records})
     summary["settled_count"] = len(records)
