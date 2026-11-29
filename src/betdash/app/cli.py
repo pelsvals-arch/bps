@@ -9,6 +9,12 @@ from typing import Optional
 
 import typer
 
+from betdash.app.autostart import (
+    autostart_status,
+    install_autostart,
+    remove_autostart,
+    start_tray_now,
+)
 from betdash.backtest.closing import refresh_closing_lines
 from betdash.backtest.clv import backfill_clv, clv_report
 from betdash.bets.journal import BetJournal
@@ -27,7 +33,9 @@ def _repo() -> Repository:
 def check_cmd() -> None:
     """Print system status JSON without mutating DB."""
     settings = Settings()
-    typer.echo(json.dumps(Repository(settings.db_path, init=False).status(), default=str))
+    status = Repository(settings.db_path, init=False).status()
+    status["autostart"] = autostart_status()
+    typer.echo(json.dumps(status, default=str))
 
 
 @app.command("tray")
@@ -37,6 +45,27 @@ def tray_cmd(
     from betdash.app.tray import TrayController
 
     TrayController(Settings(), autostart_dashboard=not no_autostart_dashboard).run()
+
+
+@app.command("install-autostart")
+def install_autostart_cmd(start_now: bool = typer.Option(True, "--start-now/--no-start-now")) -> None:
+    path = install_autostart()
+    started = False
+    if start_now:
+        proc = start_tray_now()
+        started = proc is not None
+    typer.echo(json.dumps({"installed": True, "path": str(path), "started_now": started}, default=str))
+
+
+@app.command("remove-autostart")
+def remove_autostart_cmd() -> None:
+    path = remove_autostart()
+    typer.echo(json.dumps({"installed": False, "path": str(path)}, default=str))
+
+
+@app.command("autostart-status")
+def autostart_status_cmd() -> None:
+    typer.echo(json.dumps(autostart_status(), default=str))
 
 
 @app.command("refresh-closing")
@@ -105,6 +134,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--tray", action="store_true")
+    parser.add_argument("--install-autostart", action="store_true")
+    parser.add_argument("--remove-autostart", action="store_true")
+    parser.add_argument("--autostart-status", action="store_true")
+    parser.add_argument("--no-start-now", action="store_true")
     parser.add_argument("--no-autostart-dashboard", action="store_true")
     parser.add_argument("--ingest-tennis")
     parser.add_argument("--create-missing-events", action="store_true")
@@ -115,6 +148,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.tray:
         tray_cmd(no_autostart_dashboard=args.no_autostart_dashboard)
+        return 0
+    if args.install_autostart:
+        install_autostart_cmd(start_now=not args.no_start_now)
+        return 0
+    if args.remove_autostart:
+        remove_autostart_cmd()
+        return 0
+    if args.autostart_status:
+        autostart_status_cmd()
         return 0
     if args.ingest_tennis:
         from betdash.results.ingest import ingest_tennis_results_report

@@ -157,20 +157,37 @@ class TrayController:
 
         if running is None:
             running = self.dashboard_running()
+        asset = Path(__file__).with_name("assets") / "betdash-tray.png"
+        if asset.exists():
+            try:
+                base = Image.open(asset).convert("RGBA")
+                # status dot overlay
+                dot = Image.new("RGBA", base.size, (0, 0, 0, 0))
+                draw = ImageDraw.Draw(dot)
+                color = (80, 200, 120, 255) if running else (220, 96, 96, 255)
+                w, h = base.size
+                r = max(10, w // 8)
+                draw.ellipse((w - 2 * r - 6, h - 2 * r - 6, w - 6, h - 6), fill=color)
+                out = Image.alpha_composite(base, dot).convert("RGB")
+                if out.size != (64, 64):
+                    out = out.resize((64, 64))
+                return out
+            except Exception:
+                pass
+
         bg = (20, 24, 28)
         accent = (80, 200, 120) if running else (220, 96, 96)
         img = Image.new("RGB", (64, 64), color=bg)
         draw = ImageDraw.Draw(img)
         draw.rectangle((6, 6, 58, 58), outline=accent, width=4)
         draw.text((18, 16), "BD", fill=accent)
-        # Small state indicator in corner.
         draw.rectangle((44, 44, 56, 56), fill=accent)
         return img
 
     def _icon_title(self) -> str:
         running = self.dashboard_running()
         state = "RUNNING" if running else "STOPPED"
-        return f"BetDash: dashboard {state} (click menu to stop)"
+        return f"BetDash: dashboard {state}"
 
     def _refresh_icon_locked(self) -> None:
         icon = self._icon

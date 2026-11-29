@@ -57,21 +57,29 @@ PYTHONPATH=src .venv/bin/python -m betdash.app --check
 PYTHONPATH=src .venv/bin/python -m betdash.cli --check
 ```
 
-Run dashboard directly:
-
-```bash
-PYTHONPATH=src .venv/bin/python -m streamlit run src/betdash/app/dashboard_page.py
-```
-
-Run tray controller (recommended, so you don't forget to stop dashboard):
+Run tray controller (recommended): starts dashboard subprocess and shows tray icon/state.
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m betdash.app --tray
 ```
 
+Install user autostart (creates `~/.config/autostart/betdash-tray.desktop`) so BetDash tray starts on login:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m betdash.app install-autostart
+PYTHONPATH=src .venv/bin/python -m betdash.app autostart-status
+PYTHONPATH=src .venv/bin/python -m betdash.app remove-autostart
+```
+
+Run dashboard directly (without tray):
+
+```bash
+PYTHONPATH=src .venv/bin/python -m streamlit run src/betdash/app/dashboard_page.py
+```
+
 CLI entrypoints are unified: `betdash.app.__main__` and `betdash.cli` delegate to the same canonical command implementation in `betdash.app.cli`.
 
-Tray menu: Start/Stop dashboard, Open in browser, Show status, Quit tray (stops dashboard). Dashboard subprocess is controlled by tray; workers live inside dashboard process to avoid duplicates.
+Tray menu: Start/Stop dashboard, Open in browser, Show status, Quit tray (stops dashboard). Dashboard subprocess is controlled by tray; workers (collector + trainer) live inside dashboard process to avoid duplicates.
 
 The SQLite database is the source of truth; `odds_snapshots` is append-only
 and deduplicated on `(event_uid, bookmaker, market, outcome, observed_at,
