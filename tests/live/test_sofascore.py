@@ -228,6 +228,23 @@ def test_curl_failure_returns_empty(monkeypatch):
     assert fetch_live_events("tennis", opener=None) == []
 
 
+def test_curl_timeout_returns_empty(monkeypatch):
+    import subprocess
+    import betdash.live.sofascore as sofascore
+
+    def blocked(url, timeout=None):
+        raise OSError("403")
+
+    def timed_out_run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(sofascore, "urlopen", blocked, raising=False)
+    fake_subprocess = SimpleNamespace(run=timed_out_run, PIPE=subprocess.PIPE)
+    monkeypatch.setattr(sofascore, "subprocess", fake_subprocess, raising=False)
+
+    assert fetch_live_events("tennis", opener=None) == []
+
+
 def test_cached_live_events_uses_monotonic_clock_by_default():
     from pathlib import Path
 

@@ -56,7 +56,14 @@ def _load_live_events(sport: str, opener: Any) -> list[dict[str, Any]]:
     return [_row(event) for event in events if isinstance(event, dict)]
 
 
-_NETWORK_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError)
+_NETWORK_ERRORS = (
+    OSError,
+    subprocess.TimeoutExpired,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+)
 
 
 class _CurlResponse:
