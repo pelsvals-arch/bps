@@ -6,11 +6,18 @@ from betdash.db.repository import Snapshot
 from betdash.markets.consensus import best_price, consensus_prob
 from betdash.markets.de_vig import implied_probs
 
-
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
 
 
-def make_snapshot(bookmaker: str, outcome: str, odds_decimal: float, *, market: str = "match_winner", event_uid: str = "e1", line: float | None = None) -> Snapshot:
+def make_snapshot(
+    bookmaker: str,
+    outcome: str,
+    odds_decimal: float,
+    *,
+    market: str = "match_winner",
+    event_uid: str = "e1",
+    line: float | None = None,
+) -> Snapshot:
     return Snapshot(
         event_uid=event_uid,
         bookmaker=bookmaker,
@@ -119,6 +126,33 @@ def test_consensus_ignores_shared_outcome_labels_in_other_markets():
     prob, coverage = consensus_prob(snaps, "p1")
     assert coverage == 2
     assert abs(prob - 0.525) < 1e-9
+
+
+def test_consensus_uses_median_when_one_book_is_outlier():
+    snaps = [
+        make_snapshot("a", "p1", 2.0),
+        make_snapshot("a", "p2", 2.0),  # fair p1 = 0.5
+        make_snapshot("b", "p1", 1.8),
+        make_snapshot("b", "p2", 2.2),  # fair p1 = 0.55
+        make_snapshot("c", "p1", 1.11111),  # outlier: fair p1 ~= 0.9
+        make_snapshot("c", "p2", 10.0),
+    ]
+    prob, coverage = consensus_prob(snaps, "p1")
+    assert coverage == 3
+    assert abs(prob - 0.55) < 1e-9
+
+
+def test_consensus_median_even_book_tie_break():
+    def _fair(bookmaker: str, p1: float) -> list[Snapshot]:
+        return [
+            make_snapshot(bookmaker, "p1", 1 / p1),
+            make_snapshot(bookmaker, "p2", 1 / (1 - p1)),
+        ]
+
+    snaps = _fair("a", 0.50) + _fair("b", 0.52) + _fair("c", 0.58) + _fair("d", 0.90)
+    prob, coverage = consensus_prob(snaps, "p1")
+    assert coverage == 4
+    assert abs(prob - 0.55) < 1e-9
 
 
 def test_best_price_returns_maximum_or_none():

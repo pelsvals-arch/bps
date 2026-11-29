@@ -6,6 +6,8 @@ qualifying books have zero benchmark coverage.
 
 from __future__ import annotations
 
+from statistics import median
+
 from betdash.db.repository import Snapshot
 from betdash.markets.de_vig import implied_probs
 
@@ -14,6 +16,7 @@ def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]
     """Return (consensus probability, coverage) for an outcome.
 
     Each bookmaker is de-vigged separately within one (market, line) group.
+    The benchmark is the median of per-bookmaker de-vigged probabilities.
     Only books with at least two outcomes present in that group are included.
     Coverage is the number of qualifying books. If several groups contain the
     outcome, the first qualifying group in input order is used; callers should
@@ -46,9 +49,14 @@ def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]
 
             outcomes = list(latest_by_outcome.keys())
             odds = [latest_by_outcome[o].odds_decimal for o in outcomes]
-            devigged = implied_probs(odds)
+            try:
+                devigged = implied_probs(odds)
+            except Exception:
+                continue
             outcome_prob = devigged[outcomes.index(outcome)]
-            group_probs.append(outcome_prob)
+            if not (0.0 <= outcome_prob <= 1.0):
+                continue
+            group_probs.append(float(outcome_prob))
             group_coverage += 1
 
         best_coverage = max(best_coverage, group_coverage)
@@ -59,7 +67,7 @@ def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]
 
     if coverage < 2:
         return 0.0, max(coverage, best_coverage)
-    return sum(probs) / len(probs), coverage
+    return float(median(probs)), coverage
 
 
 def best_price(snapshots: list[Snapshot], outcome: str) -> float | None:

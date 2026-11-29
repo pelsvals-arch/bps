@@ -8,7 +8,6 @@ from betdash.db.repository import AdapterHealth, Repository, Snapshot
 from betdash.ingest.collector import Collector
 from betdash.normalize import EntityRegistry
 
-
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
 
 
@@ -282,7 +281,10 @@ def test_poll_once_batches_writes(tmp_path):
     registry = EntityRegistry({"Djokovic N.": "djokovic", "Sinner J.": "sinner"})
     rows_a = [make_raw(bookmaker="pari", source_event_id="a")]
     rows_b = [make_raw(bookmaker="fonbet", source_event_id="b", odds_decimal=2.1)]
-    adapters = [FakeAdapter(bookmaker="pari", rows=rows_a), FakeAdapter(bookmaker="fonbet", rows=rows_b)]
+    adapters = [
+        FakeAdapter(bookmaker="pari", rows=rows_a),
+        FakeAdapter(bookmaker="fonbet", rows=rows_b),
+    ]
     collector = Collector(Settings(), repo, adapters, registry)
 
     saved = collector.poll_once()
@@ -316,6 +318,31 @@ class FailingEventRepository(RecordingRepository):
         return super().upsert_canonical_event(canonical)
 
 
+def test_payload_hash_is_deterministic():
+    rows = [
+        make_raw(
+            source_event_id="e1", market="match_winner", outcome="p1", line=None, odds_decimal=2.1
+        ),
+        make_raw(source_event_id="e1", market="total", outcome="over", line=21.5, odds_decimal=1.9),
+    ]
+    h1 = Collector._payload_hash(rows)
+    h2 = Collector._payload_hash(list(rows))
+    assert h1 == h2
+    assert len(h1) == 64
+    assert all(c in "0123456789abcdef" for c in h1)
+    assert Collector._payload_hash(list(reversed(rows))) == h1
+    mutated = [
+        make_raw(
+            source_event_id="e1", market="match_winner", outcome="p1", line=None, odds_decimal=2.11
+        ),
+        rows[1],
+    ]
+    assert Collector._payload_hash(mutated) != h1
+
+    # Golden literal: canonicalization/sort/field set changes must be deliberate.
+    assert h1 == "f004339037fc7977bff0b3acbc0976b1060068c6e835fcf88c49f57b0120dbfd"
+
+
 def test_poll_once_isolates_canonical_upsert_failure(tmp_path):
     bad_raw = make_raw(bookmaker="pari", participants=("Djokovic N.", "Sinner J."))
     good_raw = make_raw(
@@ -323,12 +350,14 @@ def test_poll_once_isolates_canonical_upsert_failure(tmp_path):
         source_event_id="e2",
         participants=("Medvedev D.", "Rublev A."),
     )
-    registry = EntityRegistry({
-        "Djokovic N.": "djokovic",
-        "Sinner J.": "sinner",
-        "Medvedev D.": "medvedev",
-        "Rublev A.": "rublev",
-    })
+    registry = EntityRegistry(
+        {
+            "Djokovic N.": "djokovic",
+            "Sinner J.": "sinner",
+            "Medvedev D.": "medvedev",
+            "Rublev A.": "rublev",
+        }
+    )
     failing_uid = saved_event_uid(bad_raw, registry)
     repo = FailingEventRepository(tmp_path / "canonical-fail.sqlite", failing_uid)
     adapters = [

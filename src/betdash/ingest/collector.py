@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from threading import Lock
@@ -11,7 +13,14 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository, Snapshot
-from betdash.normalize import MVP_SPORTS, EntityRegistry, canon_market, canon_sport, canonical_outcome, normalize_event
+from betdash.normalize import (
+    MVP_SPORTS,
+    EntityRegistry,
+    canon_market,
+    canon_sport,
+    canonical_outcome,
+    normalize_event,
+)
 from betdash.normalize.models import RawOdd
 
 
@@ -43,7 +52,11 @@ class Collector:
 
     def _seed_health_from_repository(self) -> None:
         try:
-            rows = self.repository.list_adapter_health() if hasattr(self.repository, "list_adapter_health") else self.repository.adapter_health()
+            rows = (
+                self.repository.list_adapter_health()
+                if hasattr(self.repository, "list_adapter_health")
+                else self.repository.adapter_health()
+            )
         except Exception:
             return
         if not rows:
@@ -57,7 +70,11 @@ class Collector:
         if bookmaker in self._error_counts:
             return
         try:
-            rows = self.repository.list_adapter_health() if hasattr(self.repository, "list_adapter_health") else self.repository.adapter_health()
+            rows = (
+                self.repository.list_adapter_health()
+                if hasattr(self.repository, "list_adapter_health")
+                else self.repository.adapter_health()
+            )
         except Exception:
             rows = []
         for row in rows or []:
@@ -88,18 +105,32 @@ class Collector:
                 continue
 
             if not raw_odds:
-                self._mark_degraded(adapter, bookmaker, last_error="empty_snapshot", rows_last_poll=0)
+                self._mark_degraded(
+                    adapter, bookmaker, last_error="empty_snapshot", rows_last_poll=0
+                )
                 continue
 
-            payload_hash = str(abs(hash(tuple((getattr(r,'event_uid',getattr(r,'source_event_id','')),getattr(r,'market',''),getattr(r,'outcome',''),getattr(r,'line',None),getattr(r,'odds_decimal',None)) for r in raw_odds[:500]))))
+            payload_hash = self._payload_hash(raw_odds)
             try:
                 normalized, canonicals, had_persistable = self._normalize_fetched(adapter, raw_odds)
             except Exception as exc:
-                self._mark_degraded(adapter, bookmaker, last_error=f"ingest:{type(exc).__name__}", rows_last_poll=len(raw_odds), payload_hash=payload_hash)
+                self._mark_degraded(
+                    adapter,
+                    bookmaker,
+                    last_error=f"ingest:{type(exc).__name__}",
+                    rows_last_poll=len(raw_odds),
+                    payload_hash=payload_hash,
+                )
                 continue
 
             if not had_persistable:
-                self._mark_degraded(adapter, bookmaker, last_error="no_persistable_rows", rows_last_poll=len(raw_odds), payload_hash=payload_hash)
+                self._mark_degraded(
+                    adapter,
+                    bookmaker,
+                    last_error="no_persistable_rows",
+                    rows_last_poll=len(raw_odds),
+                    payload_hash=payload_hash,
+                )
                 continue
 
             snapshots.extend(normalized)
@@ -120,13 +151,27 @@ class Collector:
             saved = self.repository.save_snapshots(self._dedupe_snapshots(snapshots))
         except Exception as exc:
             for adapter, bookmaker, rows, payload_hash, _ in ready:
-                self._mark_degraded(adapter, bookmaker, last_error=f"persist:{type(exc).__name__}", rows_last_poll=rows, payload_hash=payload_hash)
+                self._mark_degraded(
+                    adapter,
+                    bookmaker,
+                    last_error=f"persist:{type(exc).__name__}",
+                    rows_last_poll=rows,
+                    payload_hash=payload_hash,
+                )
             return 0
 
         for adapter, bookmaker, rows, payload_hash, contributed in ready:
-            failure = next((failed_events[uid] for uid in contributed if uid in failed_events), None)
+            failure = next(
+                (failed_events[uid] for uid in contributed if uid in failed_events), None
+            )
             if failure is not None:
-                self._mark_degraded(adapter, bookmaker, last_error=failure, rows_last_poll=rows, payload_hash=payload_hash)
+                self._mark_degraded(
+                    adapter,
+                    bookmaker,
+                    last_error=failure,
+                    rows_last_poll=rows,
+                    payload_hash=payload_hash,
+                )
             else:
                 self._mark_ok(adapter, bookmaker, rows_last_poll=rows, payload_hash=payload_hash)
         return saved
@@ -161,7 +206,10 @@ class Collector:
                 market = canon_market(raw.market, raw.bookmaker)
                 if sport not in MVP_SPORTS:
                     continue
-                if market.startswith("unknown_") and len(tuple(getattr(raw, "participants", ()) or ())) < 2:
+                if (
+                    market.startswith("unknown_")
+                    and len(tuple(getattr(raw, "participants", ()) or ())) < 2
+                ):
                     # Stat/prop noise often has no two-sided event identity.
                     continue
                 canonical = normalize_event(raw, self.registry)
@@ -186,6 +234,41 @@ class Collector:
             except Exception:
                 continue
         return snapshots, events, had_persistable
+
+    @staticmethod
+    def _payload_hash(raw_odds: list[RawOdd]) -> str:
+        """Deterministic hash for adapter payload identity/debugging.
+
+        Uses first 500 rows, sorted canonically. Hash is a debug/identity signal;
+        it is not a dedupe key for snapshots (see _dedupe_snapshots).
+        """
+        rows = [
+            {
+                "source_event_id": str(getattr(r, "source_event_id", "") or ""),
+                "market": str(getattr(r, "market", "") or ""),
+                "outcome": str(getattr(r, "outcome", "") or ""),
+                "line": (None if getattr(r, "line", None) is None else float(getattr(r, "line"))),
+                "odds_decimal": float(getattr(r, "odds_decimal", 0.0)),
+            }
+            for r in raw_odds[:500]
+        ]
+        rows.sort(
+            key=lambda r: (
+                r["source_event_id"],
+                r["market"],
+                r["outcome"],
+                "" if r["line"] is None else f"{float(r['line']):.12g}",
+                f"{float(r['odds_decimal']):.12g}",
+            )
+        )
+        payload = json.dumps(
+            rows,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     @staticmethod
     def _dedupe_snapshots(snapshots: list[Snapshot]) -> list[Snapshot]:
@@ -238,19 +321,48 @@ class Collector:
     def health(self) -> list[AdapterHealth]:
         """Return current adapter health known to collector/repository."""
         if hasattr(self.repository, "list_adapter_health"):
-            return self.repository.list_adapter_health()
-        return self.repository.adapter_health()
+            result = self.repository.list_adapter_health()
+            return list(result) if result is not None else []
+        result = self.repository.adapter_health()
+        if isinstance(result, list):
+            return result
+        return []
 
-    def _mark_ok(self, adapter: Any, bookmaker: str, *, rows_last_poll: int | None = None, payload_hash: str | None = None) -> None:
+    def _mark_ok(
+        self,
+        adapter: Any,
+        bookmaker: str,
+        *,
+        rows_last_poll: int | None = None,
+        payload_hash: str | None = None,
+    ) -> None:
         now = datetime.now(timezone.utc)
         self._error_counts[bookmaker] = 0
         self._last_success[bookmaker] = now
         version = self._adapter_version(adapter)
         self._adapter_versions[bookmaker] = version
         freshness = (datetime.now(timezone.utc) - now).total_seconds()
-        self._upsert_health(bookmaker, "ok", now, 0, version, last_error=None, rows_last_poll=rows_last_poll, payload_hash=payload_hash, freshness_sec=freshness)
+        self._upsert_health(
+            bookmaker,
+            "ok",
+            now,
+            0,
+            version,
+            last_error=None,
+            rows_last_poll=rows_last_poll,
+            payload_hash=payload_hash,
+            freshness_sec=freshness,
+        )
 
-    def _mark_degraded(self, adapter: Any, bookmaker: str, *, last_error: str | None = None, rows_last_poll: int | None = None, payload_hash: str | None = None) -> None:
+    def _mark_degraded(
+        self,
+        adapter: Any,
+        bookmaker: str,
+        *,
+        last_error: str | None = None,
+        rows_last_poll: int | None = None,
+        payload_hash: str | None = None,
+    ) -> None:
         self._error_counts[bookmaker] = self._error_counts.get(bookmaker, 0) + 1
         version = self._adapter_version(adapter)
         self._adapter_versions[bookmaker] = version
@@ -302,17 +414,21 @@ class Collector:
             freshness_sec=freshness_sec,
         )
         # Support brief interface and existing repository.
-        if hasattr(self.repository, "adapter_health_upsert"):
-            self.repository.adapter_health_upsert(health)
+        upsert = getattr(self.repository, "adapter_health_upsert", None)
+        if callable(upsert):
+            upsert(health)
             return
-        if hasattr(self.repository, "upsert_adapter_health"):
-            self.repository.upsert_adapter_health(health)
+        upsert = getattr(self.repository, "upsert_adapter_health", None)
+        if callable(upsert):
+            upsert(health)
             return
         # brief-named method form
         if callable(getattr(self.repository, "adapter_health", None)):
             try:
                 # Try brief signature: adapter_health(bookmaker, status, last_success, error_count, adapter_version)
-                self.repository.adapter_health(bookmaker, status, last_success, error_count, adapter_version)  # type: ignore[misc]
+                self.repository.adapter_health(
+                    bookmaker, status, last_success, error_count, adapter_version
+                )  # type: ignore[misc]
                 return
             except TypeError:
                 pass
