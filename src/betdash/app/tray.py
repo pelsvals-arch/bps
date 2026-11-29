@@ -8,6 +8,7 @@ stays in the dashboard process/runtime to avoid duplicate collectors/trainers.
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import sys
 import threading
@@ -18,6 +19,8 @@ from typing import Any, Callable
 
 from betdash.config import Settings
 from betdash.db.repository import Repository
+
+logger = logging.getLogger(__name__)
 
 
 def _load_pystray():
@@ -86,6 +89,7 @@ class TrayController:
                     text=True,
                 )
             except Exception:
+                logger.warning("tray: failed to start dashboard process", exc_info=True)
                 self._dashboard_process = None
             self._refresh_icon_locked()
 
@@ -102,7 +106,7 @@ class TrayController:
                 try:
                     proc.kill()
                 except Exception:
-                    pass
+                    logger.debug("tray: failed to kill dashboard process", exc_info=True)
 
     def open_browser(self) -> None:
         webbrowser.open(self.dashboard_url)
@@ -148,6 +152,7 @@ class TrayController:
         try:
             data = json.loads(ck.read_text(encoding="utf-8"))
         except Exception:
+            logger.debug("tray: failed to read checkpoint %s", ck, exc_info=True)
             return {"started": running, "last_run_id": None}
         return {
             "started": running,
@@ -177,7 +182,7 @@ class TrayController:
                     out = out.resize((64, 64))
                 return out
             except Exception:
-                pass
+                logger.debug("tray: failed to build icon from asset", exc_info=True)
 
         bg = (20, 24, 28)
         accent = (80, 200, 120) if running else (220, 96, 96)
@@ -201,7 +206,7 @@ class TrayController:
             icon.icon = self._build_icon_image(self.dashboard_running())
             icon.title = self._icon_title()
         except Exception:
-            pass
+            logger.debug("tray: failed to refresh icon", exc_info=True)
 
     def refresh_icon(self) -> None:
         with self._lock:
@@ -253,7 +258,7 @@ class TrayController:
                 if callable(notify):
                     notify(text, "BetDash status")
             except Exception:
-                pass
+                logger.debug("tray: notify failed", exc_info=True)
         return text
 
     def stop(self) -> None:
@@ -265,7 +270,7 @@ class TrayController:
             try:
                 icon.stop()
             except Exception:
-                pass
+                logger.debug("tray: failed to stop icon", exc_info=True)
         monitor = self._monitor_thread
         self._monitor_thread = None
         if monitor is not None and monitor.is_alive() and monitor is not threading.current_thread():

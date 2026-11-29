@@ -96,7 +96,7 @@ def default_adapters(settings: Settings) -> list[Any]:
 
         adapters.append(BetBoomAdapter(settings=settings))
     except Exception:
-        pass
+        logger.debug("dashboard: failed to load BetBoomAdapter", exc_info=True)
     try:
         from betdash.adapters.json_family import JsonFamilyAdapter
 
@@ -104,21 +104,22 @@ def default_adapters(settings: Settings) -> list[Any]:
             try:
                 adapters.append(JsonFamilyAdapter(bookmaker=bookmaker, settings=settings))
             except Exception:
+                logger.debug("dashboard: failed to load JsonFamilyAdapter %s", bookmaker, exc_info=True)
                 continue
     except Exception:
-        pass
+        logger.debug("dashboard: failed to load json_family module", exc_info=True)
     try:
         from betdash.adapters.marathon import MarathonAdapter
 
         adapters.append(MarathonAdapter(settings=settings))
     except Exception:
-        pass
+        logger.debug("dashboard: failed to load MarathonAdapter", exc_info=True)
     try:
         from betdash.adapters.winline import WinlineAdapter
 
         adapters.append(WinlineAdapter(settings=settings))
     except Exception:
-        pass
+        logger.debug("dashboard: failed to load WinlineAdapter", exc_info=True)
     return adapters
 
 
@@ -247,7 +248,7 @@ class StreamlitRuntime:
             try:
                 label += f" ({start:%Y-%m-%d %H:%M UTC})"
             except Exception:
-                pass
+                pass  # formatting only, safe to ignore
         return label
 
     def _event_labels(self, events: list[Any]) -> dict[str, str]:
@@ -299,6 +300,7 @@ class StreamlitRuntime:
         try:
             from betdash.markets.consensus import consensus_prob
         except Exception:
+            logger.debug("dashboard: failed to import consensus_prob", exc_info=True)
             consensus_prob = None  # type: ignore[assignment]
 
         events = tennis_only(repo.events_for_resolution())
@@ -537,11 +539,13 @@ class StreamlitRuntime:
         try:
             rows = repo.predictions(limit=limit)
         except Exception:
+            logger.debug("dashboard: failed to read predictions", exc_info=True)
             return []
         events = []
         try:
             events = repo.events_for_resolution()
         except Exception:
+            logger.debug("dashboard: failed to read events for predictions", exc_info=True)
             events = []
         labels = self._event_labels(events)
         by_uid = {e.event_uid: e for e in events}
@@ -582,6 +586,7 @@ class StreamlitRuntime:
                     "SELECT run_id, features_version, created_at, metrics_json FROM model_runs ORDER BY created_at DESC LIMIT 20"
                 ).fetchall()
         except Exception:
+            logger.debug("dashboard: failed to read model_runs", exc_info=True)
             rows = []
         runs = []
         for row in rows:
@@ -591,6 +596,7 @@ class StreamlitRuntime:
 
                 metrics = json.loads(row["metrics_json"] or "{}")
             except Exception:
+                logger.debug("dashboard: failed to parse metrics_json for run %s", row["run_id"], exc_info=True)
                 metrics = {}
             runs.append(
                 {

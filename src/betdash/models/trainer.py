@@ -499,6 +499,7 @@ class Trainer:
         try:
             from sklearn.linear_model import LogisticRegression
         except Exception:
+            logger.debug("trainer: sklearn unavailable, cannot train logreg", exc_info=True)
             return None
         if len(set(y)) < 2:
             return {"type": "constant", "p": sum(y) / len(y), "features": feature_names}
@@ -520,6 +521,7 @@ class Trainer:
             try:
                 prob = float(clf.predict_proba(X)[0][1])
             except Exception:
+                logger.debug("trainer: predict_proba failed, using 0.5", exc_info=True)
                 prob = 0.5
             return min(max(prob, 1e-6), 1 - 1e-6)
         return 0.5
