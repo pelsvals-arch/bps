@@ -7,12 +7,27 @@ from betdash.bets.signals import list_signals
 from betdash.cli import app as console_app
 from betdash.db.repository import Repository
 
-
 ROWS = (
-    ("old-observed", "e1", "match_winner", "p1", 0.55, 2.0,
-     "2026-01-01T10:00:00+00:00", "2026-01-05T00:00:00+00:00"),
-    ("new-observed", "e2", "match_winner", "p2", 0.60, 2.0,
-     "2026-01-04T10:00:00+00:00", "2026-01-02T00:00:00+00:00"),
+    (
+        "old-observed",
+        "e1",
+        "match_winner",
+        "p1",
+        0.55,
+        2.0,
+        "2026-01-01T10:00:00+00:00",
+        "2026-01-05T00:00:00+00:00",
+    ),
+    (
+        "new-observed",
+        "e2",
+        "match_winner",
+        "p2",
+        0.60,
+        2.0,
+        "2026-01-04T10:00:00+00:00",
+        "2026-01-02T00:00:00+00:00",
+    ),
 )
 
 
@@ -41,8 +56,16 @@ def test_list_signals_keeps_newest_observation_per_market_key(tmp_path):
         conn.execute(
             "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,created_at) "
             "VALUES(?,?,?,?,?,?,?,?)",
-            ("stale-duplicate", "e2", "match_winner", "p2", 0.90, 2.0,
-             "2026-01-03T10:00:00+00:00", "2026-01-06T00:00:00+00:00"),
+            (
+                "stale-duplicate",
+                "e2",
+                "match_winner",
+                "p2",
+                0.90,
+                2.0,
+                "2026-01-03T10:00:00+00:00",
+                "2026-01-06T00:00:00+00:00",
+            ),
         )
 
     signals = list_signals(repo)

@@ -14,9 +14,7 @@ from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
 from betdash.normalize import canon_market
 
-FIXTURE_HTML = (
-    Path(__file__).parent / "fixtures/marathon_ssr.html"
-).read_text(encoding="utf-8")
+FIXTURE_HTML = (Path(__file__).parent / "fixtures/marathon_ssr.html").read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -122,7 +120,9 @@ def test_default_fetch_uses_new_marathon_host():
             return httpx.Response(404, json={"error": "not found"})
         return httpx.Response(200, text=FIXTURE_HTML)
 
-    adapter = MarathonAdapter(Settings(), client=httpx.Client(transport=httpx.MockTransport(handler)))
+    adapter = MarathonAdapter(
+        Settings(), client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
     try:
         assert adapter.fetch_snapshot()
     finally:

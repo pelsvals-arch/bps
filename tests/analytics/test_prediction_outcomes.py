@@ -1,18 +1,26 @@
 from __future__ import annotations
 
+import importlib
 import sqlite3
 from datetime import datetime, timezone
 
 import pytest
 
-import importlib
-
-prediction_outcomes_module = importlib.import_module("betdash.analytics.prediction_outcomes")
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes, prediction_outcomes
 from betdash.db.repository import Repository
 
+prediction_outcomes_module = importlib.import_module("betdash.analytics.prediction_outcomes")
 
-def _seed(db_path, *, with_result=True, model_prob=0.5, result_a="Roger Federer", result_b="Novak Djokovic", score="6-4 6-4"):
+
+def _seed(
+    db_path,
+    *,
+    with_result=True,
+    model_prob=0.5,
+    result_a="Roger Federer",
+    result_b="Novak Djokovic",
+    score="6-4 6-4",
+):
     repo = Repository(str(db_path))
     conn = sqlite3.connect(str(db_path))
     now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
@@ -41,7 +49,7 @@ def test_outcome_passes_result_comment_to_score_parser(monkeypatch):
         captured["score"] = score
         captured["comment"] = comment
         return "left"
-    
+
     monkeypatch.setattr(prediction_outcomes_module, "winner_side_with_source_fallback", fake_parser)
     row = {
         "participant_a": "Roger Federer",

@@ -49,10 +49,7 @@ def test_init_db_creates_tables(tmp_path):
     assert db.exists()
     with sqlite3.connect(db) as conn:
         names = {
-            row[0]
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            )
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
     assert EXPECTED_TABLES <= names
 
@@ -150,15 +147,9 @@ def test_adapter_health_round_trip(tmp_path):
 
 def test_adapter_health_upsert_keeps_one_row_per_bookmaker(tmp_path):
     repo = Repository(str(tmp_path / "bet.sqlite"))
-    repo.upsert_adapter_health(
-        AdapterHealth("pari", "degraded", None, 3, "1")
-    )
-    repo.upsert_adapter_health(
-        AdapterHealth("pari", "ok", NOW, 0, "1")
-    )
-    repo.upsert_adapter_health(
-        AdapterHealth("fonbet", "ok", NOW, 0, "2")
-    )
+    repo.upsert_adapter_health(AdapterHealth("pari", "degraded", None, 3, "1"))
+    repo.upsert_adapter_health(AdapterHealth("pari", "ok", NOW, 0, "1"))
+    repo.upsert_adapter_health(AdapterHealth("fonbet", "ok", NOW, 0, "2"))
 
     health = {row.bookmaker: row for row in repo.adapter_health()}
     assert set(health) == {"pari", "fonbet"}

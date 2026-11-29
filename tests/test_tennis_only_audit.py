@@ -1,9 +1,15 @@
 from pathlib import Path
 
-
 BANNED = (
-    "basketball", "dota2", "cs2", "NBA", "football", "hockey",
-    "map_winner", "total_maps", "map_handicap",
+    "basketball",
+    "dota2",
+    "cs2",
+    "NBA",
+    "football",
+    "hockey",
+    "map_winner",
+    "total_maps",
+    "map_handicap",
 )
 ALLOW = {"tests/db/test_tennis_migration.py"}
 

@@ -135,10 +135,13 @@ def test_archive_and_purge_handles_null_event_uid(tmp_path):
     assert _orphans(db) == 0
     ac = sqlite3.connect(archive)
     try:
-        assert ac.execute("SELECT COUNT(*) FROM canonical_events WHERE sport = 'basketball'").fetchone()[0] == 2
-        assert ac.execute(
-            "SELECT COUNT(*) FROM events WHERE event_uid IS NULL"
-        ).fetchone()[0] == 1
+        assert (
+            ac.execute(
+                "SELECT COUNT(*) FROM canonical_events WHERE sport = 'basketball'"
+            ).fetchone()[0]
+            == 2
+        )
+        assert ac.execute("SELECT COUNT(*) FROM events WHERE event_uid IS NULL").fetchone()[0] == 1
     finally:
         ac.close()
 
@@ -161,11 +164,16 @@ def test_main_validates_checkpoint_before_purge(tmp_path):
     checkpoint.write_text("not json", encoding="utf-8")
 
     with pytest.raises(json.JSONDecodeError):
-        main([
-            "--db", str(db),
-            "--archive", str(tmp_path / "archive.sqlite"),
-            "--checkpoint", str(checkpoint),
-        ])
+        main(
+            [
+                "--db",
+                str(db),
+                "--archive",
+                str(tmp_path / "archive.sqlite"),
+                "--checkpoint",
+                str(checkpoint),
+            ]
+        )
 
     assert _sports(db) == {"tennis", "basketball"}
 
@@ -202,11 +210,16 @@ def test_main_runs_with_explicit_paths(tmp_path, capsys):
     )
     archive = tmp_path / "archive.sqlite"
 
-    rc = main([
-        "--db", str(db),
-        "--archive", str(archive),
-        "--checkpoint", str(checkpoint),
-    ])
+    rc = main(
+        [
+            "--db",
+            str(db),
+            "--archive",
+            str(archive),
+            "--checkpoint",
+            str(checkpoint),
+        ]
+    )
     report = json.loads(capsys.readouterr().out)
 
     assert rc == 0

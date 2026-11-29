@@ -159,7 +159,14 @@ def test_non_tennis_sport_is_unknown(raw):
 
 @pytest.mark.parametrize(
     "raw",
-    ["table tennis", "tabletennis", "table-tennis", "non-tennis", "not tennis", "настольный теннис"],
+    [
+        "table tennis",
+        "tabletennis",
+        "table-tennis",
+        "non-tennis",
+        "not tennis",
+        "настольный теннис",
+    ],
 )
 def test_tennis_substrings_are_not_tennis(raw):
     assert canon_sport(raw) == ""
@@ -232,10 +239,7 @@ def test_event_uid_uses_normalized_sport():
 def test_event_uid_differs_for_different_participants():
     reg = registry()
     other = make_raw(participants=("Djokovic N.", "Ivanov"))
-    assert (
-        normalize_event(make_raw(), reg).event_uid
-        != normalize_event(other, reg).event_uid
-    )
+    assert normalize_event(make_raw(), reg).event_uid != normalize_event(other, reg).event_uid
 
 
 def test_event_uid_differs_for_different_league():

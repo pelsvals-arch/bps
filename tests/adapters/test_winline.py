@@ -6,7 +6,6 @@ import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
-
 from betdash.adapters.base import Adapter
 from betdash.adapters.winline import ADAPTER_VERSION, INIT_MESSAGES, WS_PATH, WinlineAdapter
 from betdash.config import Settings
@@ -98,12 +97,78 @@ def test_parse_frame_missing_start_at_is_none():
 def test_parse_frame_preserves_is_live_and_filters_non_tennis_sports():
     frame = _build_frame(
         [
-            dict(event_id="1", sport=1, league="ATP", p1="A", p2="B", market=0x0556, outcome=1, odds=200, live=1, start=0),
-            dict(event_id="1", sport=1, league="ATP", p1="A", p2="B", market=0x0556, outcome=2, odds=180, live=1, start=0),
-            dict(event_id="2", sport=2, league="NBA", p1="T1", p2="T2", market=0x0556, outcome=1, odds=170, live=0, start=0),
-            dict(event_id="3", sport=3, league="ESL", p1="T1", p2="T2", market=0x0556, outcome=1, odds=210, live=0, start=0),
-            dict(event_id="4", sport=4, league="BLAST", p1="C1", p2="C2", market=0x0556, outcome=1, odds=160, live=0, start=0),
-            dict(event_id="5", sport=99, league="X", p1="X", p2="Y", market=0x0556, outcome=1, odds=150, live=0, start=0),
+            dict(
+                event_id="1",
+                sport=1,
+                league="ATP",
+                p1="A",
+                p2="B",
+                market=0x0556,
+                outcome=1,
+                odds=200,
+                live=1,
+                start=0,
+            ),
+            dict(
+                event_id="1",
+                sport=1,
+                league="ATP",
+                p1="A",
+                p2="B",
+                market=0x0556,
+                outcome=2,
+                odds=180,
+                live=1,
+                start=0,
+            ),
+            dict(
+                event_id="2",
+                sport=2,
+                league="NBA",
+                p1="T1",
+                p2="T2",
+                market=0x0556,
+                outcome=1,
+                odds=170,
+                live=0,
+                start=0,
+            ),
+            dict(
+                event_id="3",
+                sport=3,
+                league="ESL",
+                p1="T1",
+                p2="T2",
+                market=0x0556,
+                outcome=1,
+                odds=210,
+                live=0,
+                start=0,
+            ),
+            dict(
+                event_id="4",
+                sport=4,
+                league="BLAST",
+                p1="C1",
+                p2="C2",
+                market=0x0556,
+                outcome=1,
+                odds=160,
+                live=0,
+                start=0,
+            ),
+            dict(
+                event_id="5",
+                sport=99,
+                league="X",
+                p1="X",
+                p2="Y",
+                market=0x0556,
+                outcome=1,
+                odds=150,
+                live=0,
+                start=0,
+            ),
         ]
     )
     rows = WinlineAdapter(Settings()).parse_frame(frame)
@@ -115,7 +180,18 @@ def test_parse_frame_preserves_is_live_and_filters_non_tennis_sports():
 def test_parse_frame_ignores_unknown_market():
     frame = _build_frame(
         [
-            dict(event_id="1", sport=1, league="ATP", p1="A", p2="B", market=0x0999, outcome=1, odds=200, live=0, start=0),
+            dict(
+                event_id="1",
+                sport=1,
+                league="ATP",
+                p1="A",
+                p2="B",
+                market=0x0999,
+                outcome=1,
+                odds=200,
+                live=0,
+                start=0,
+            ),
         ]
     )
     assert WinlineAdapter(Settings()).parse_frame(frame) == []
@@ -123,7 +199,20 @@ def test_parse_frame_ignores_unknown_market():
 
 def test_parse_frame_accepts_uncompressed_payload():
     frame = _build_frame(
-        [dict(event_id="1", sport=1, league="ATP", p1="A", p2="B", market=0x0556, outcome=1, odds=200, live=0, start=0)],
+        [
+            dict(
+                event_id="1",
+                sport=1,
+                league="ATP",
+                p1="A",
+                p2="B",
+                market=0x0556,
+                outcome=1,
+                odds=200,
+                live=0,
+                start=0,
+            )
+        ],
         compress=False,
     )
     rows = WinlineAdapter(Settings()).parse_frame(frame)

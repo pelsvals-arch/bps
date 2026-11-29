@@ -1,9 +1,9 @@
 import pytest
 
 from betdash.tennis.distribution import empirical_score_distribution
+from betdash.tennis.evaluation import evaluation_report
 from betdash.tennis.markets import market_probabilities, resolve_tennis_market
 from betdash.tennis.score import parse_tennis_score
-from betdash.tennis.evaluation import evaluation_report
 
 
 def test_p2_settlement_preserves_void_totals():
@@ -105,4 +105,6 @@ def test_value_ev_requires_real_odds_and_model_probability():
 
     assert evaluation_report([base])["value_ev"] > 0
     assert evaluation_report([{**base, "market_odds": 1.0}])["value_samples"] == 0
-    assert evaluation_report([{**base, "distribution": {((6, 4), (6, 3)): 1.0}}])["value_ev"] is None
+    assert (
+        evaluation_report([{**base, "distribution": {((6, 4), (6, 3)): 1.0}}])["value_ev"] is None
+    )

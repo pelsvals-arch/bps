@@ -12,7 +12,14 @@ def test_prediction_outcomes_uses_comment_and_source(tmp_path):
         conn.execute(
             "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
             "VALUES (?,?,?,?,?,?)",
-            ("e1", "tennis", "ATP", json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]), "2026-01-02T10:00:00Z", 1.0),
+            (
+                "e1",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]),
+                "2026-01-02T10:00:00Z",
+                1.0,
+            ),
         )
         conn.execute(
             "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
@@ -22,11 +29,22 @@ def test_prediction_outcomes_uses_comment_and_source(tmp_path):
         conn.execute(
             "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source,comment) "
             "VALUES (?,?,?,?,?,?,?,?)",
-            ("e1", "Novak Djokovic", "Carlos Alcaraz", "", "ATP", "2026-01-02", "tennis-data", "walkover"),
+            (
+                "e1",
+                "Novak Djokovic",
+                "Carlos Alcaraz",
+                "",
+                "ATP",
+                "2026-01-02",
+                "tennis-data",
+                "walkover",
+            ),
         )
 
     report = backfill_prediction_outcomes(repo)
     assert report["settled"] == 1
     with repo.connection() as conn:
-        row = conn.execute("SELECT actual FROM prediction_outcomes WHERE prediction_id='p1'").fetchone()
+        row = conn.execute(
+            "SELECT actual FROM prediction_outcomes WHERE prediction_id='p1'"
+        ).fetchone()
     assert row["actual"] == 1

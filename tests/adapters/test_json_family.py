@@ -21,9 +21,7 @@ from betdash.db.repository import AdapterHealth
 from betdash.normalize import canon_market
 
 FIXTURE = json.loads(
-    (Path(__file__).parent / "fixtures/json_family_sample.json").read_text(
-        encoding="utf-8"
-    )
+    (Path(__file__).parent / "fixtures/json_family_sample.json").read_text(encoding="utf-8")
 )
 HOST = "https://pari.test"
 LINE_HOST = "line-lb51.bk6bba-resources.com"
@@ -120,9 +118,7 @@ def test_carries_event_metadata_and_scheduled_start():
     assert first.sport == "Теннис"
     assert first.league == "ATP Tour"
     assert first.participants == ("Djokovic N.", "Alcaraz C.")
-    assert first.start_at == datetime(
-        2026, 3, 1, 15, 0, tzinfo=timezone(timedelta(hours=3))
-    )
+    assert first.start_at == datetime(2026, 3, 1, 15, 0, tzinfo=timezone(timedelta(hours=3)))
     assert second.start_at == first.start_at
     assert first.is_live is False
     assert before <= first.observed_at <= after
@@ -150,12 +146,16 @@ def test_pairs_top_level_factors_with_top_level_events_in_order():
 
 
 def test_participants_prefer_team_fields_and_fall_back_to_name():
-    by_id = {r.source_event_id: r for r in JsonFamilyAdapter("pari", Settings()).parse_fixture(FIXTURE)}
+    by_id = {
+        r.source_event_id: r for r in JsonFamilyAdapter("pari", Settings()).parse_fixture(FIXTURE)
+    }
     assert by_id["1001"].participants == ("Djokovic N.", "Alcaraz C.")
 
 
 def test_resolves_sport_through_parents_and_filters_non_tennis_events():
-    by_id = {r.source_event_id: r for r in JsonFamilyAdapter("pari", Settings()).parse_fixture(FIXTURE)}
+    by_id = {
+        r.source_event_id: r for r in JsonFamilyAdapter("pari", Settings()).parse_fixture(FIXTURE)
+    }
     assert (by_id["1001"].sport, by_id["1001"].league) == ("Теннис", "ATP Tour")
     assert "2001" not in by_id
 
@@ -211,9 +211,7 @@ def test_epoch_start_time_is_converted_to_utc():
                 "startTime": expected.timestamp(),
             }
         ],
-        "customFactors": [
-            {"e": 7, "factors": [{"f": 921, "v": 2.0}, {"f": 923, "v": 3.0}]}
-        ],
+        "customFactors": [{"e": 7, "factors": [{"f": 921, "v": 2.0}, {"f": 923, "v": 3.0}]}],
     }
     raw = JsonFamilyAdapter("pari", Settings()).parse_fixture(payload)
     assert raw[0].start_at == expected
@@ -221,12 +219,8 @@ def test_epoch_start_time_is_converted_to_utc():
 
 def test_unparseable_start_time_is_none():
     payload = {
-        "events": [
-            {"id": 7, "team1": "A", "team2": "B", "startTime": "not-a-date"}
-        ],
-        "customFactors": [
-            {"e": 7, "factors": [{"f": 921, "v": 2.0}, {"f": 923, "v": 3.0}]}
-        ],
+        "events": [{"id": 7, "team1": "A", "team2": "B", "startTime": "not-a-date"}],
+        "customFactors": [{"e": 7, "factors": [{"f": 921, "v": 2.0}, {"f": 923, "v": 3.0}]}],
     }
     raw = JsonFamilyAdapter("pari", Settings()).parse_fixture(payload)
     assert all(r.start_at is None for r in raw)

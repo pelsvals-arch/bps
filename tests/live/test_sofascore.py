@@ -30,6 +30,7 @@ def _opener(payload):
         assert "api.sofascore.com" in url
         assert timeout == 5
         return _Response(json.dumps(payload).encode())
+
     return open_url
 
 
@@ -51,7 +52,9 @@ def _event(event_id, home, away, home_translation=None):
 
 
 def test_fetch_live_events_parses_all_supported_sports():
-    payload = {"events": [_event(1, "Djokovic", "Alcaraz", "Джокович"), _event(2, "Team A", "Team B")]}
+    payload = {
+        "events": [_event(1, "Djokovic", "Alcaraz", "Джокович"), _event(2, "Team A", "Team B")]
+    }
 
     assert fetch_live_events("tennis", opener=_opener(payload)) == [
         {
@@ -80,7 +83,9 @@ def test_fetch_live_events_parses_all_supported_sports():
 
 
 def test_live_score_describes_tennis_markets():
-    rows = fetch_live_events("tennis", opener=_opener({"events": [_event(3, "Sweeny", "Schoolkate")]}))
+    rows = fetch_live_events(
+        "tennis", opener=_opener({"events": [_event(3, "Sweeny", "Schoolkate")]})
+    )
     row = rows[0]
 
     assert row["score"]["sets"] == {"home": 1, "away": 2}
@@ -107,7 +112,10 @@ def test_live_score_handles_missing_score_fields():
     assert row["score"]["games"] == {"home": 0, "away": 0}
     assert row["score"]["current_set"] == 1
     assert {state["market"] for state in row["market_states"]} == {
-        "match_winner", "set_winner", "total_games", "game_handicap"
+        "match_winner",
+        "set_winner",
+        "total_games",
+        "game_handicap",
     }
 
 
@@ -120,9 +128,7 @@ def test_digitless_status_keeps_set_and_completed_sets_honest():
     row = fetch_live_events("tennis", opener=_opener({"events": [event]}))[0]
 
     assert row["score"]["current_set"] == 2
-    assert row["score"]["completed_sets"] == [
-        {"set": 1, "score": "6:4", "winner": "home"}
-    ]
+    assert row["score"]["completed_sets"] == [{"set": 1, "score": "6:4", "winner": "home"}]
 
 
 def test_period_present_only_in_away_score_is_counted():
@@ -185,7 +191,9 @@ def test_cached_live_events_returns_last_good_rows_on_error():
     def broken(url, timeout=None):
         raise OSError("offline")
 
-    good = fetch_live_events_cached("tennis", opener=_opener({"events": [_event(7, "Rublev", "Zverev")]}), now=lambda: 100)
+    good = fetch_live_events_cached(
+        "tennis", opener=_opener({"events": [_event(7, "Rublev", "Zverev")]}), now=lambda: 100
+    )
     fallback = fetch_live_events_cached("tennis", opener=broken, now=lambda: 200)
 
     assert [row["event_id"] for row in fallback] == [row["event_id"] for row in good]
@@ -235,6 +243,7 @@ def broken_opener(url, timeout=None):
 
 def test_default_fetch_falls_back_to_curl(monkeypatch):
     import subprocess
+
     import betdash.live.sofascore as sofascore
 
     def blocked(url, timeout=None):
@@ -262,7 +271,9 @@ def test_custom_opener_failure_does_not_invoke_curl(monkeypatch):
     monkeypatch.setattr(
         sofascore,
         "subprocess",
-        SimpleNamespace(run=lambda *args, **kwargs: pytest.fail("curl must not be called"), PIPE=subprocess.PIPE),
+        SimpleNamespace(
+            run=lambda *args, **kwargs: pytest.fail("curl must not be called"), PIPE=subprocess.PIPE
+        ),
         raising=False,
     )
 
@@ -271,6 +282,7 @@ def test_custom_opener_failure_does_not_invoke_curl(monkeypatch):
 
 def test_curl_failure_returns_empty(monkeypatch):
     import subprocess
+
     import betdash.live.sofascore as sofascore
 
     def blocked(url, timeout=None):
@@ -288,6 +300,7 @@ def test_curl_failure_returns_empty(monkeypatch):
 
 def test_curl_timeout_returns_empty(monkeypatch):
     import subprocess
+
     import betdash.live.sofascore as sofascore
 
     def blocked(url, timeout=None):

@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
+
 from betdash.db.repository import AdapterHealth, Repository
+
 
 def test_adapter_health_quality_fields(tmp_path):
     repo = Repository(str(tmp_path / "t.sqlite"))

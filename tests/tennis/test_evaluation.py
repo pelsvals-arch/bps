@@ -31,8 +31,18 @@ def test_evaluation_report_does_not_claim_value_without_market_probability():
 
 def test_evaluation_report_uses_chronological_pairs_only():
     rows = [
-        {"distribution": {((6, 4), (6, 3)): 0.6, ((4, 6), (3, 6)): 0.4}, "actual_score": "6-4 6-3", "actual": 1, "observed_at": "2026-01-02T12:00:00+00:00"},
-        {"distribution": {((6, 4), (6, 3)): 0.4, ((4, 6), (3, 6)): 0.6}, "actual_score": "4-6 3-6", "actual": 0, "observed_at": "2026-01-01T12:00:00+00:00"},
+        {
+            "distribution": {((6, 4), (6, 3)): 0.6, ((4, 6), (3, 6)): 0.4},
+            "actual_score": "6-4 6-3",
+            "actual": 1,
+            "observed_at": "2026-01-02T12:00:00+00:00",
+        },
+        {
+            "distribution": {((6, 4), (6, 3)): 0.4, ((4, 6), (3, 6)): 0.6},
+            "actual_score": "4-6 3-6",
+            "actual": 0,
+            "observed_at": "2026-01-01T12:00:00+00:00",
+        },
     ]
 
     report = evaluation_report(rows)

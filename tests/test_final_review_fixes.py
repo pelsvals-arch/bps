@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from betdash.backtest.engine import BacktestEngine
 from betdash.config import Settings
@@ -13,17 +13,19 @@ def test_engine_legacy_score_alias_still_works():
 
 
 def _rows(party, p1_prob):
-    return [{
-        "event_uid": "e1",
-        "event_start_at": START.isoformat(),
-        "features": {"signal": 1.0},
-        "actual": 1,
-        "p1": party,
-        "p1_prob": p1_prob,
-        "market_p1": 0.99,
-        "market_coverage": 2,
-        "offered_odds": 2.0,
-    }]
+    return [
+        {
+            "event_uid": "e1",
+            "event_start_at": START.isoformat(),
+            "features": {"signal": 1.0},
+            "actual": 1,
+            "p1": party,
+            "p1_prob": p1_prob,
+            "market_p1": 0.99,
+            "market_coverage": 2,
+            "offered_odds": 2.0,
+        }
+    ]
 
 
 def test_stake_uses_model_probability_not_participant_id(tmp_path):

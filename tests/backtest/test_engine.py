@@ -7,7 +7,6 @@ from betdash.db.repository import Repository, Snapshot
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 END = datetime(2026, 1, 31, tzinfo=timezone.utc)
 T0 = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
@@ -42,7 +41,15 @@ def seed_repo(tmp_path, *, duplicate_close: bool = False) -> Repository:
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(event_uid) DO UPDATE SET market_close_at=excluded.market_close_at
             """,
-            ("e1", "tennis", "ATP", '["p1","p2"]', EVENT_START.isoformat(), CLOSE.isoformat(), 0.99),
+            (
+                "e1",
+                "tennis",
+                "ATP",
+                '["p1","p2"]',
+                EVENT_START.isoformat(),
+                CLOSE.isoformat(),
+                0.99,
+            ),
         )
 
     snaps = [
@@ -58,12 +65,19 @@ def seed_repo(tmp_path, *, duplicate_close: bool = False) -> Repository:
         Snapshot("e1", "b2", "match_winner", "p2", 2.15, CLOSE, "s2", "v1"),
     ]
     if duplicate_close:
-        snaps.extend([
-            Snapshot("e1", "b1", "match_winner", "p1", 1.95, CLOSE, "s1", "v1"),
-            Snapshot("e1", "b1", "match_winner", "p2", 2.05, CLOSE, "s1", "v1"),
-        ])
+        snaps.extend(
+            [
+                Snapshot("e1", "b1", "match_winner", "p1", 1.95, CLOSE, "s1", "v1"),
+                Snapshot("e1", "b1", "match_winner", "p2", 2.05, CLOSE, "s1", "v1"),
+            ]
+        )
     repo.save_snapshots(snaps)
-    repo.save_result("e1", ResultRow(participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"))
+    repo.save_result(
+        "e1",
+        ResultRow(
+            participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"
+        ),
+    )
     return repo
 
 
@@ -98,13 +112,20 @@ def test_missing_close_snapshot_excludes_clv_but_keeps_signal(tmp_path):
             "INSERT INTO events(event_uid, sport, league, participant_ids, start_at, market_close_at, mapping_confidence) VALUES (?,?,?,?,?,?,?)",
             ("e1", "tennis", "ATP", '["p1","p2"]', EVENT_START.isoformat(), None, 0.99),
         )
-    repo.save_snapshots([
-        Snapshot("e1", "b1", "match_winner", "p1", 2.0, T0, "s1", "v1"),
-        Snapshot("e1", "b1", "match_winner", "p2", 2.0, T0, "s1", "v1"),
-        Snapshot("e1", "b2", "match_winner", "p1", 1.9, T0, "s2", "v1"),
-        Snapshot("e1", "b2", "match_winner", "p2", 2.1, T0, "s2", "v1"),
-    ])
-    repo.save_result("e1", ResultRow(participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"))
+    repo.save_snapshots(
+        [
+            Snapshot("e1", "b1", "match_winner", "p1", 2.0, T0, "s1", "v1"),
+            Snapshot("e1", "b1", "match_winner", "p2", 2.0, T0, "s1", "v1"),
+            Snapshot("e1", "b2", "match_winner", "p1", 1.9, T0, "s2", "v1"),
+            Snapshot("e1", "b2", "match_winner", "p2", 2.1, T0, "s2", "v1"),
+        ]
+    )
+    repo.save_result(
+        "e1",
+        ResultRow(
+            participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"
+        ),
+    )
     report = BacktestEngine(repo, ConstantModel()).run(START, END)
     assert len(report.predictions) >= 1
     assert all(p.clv is None for p in report.predictions)
@@ -116,13 +137,20 @@ def test_signal_requires_two_book_coverage(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
     event = CanonicalEvent("e1", "tennis", "ATP", ("p1", "p2"), EVENT_START, 0.99)
     repo.upsert_canonical_event(event)
-    repo.save_snapshots([
-        Snapshot("e1", "b1", "match_winner", "p1", 2.0, T0, "s1", "v1"),
-        Snapshot("e1", "b1", "match_winner", "p2", 2.0, T0, "s1", "v1"),
-        # second book missing p1 -> coverage for p1 < 2
-        Snapshot("e1", "b2", "match_winner", "p2", 2.1, T0, "s2", "v1"),
-    ])
-    repo.save_result("e1", ResultRow(participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"))
+    repo.save_snapshots(
+        [
+            Snapshot("e1", "b1", "match_winner", "p1", 2.0, T0, "s1", "v1"),
+            Snapshot("e1", "b1", "match_winner", "p2", 2.0, T0, "s1", "v1"),
+            # second book missing p1 -> coverage for p1 < 2
+            Snapshot("e1", "b2", "match_winner", "p2", 2.1, T0, "s2", "v1"),
+        ]
+    )
+    repo.save_result(
+        "e1",
+        ResultRow(
+            participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"
+        ),
+    )
     report = BacktestEngine(repo, ConstantModel()).run(START, END)
     assert all(p.outcome != "p1" for p in report.predictions)
 
@@ -131,13 +159,20 @@ def test_actual_ambiguous_market_returns_none_not_guess(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
     event = CanonicalEvent("e1", "tennis", "ATP", ("p1", "p2"), EVENT_START, 0.99)
     repo.upsert_canonical_event(event)
-    repo.save_snapshots([
-        Snapshot("e1", "b1", "total_over_2.5", "over", 1.9, T0, "s1", "v1"),
-        Snapshot("e1", "b1", "total_over_2.5", "under", 1.9, T0, "s1", "v1"),
-        Snapshot("e1", "b2", "total_over_2.5", "over", 1.95, T0, "s2", "v1"),
-        Snapshot("e1", "b2", "total_over_2.5", "under", 1.85, T0, "s2", "v1"),
-    ])
-    repo.save_result("e1", ResultRow(participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"))
+    repo.save_snapshots(
+        [
+            Snapshot("e1", "b1", "total_over_2.5", "over", 1.9, T0, "s1", "v1"),
+            Snapshot("e1", "b1", "total_over_2.5", "under", 1.9, T0, "s1", "v1"),
+            Snapshot("e1", "b2", "total_over_2.5", "over", 1.95, T0, "s2", "v1"),
+            Snapshot("e1", "b2", "total_over_2.5", "under", 1.85, T0, "s2", "v1"),
+        ]
+    )
+    repo.save_result(
+        "e1",
+        ResultRow(
+            participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"
+        ),
+    )
     report = BacktestEngine(repo, ConstantModel()).run(START, END)
     # ambiguous/non-winner market: do not guess actual
     assert report.predictions == []
@@ -161,7 +196,12 @@ def test_clv_uses_persisted_canonical_market_close(tmp_path):
         Snapshot("e1", "b2", "match_winner", "p2", 2.15, CLOSE, "s2", "v1"),
     ]
     repo.save_snapshots(snaps)
-    repo.save_result("e1", ResultRow(participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"))
+    repo.save_result(
+        "e1",
+        ResultRow(
+            participant_a="p1", participant_b="p2", date="2026-01-10", score="2-0", league="ATP"
+        ),
+    )
 
     # Ensure no events.market_close_at row is required.
     with repo._connect() as conn:

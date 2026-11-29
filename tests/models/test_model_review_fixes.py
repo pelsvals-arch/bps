@@ -80,8 +80,12 @@ def test_market_prior_requires_fresh_nonlive_and_two_books():
 def test_market_probs_uses_real_prior_only_with_coverage():
     trainer = Trainer.__new__(Trainer)
 
-    low = trainer._market_probs("match_winner", None, {}, 0.7, object(), alpha=0.3, market_p1=0.4, coverage_books=1)
-    good = trainer._market_probs("match_winner", None, {}, 0.7, object(), alpha=0.3, market_p1=0.4, coverage_books=2)
+    low = trainer._market_probs(
+        "match_winner", None, {}, 0.7, object(), alpha=0.3, market_p1=0.4, coverage_books=1
+    )
+    good = trainer._market_probs(
+        "match_winner", None, {}, 0.7, object(), alpha=0.3, market_p1=0.4, coverage_books=2
+    )
 
     assert low["p1"] == pytest.approx(0.7)
     assert low["p2"] == pytest.approx(0.3)
@@ -105,8 +109,7 @@ def test_oof_metrics_use_actual_market_pairs_and_stakes(tmp_path):
             }
         )
     oof_rows = [
-        (0.65 if actual else 0.35, actual, row)
-        for row, actual in zip(rows, [1, 0, 1, 0, 1, 0])
+        (0.65 if actual else 0.35, actual, row) for row, actual in zip(rows, [1, 0, 1, 0, 1, 0])
     ]
 
     metrics = trainer._build_metrics(rows, [], {"accuracy": None}, oof_rows=oof_rows)
@@ -122,8 +125,7 @@ def test_kelly_fraction_never_returns_negative_on_bad_cap():
 
 def test_model_diagnostics_displays_oof_metrics():
     source = (
-        Path(__file__).resolve().parents[2]
-        / "src" / "betdash" / "app" / "dashboard.py"
+        Path(__file__).resolve().parents[2] / "src" / "betdash" / "app" / "dashboard.py"
     ).read_text(encoding="utf-8")
     assert "oof_brier" in source
     assert "OOF" in source
@@ -158,8 +160,12 @@ def test_generate_predictions_applies_oof_calibration(tmp_path):
     recent = future - timedelta(minutes=30)
     repo.upsert_canonical_event(
         CanonicalEvent(
-            event_uid="cal", sport="tennis", league="ATP",
-            participant_ids=("p1", "p2"), start_at=future, mapping_confidence=0.99,
+            event_uid="cal",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("p1", "p2"),
+            start_at=future,
+            mapping_confidence=0.99,
         )
     )
     repo.save_snapshots(
@@ -174,7 +180,9 @@ def test_generate_predictions_applies_oof_calibration(tmp_path):
     breaks = [(0.0, 1.0, 0.9)]
 
     preds = trainer._generate_predictions(
-        "run", None, {"tennis": __import__("betdash.models.baseline", fromlist=["EloRating"]).EloRating()},
+        "run",
+        None,
+        {"tennis": __import__("betdash.models.baseline", fromlist=["EloRating"]).EloRating()},
         {"tennis": __import__("betdash.models.baseline", fromlist=["GlickoRating"]).GlickoRating()},
         calibration_breaks=breaks,
     )

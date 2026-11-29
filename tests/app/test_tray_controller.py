@@ -14,9 +14,10 @@ def test_tray_start_stop_open(tmp_path):
         dashboard_command=("python", "-c", "import time; time.sleep(5)"),
         workdir=str(tmp_path),
     )
-    with patch("betdash.app.tray.webbrowser.open") as open_browser, patch(
-        "betdash.app.tray.subprocess.Popen"
-    ) as popen:
+    with (
+        patch("betdash.app.tray.webbrowser.open") as open_browser,
+        patch("betdash.app.tray.subprocess.Popen") as popen,
+    ):
         proc = MagicMock()
         proc.poll.return_value = None
         popen.return_value = proc
@@ -33,9 +34,10 @@ def test_tray_start_stop_open(tmp_path):
 
 def test_tray_does_not_start_workers_in_process(tmp_path):
     tc = TrayController(settings=_settings(tmp_path), dashboard_command=("python", "-V"))
-    with patch("betdash.app.tray.subprocess.Popen") as popen, patch(
-        "betdash.app.dashboard.StreamlitRuntime.start_workers"
-    ) as start_workers:
+    with (
+        patch("betdash.app.tray.subprocess.Popen") as popen,
+        patch("betdash.app.dashboard.StreamlitRuntime.start_workers") as start_workers,
+    ):
         proc = MagicMock()
         proc.poll.return_value = None
         popen.return_value = proc
@@ -44,7 +46,10 @@ def test_tray_does_not_start_workers_in_process(tmp_path):
 
 
 def test_status_text_reflects_running_state():
-    base = {"adapters": [{"status": "ok"}, {"status": "degraded"}], "training": {"last_run_id": "r1"}}
+    base = {
+        "adapters": [{"status": "ok"}, {"status": "degraded"}],
+        "training": {"last_run_id": "r1"},
+    }
     assert "RUNNING" in _status_text({**base, "dashboard_running": True})
     assert "STOPPED" in _status_text({**base, "dashboard_running": False})
 

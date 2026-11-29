@@ -8,13 +8,7 @@ def test_binary_fixture_encodes_without_data_loss(tmp_path):
     """Review dumps are release artifacts; verify the encoding property on the tracked fixture."""
     raw = FIXTURE.read_bytes()
     encoded = base64.b64encode(raw).decode("ascii")
-    dump = (
-        f"FILE: {FIXTURE.as_posix()}\n"
-        + "-" * 80
-        + "\n\nENCODING: base64\n\n"
-        + encoded
-        + "\n"
-    )
+    dump = f"FILE: {FIXTURE.as_posix()}\n" + "-" * 80 + "\n\nENCODING: base64\n\n" + encoded + "\n"
     dump_path = tmp_path / "generated-dump.txt"
     dump_path.write_text(dump, encoding="utf-8")
 

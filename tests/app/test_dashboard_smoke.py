@@ -38,11 +38,13 @@ def test_streamlit_runtime_start_workers_is_idempotent(tmp_path):
     repo = MagicMock()
     repo.adapter_health.return_value = []
 
-    with patch("betdash.app.dashboard.default_adapters", return_value=[]), patch(
-        "betdash.app.dashboard.Repository", return_value=repo
-    ), patch("betdash.app.dashboard.Collector", return_value=collector), patch(
-        "betdash.app.dashboard.Trainer", return_value=trainer
-    ), patch("betdash.app.dashboard.RiskEngine"):
+    with (
+        patch("betdash.app.dashboard.default_adapters", return_value=[]),
+        patch("betdash.app.dashboard.Repository", return_value=repo),
+        patch("betdash.app.dashboard.Collector", return_value=collector),
+        patch("betdash.app.dashboard.Trainer", return_value=trainer),
+        patch("betdash.app.dashboard.RiskEngine"),
+    ):
         rt = StreamlitRuntime(settings=settings)
         rt.start_workers()
         rt.start_workers()

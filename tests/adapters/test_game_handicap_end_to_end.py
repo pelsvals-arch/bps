@@ -8,19 +8,26 @@ from betdash.normalize.models import RawOdd
 
 def _json_family_payload():
     return {
-        "events": [{
-            "id": "E1",
-            "sportId": "T1",
-            "team1": "A",
-            "team2": "B",
-            "startTime": 1893456000000,
-        }],
+        "events": [
+            {
+                "id": "E1",
+                "sportId": "T1",
+                "team1": "A",
+                "team2": "B",
+                "startTime": 1893456000000,
+            }
+        ],
         "sports": [{"id": "T1", "name": "Теннис", "kind": "sport"}],
         "tournamentInfos": [{"id": "T1", "caption": "ATP"}],
-        "customFactors": [{"e": "E1", "factors": [
-            {"f": 927, "v": 1.9, "p": -2.5},
-            {"f": 928, "v": 1.9, "p": -2.5},
-        ]}],
+        "customFactors": [
+            {
+                "e": "E1",
+                "factors": [
+                    {"f": 927, "v": 1.9, "p": -2.5},
+                    {"f": 928, "v": 1.9, "p": -2.5},
+                ],
+            }
+        ],
     }
 
 
@@ -50,26 +57,36 @@ def test_raw_odd_carries_line_for_handicap_markets():
 
 def test_marathon_pairs_opposite_signed_handicap_lines():
     def build(first, second):
-        return MarathonAdapter(Settings()).parse_json({"items": [{
-            "name": "Tennis",
-            "sportCode": "tennis",
-            "events": [{
-                "eventId": "1",
-                "sportCode": "tennis",
-                "displayTime": "2027-01-01T00:00:00",
-                "members": {
-                    "1": {"name": "Novak Djokovic"},
-                    "2": {"name": "Carlos Alcaraz"},
-                },
-                "markets": {"m1": {
-                    "model": "MTCH_HB",
-                    "selections": {
-                        "s1": {"name": first, "coeff": {"price": "1.9"}},
-                        "s2": {"name": second, "coeff": {"price": "1.9"}},
-                    },
-                }},
-            }],
-        }]})
+        return MarathonAdapter(Settings()).parse_json(
+            {
+                "items": [
+                    {
+                        "name": "Tennis",
+                        "sportCode": "tennis",
+                        "events": [
+                            {
+                                "eventId": "1",
+                                "sportCode": "tennis",
+                                "displayTime": "2027-01-01T00:00:00",
+                                "members": {
+                                    "1": {"name": "Novak Djokovic"},
+                                    "2": {"name": "Carlos Alcaraz"},
+                                },
+                                "markets": {
+                                    "m1": {
+                                        "model": "MTCH_HB",
+                                        "selections": {
+                                            "s1": {"name": first, "coeff": {"price": "1.9"}},
+                                            "s2": {"name": second, "coeff": {"price": "1.9"}},
+                                        },
+                                    }
+                                },
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
 
     rows = build("1 (+1.5)", "2 (-1.5)")
     assert len(rows) == 2

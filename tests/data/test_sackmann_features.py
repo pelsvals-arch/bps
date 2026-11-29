@@ -1,10 +1,10 @@
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
 
-from betdash.db.repository import Repository
 from betdash.data.sackmann import ingest_sackmann_matches
-from betdash.normalize.models import CanonicalEvent
+from betdash.db.repository import Repository
 from betdash.models.features import build_features
+from betdash.normalize.models import CanonicalEvent
 
 
 def test_tennis_sackmann_features_use_pre_event_history(tmp_path: Path):

@@ -16,7 +16,14 @@ def test_link_prediction_results_scores_outcome_when_uids_differ(tmp_path):
         conn.execute(
             "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
             "VALUES (?,?,?,?,?,?)",
-            (prediction_uid, "tennis", "ATP", json.dumps(["name:Andrey Rublev", "name:Daniil Medvedev"]), "2026-01-02T10:00:00Z", 1.0),
+            (
+                prediction_uid,
+                "tennis",
+                "ATP",
+                json.dumps(["name:Andrey Rublev", "name:Daniil Medvedev"]),
+                "2026-01-02T10:00:00Z",
+                1.0,
+            ),
         )
         conn.execute(
             "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
@@ -33,7 +40,9 @@ def test_link_prediction_results_scores_outcome_when_uids_differ(tmp_path):
     assert report["linked"] == 1
     assert backfill_prediction_outcomes(repo)["settled"] == 1
     with repo._connect() as conn:
-        row = conn.execute("SELECT actual FROM prediction_outcomes WHERE prediction_id='p1'").fetchone()
+        row = conn.execute(
+            "SELECT actual FROM prediction_outcomes WHERE prediction_id='p1'"
+        ).fetchone()
     assert row["actual"] == 1
 
 
@@ -47,12 +56,27 @@ def test_legacy_db_gains_link_table_from_init_db(tmp_path):
         conn.execute(
             "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
             "VALUES (?,?,?,?,?,?)",
-            ("legacy-pred", "tennis", "ATP", json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]), "2026-01-03T10:00:00Z", 1.0),
+            (
+                "legacy-pred",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]),
+                "2026-01-03T10:00:00Z",
+                1.0,
+            ),
         )
         conn.execute(
             "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
             "VALUES (?,?,?,?,?,?,?)",
-            ("legacy-result", "Djokovic N.", "Alcaraz C.", "2-0", "ATP", "2026-01-03", "tennis-data"),
+            (
+                "legacy-result",
+                "Djokovic N.",
+                "Alcaraz C.",
+                "2-0",
+                "ATP",
+                "2026-01-03",
+                "tennis-data",
+            ),
         )
         conn.execute(
             "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "

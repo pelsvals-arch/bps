@@ -22,12 +22,14 @@ def test_market_depth_aggregates_by_event_market_line(tmp_path):
         market_close_at=None,
     )
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    repo.save_snapshots([
-        Snapshot("e1", "pari", "match_winner", "p1", 2.0, t0, "s", "v1"),
-        Snapshot("e1", "fonbet", "match_winner", "p1", 2.1, t0, "s", "v1"),
-        Snapshot("e1", "pari", "match_winner", "p2", 1.8, t0, "s", "v1"),
-        Snapshot("e1", "fonbet", "match_winner", "p2", 1.75, t0, "s", "v1"),
-    ])
+    repo.save_snapshots(
+        [
+            Snapshot("e1", "pari", "match_winner", "p1", 2.0, t0, "s", "v1"),
+            Snapshot("e1", "fonbet", "match_winner", "p1", 2.1, t0, "s", "v1"),
+            Snapshot("e1", "pari", "match_winner", "p2", 1.8, t0, "s", "v1"),
+            Snapshot("e1", "fonbet", "match_winner", "p2", 1.75, t0, "s", "v1"),
+        ]
+    )
 
     rt = StreamlitRuntime(settings=Settings(db_path=str(db)))
     rows = rt.market_depth()
@@ -39,20 +41,26 @@ def test_market_depth_aggregates_by_event_market_line(tmp_path):
 
 
 def test_market_depth_has_no_twenty_event_truncation():
-    source = (Path(__file__).resolve().parents[2] / "src/betdash/app/dashboard.py").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "src/betdash/app/dashboard.py").read_text(
+        encoding="utf-8"
+    )
 
     assert "events[:20]" not in source
 
 
 def test_dashboard_has_prediction_accuracy_screen():
-    source = (Path(__file__).resolve().parents[2] / "src/betdash/app/dashboard.py").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "src/betdash/app/dashboard.py").read_text(
+        encoding="utf-8"
+    )
 
     assert '"Prediction accuracy"' in source
     assert "prediction_outcomes" in source
 
 
 def test_prediction_accuracy_screen_refreshes_outcomes():
-    source = (Path(__file__).resolve().parents[2] / "src/betdash/app/dashboard.py").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "src/betdash/app/dashboard.py").read_text(
+        encoding="utf-8"
+    )
 
     assert "forecast_quality_report(self.repository)" in source
     assert "settled_at_msk" in source

@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 from betdash.backtest.clv import backfill_clv
 from betdash.db.repository import Repository
 
-
 LEGACY_PREDICTIONS = """
 CREATE TABLE predictions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

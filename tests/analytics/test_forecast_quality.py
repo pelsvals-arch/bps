@@ -12,7 +12,14 @@ def _seed(db, *, both_odds=True):
         conn.execute(
             "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
             "VALUES (?,?,?,?,?,?)",
-            ("q-pred", "tennis", "ATP", json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]), "2026-01-04T10:00:00Z", 1.0),
+            (
+                "q-pred",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]),
+                "2026-01-04T10:00:00Z",
+                1.0,
+            ),
         )
         conn.execute(
             "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
@@ -22,7 +29,15 @@ def _seed(db, *, both_odds=True):
         conn.execute(
             "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at) "
             "VALUES (?,?,?,?,?,?,?)",
-            ("q1", "q-pred", "match_winner", "p1", 0.4, 2.0 if both_odds else None, "2026-01-04T09:00:00Z"),
+            (
+                "q1",
+                "q-pred",
+                "match_winner",
+                "p1",
+                0.4,
+                2.0 if both_odds else None,
+                "2026-01-04T09:00:00Z",
+            ),
         )
         if both_odds:
             conn.execute(

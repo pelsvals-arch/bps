@@ -1,7 +1,6 @@
 from betdash.db.repository import Repository
 from betdash.results.ingest import parse_tennis_results
 
-
 CSV = """Date,Winner,Loser,Score,Tournament,Comment
 01/05/2026,Player One,Player Two,6-4 3-2 RET,ATP,Retired
 """

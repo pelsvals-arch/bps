@@ -208,8 +208,13 @@ def test_render_does_not_invent_odds(monkeypatch):
     runtime = object.__new__(dashboard.StreamlitRuntime)
     runtime.repository = _Repo()
     pred = SimpleNamespace(
-        event_uid="e1", market="match_winner", outcome="p1",
-        odds_decimal=None, model_prob=0.4, actual=0, clv=None,
+        event_uid="e1",
+        market="match_winner",
+        outcome="p1",
+        odds_decimal=None,
+        model_prob=0.4,
+        actual=0,
+        clv=None,
     )
     monkeypatch.setattr(
         runtime,

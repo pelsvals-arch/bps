@@ -83,21 +83,36 @@ def test_only_tennis_sports_are_emitted():
                 "sportName": "Football",
                 "team1": "A",
                 "team2": "B",
-                "markets": [{"name": "Match Winner", "outcomes": [{"short": "P1", "odds": 2.0}, {"short": "P2", "odds": 1.8}]}],
+                "markets": [
+                    {
+                        "name": "Match Winner",
+                        "outcomes": [{"short": "P1", "odds": 2.0}, {"short": "P2", "odds": 1.8}],
+                    }
+                ],
             },
             {
                 "id": 2,
                 "sportName": "Counter-Strike 2",
                 "team1": "A",
                 "team2": "B",
-                "markets": [{"name": "Winner", "outcomes": [{"short": "W1", "odds": 2.0}, {"short": "W2", "odds": 1.8}]}],
+                "markets": [
+                    {
+                        "name": "Winner",
+                        "outcomes": [{"short": "W1", "odds": 2.0}, {"short": "W2", "odds": 1.8}],
+                    }
+                ],
             },
             {
                 "id": 3,
                 "sportName": "Tennis",
                 "team1": "A",
                 "team2": "B",
-                "markets": [{"name": "Match Winner", "outcomes": [{"short": "P1", "odds": 2.0}, {"short": "P2", "odds": 1.8}]}],
+                "markets": [
+                    {
+                        "name": "Match Winner",
+                        "outcomes": [{"short": "P1", "odds": 2.0}, {"short": "P2", "odds": 1.8}],
+                    }
+                ],
             },
         ]
     }

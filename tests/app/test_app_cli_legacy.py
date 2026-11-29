@@ -17,7 +17,9 @@ def test_main_keeps_legacy_ingest_flags(tmp_path, monkeypatch):
         return _Report()
 
     monkeypatch.setattr(ingest_module, "ingest_tennis_results_report", fake_ingest)
-    monkeypatch.setattr(app_main, "Settings", lambda: SimpleNamespace(db_path=str(tmp_path / "db.sqlite")))
+    monkeypatch.setattr(
+        app_main, "Settings", lambda: SimpleNamespace(db_path=str(tmp_path / "db.sqlite"))
+    )
     monkeypatch.setattr(app_main, "Repository", lambda path: object())
 
     csv_path = tmp_path / "results.csv"

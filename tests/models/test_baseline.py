@@ -8,7 +8,6 @@ from betdash.models.features import build_features
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
 START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
 
@@ -64,9 +63,7 @@ def test_build_features_returns_float_dict(tmp_path):
     assert isinstance(features, dict)
     assert features
     assert all(isinstance(k, str) for k in features)
-    assert all(
-        isinstance(v, float) for k, v in features.items() if k != "surface_name"
-    )
+    assert all(isinstance(v, float) for k, v in features.items() if k != "surface_name")
 
 
 def test_build_features_excludes_future_snapshots(tmp_path):
@@ -105,9 +102,19 @@ def test_build_features_ddmmyyyy_result_does_not_leak(tmp_path):
     )
     repo.upsert_canonical_event(event)
     # Future result stored as DD/MM/YYYY - must not be used as history for event on 2026-01-10
-    repo.save_result("e3", ResultRow(participant_a="p1", participant_b="p2", date="11/01/2026", score="2-0", league="ATP"))
+    repo.save_result(
+        "e3",
+        ResultRow(
+            participant_a="p1", participant_b="p2", date="11/01/2026", score="2-0", league="ATP"
+        ),
+    )
     # Past result
-    repo.save_result("e0", ResultRow(participant_a="p1", participant_b="p2", date="09/01/2026", score="0-2", league="ATP"))
+    repo.save_result(
+        "e0",
+        ResultRow(
+            participant_a="p1", participant_b="p2", date="09/01/2026", score="0-2", league="ATP"
+        ),
+    )
     f = build_features(event, repo)
     # If future leaked, p1 form would be 1.0; with only past 0-2 loss, p1 form is 0.0
     assert f["p1_form"] == 0.0

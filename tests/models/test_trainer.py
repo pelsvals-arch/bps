@@ -10,7 +10,6 @@ from betdash.models.trainer import Trainer
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
 START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
 
@@ -61,7 +60,9 @@ def test_trainer_writes_model_run(tmp_path):
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     run = t.step()
     with repo._connect() as conn:
-        row = conn.execute("SELECT run_id, features_version FROM model_runs WHERE run_id=?", (run.run_id,)).fetchone()
+        row = conn.execute(
+            "SELECT run_id, features_version FROM model_runs WHERE run_id=?", (run.run_id,)
+        ).fetchone()
     assert row is not None
     assert row["features_version"] == run.features_version
 
@@ -101,8 +102,12 @@ def test_trainer_step_is_idempotent_no_new_data(tmp_path):
     assert state1.get("processed_event_uids") == state2.get("processed_event_uids")
     # model runs may differ in run_id/created_at, but no drift in processed state
     with repo._connect() as conn:
-        m1 = conn.execute("SELECT metrics_json FROM model_runs WHERE run_id=?", (r1.run_id,)).fetchone()
-        m2 = conn.execute("SELECT metrics_json FROM model_runs WHERE run_id=?", (r2.run_id,)).fetchone()
+        m1 = conn.execute(
+            "SELECT metrics_json FROM model_runs WHERE run_id=?", (r1.run_id,)
+        ).fetchone()
+        m2 = conn.execute(
+            "SELECT metrics_json FROM model_runs WHERE run_id=?", (r2.run_id,)
+        ).fetchone()
     assert json.loads(m1["metrics_json"])["samples"] == json.loads(m2["metrics_json"])["samples"]
 
 
@@ -114,18 +119,31 @@ def test_trainer_walk_forward_metrics_recorded(tmp_path):
         obs = datetime(2026, 1, 10 + i, 12, 0, tzinfo=timezone.utc)
         event = CanonicalEvent(uid, "tennis", "ATP", ("p1", "p2"), start, 0.99)
         repo.upsert_canonical_event(event)
-        repo.save_snapshots([
-            Snapshot(uid, "b1", "match_winner", "p1", 2.0, obs, "s1", "v1"),
-            Snapshot(uid, "b1", "match_winner", "p2", 2.0, obs, "s1", "v1"),
-            Snapshot(uid, "b2", "match_winner", "p1", 1.9, obs, "s2", "v1"),
-            Snapshot(uid, "b2", "match_winner", "p2", 2.1, obs, "s2", "v1"),
-        ])
-        repo.save_result(uid, ResultRow(participant_a="p1", participant_b="p2", date=f"2026-01-{10+i}", score="2-0", league="ATP"))
+        repo.save_snapshots(
+            [
+                Snapshot(uid, "b1", "match_winner", "p1", 2.0, obs, "s1", "v1"),
+                Snapshot(uid, "b1", "match_winner", "p2", 2.0, obs, "s1", "v1"),
+                Snapshot(uid, "b2", "match_winner", "p1", 1.9, obs, "s2", "v1"),
+                Snapshot(uid, "b2", "match_winner", "p2", 2.1, obs, "s2", "v1"),
+            ]
+        )
+        repo.save_result(
+            uid,
+            ResultRow(
+                participant_a="p1",
+                participant_b="p2",
+                date=f"2026-01-{10 + i}",
+                score="2-0",
+                league="ATP",
+            ),
+        )
 
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     run = t.step()
     with repo._connect() as conn:
-        row = conn.execute("SELECT metrics_json FROM model_runs WHERE run_id=?", (run.run_id,)).fetchone()
+        row = conn.execute(
+            "SELECT metrics_json FROM model_runs WHERE run_id=?", (run.run_id,)
+        ).fetchone()
     metrics = json.loads(row["metrics_json"])
     wf = metrics["walk_forward"]
     assert wf["predictions"] == 1
@@ -143,8 +161,7 @@ def test_trainer_step_rolls_back_on_failure(tmp_path):
     clean.step()
     expected_elo = {s: dict(r.ratings) for s, r in clean._elo.items()}
     expected_glicko = {
-        s: {k: (v.rating, v.rd) for k, v in r.ratings.items()}
-        for s, r in clean._glicko.items()
+        s: {k: (v.rating, v.rd) for k, v in r.ratings.items()} for s, r in clean._glicko.items()
     }
 
     original_write = t._write_model_run
@@ -162,15 +179,16 @@ def test_trainer_step_rolls_back_on_failure(tmp_path):
 
     # failure before commit must not leave mutated in-memory ratings/state
     assert {s: dict(r.ratings) for s, r in t._elo.items()} == {}
-    assert {s: {k: (v.rating, v.rd) for k, v in r.ratings.items()} for s, r in t._glicko.items()} == {}
+    assert {
+        s: {k: (v.rating, v.rd) for k, v in r.ratings.items()} for s, r in t._glicko.items()
+    } == {}
     assert t._state.get("processed_event_uids") == []
 
     # next step should apply exactly once
     t.step()
     assert {s: dict(r.ratings) for s, r in t._elo.items()} == expected_elo
     assert {
-        s: {k: (v.rating, v.rd) for k, v in r.ratings.items()}
-        for s, r in t._glicko.items()
+        s: {k: (v.rating, v.rd) for k, v in r.ratings.items()} for s, r in t._glicko.items()
     } == expected_glicko
     assert t._state.get("processed_event_uids") == ["e1"]
 
@@ -194,7 +212,9 @@ def test_trainer_restart_step_no_new_data_no_drift(tmp_path):
 
 def test_tennis_total_and_spread_markets_keep_working(tmp_path):
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
-    total = t._market_probs("total_points", 2.5, {"over": (0.55, None), "under": (0.45, None)}, 0.55, None)
+    total = t._market_probs(
+        "total_points", 2.5, {"over": (0.55, None), "under": (0.45, None)}, 0.55, None
+    )
     assert set(total) == {"over", "under"}
     spread = t._market_probs("spread", 1.5, {"p1": (0.55, None), "p2": (0.45, None)}, 0.6, None)
     assert set(spread) == {"p1", "p2"}
@@ -209,10 +229,7 @@ def test_map_markets_are_ignored(tmp_path):
 
 def test_walk_forward_oof_returns_only_test_fold_rows(tmp_path):
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
-    rows = [
-        {"event_uid": str(i), "actual": i % 2, "features": {"f": i % 2}}
-        for i in range(10)
-    ]
+    rows = [{"event_uid": str(i), "actual": i % 2, "features": {"f": i % 2}} for i in range(10)]
     oof = t._walk_forward_oof(rows, window=2)
     assert len(oof) == 9
     assert all(0.0 <= p <= 1.0 for p, _ in oof)

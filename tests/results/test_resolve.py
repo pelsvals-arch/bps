@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from betdash.db.repository import Repository
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow, ingest_tennis_results, parse_tennis_results
 from betdash.results.resolve import resolve_result
-from betdash.db.repository import Repository
 
 
 def make_event(event_uid: str, p1: str, p2: str, date: str) -> CanonicalEvent:
@@ -19,13 +19,17 @@ def make_event(event_uid: str, p1: str, p2: str, date: str) -> CanonicalEvent:
     )
 
 
-def make_result(p1: str, p2: str, date: str, score: str = "6-4 6-4", league: str = "ATP") -> ResultRow:
+def make_result(
+    p1: str, p2: str, date: str, score: str = "6-4 6-4", league: str = "ATP"
+) -> ResultRow:
     return ResultRow(participant_a=p1, participant_b=p2, date=date, score=score, league=league)
 
 
 def test_ambiguous_result_returns_none():
-    events = [make_event("e1", "Djokovic", "Alcaraz", "2026-03-01"),
-              make_event("e2", "Djokovic", "Alcaraz", "2026-03-01")]
+    events = [
+        make_event("e1", "Djokovic", "Alcaraz", "2026-03-01"),
+        make_event("e2", "Djokovic", "Alcaraz", "2026-03-01"),
+    ]
     assert resolve_result(make_result("Djokovic", "Alcaraz", "2026-03-01"), events) is None
 
 

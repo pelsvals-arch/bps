@@ -2,7 +2,6 @@ from pathlib import Path
 
 import betdash.app.tray as tray
 
-
 SRC = Path(__file__).resolve().parents[1] / "src" / "betdash"
 
 

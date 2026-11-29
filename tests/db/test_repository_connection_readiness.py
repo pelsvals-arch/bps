@@ -33,9 +33,7 @@ def test_connection_marks_ready_even_when_first_use_writes(tmp_path, monkeypatch
     monkeypatch.setattr(Repository, "_ensure_odds_snapshot_columns", counted)
 
     with repo.connection() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO bankroll(id,amount,updated_at) VALUES (1,100,'x')"
-        )
+        conn.execute("INSERT OR REPLACE INTO bankroll(id,amount,updated_at) VALUES (1,100,'x')")
     with repo.connection():
         pass
 

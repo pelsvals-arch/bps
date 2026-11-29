@@ -40,8 +40,18 @@ def _row():
             "completed_sets": [],
         },
         "market_states": [
-            {"market": "match_winner", "label": "Победа в матче", "state": "1:0 по сетам", "leader": "home"},
-            {"market": "set_winner", "label": "Победа в 2-м сете", "state": "6:4", "leader": "home"},
+            {
+                "market": "match_winner",
+                "label": "Победа в матче",
+                "state": "1:0 по сетам",
+                "leader": "home",
+            },
+            {
+                "market": "set_winner",
+                "label": "Победа в 2-м сете",
+                "state": "6:4",
+                "leader": "home",
+            },
             {"market": "total_games", "label": "Тотал игр", "state": "сыграно 10"},
             {"market": "game_handicap", "label": "Фора по играм", "state": "+2"},
         ],

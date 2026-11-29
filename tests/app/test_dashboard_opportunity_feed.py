@@ -68,12 +68,30 @@ def test_filtered_empty_state_explains_unfiltered_fallback(monkeypatch):
 def test_offer_label_describes_concrete_bookmaker_offer():
     event = SimpleNamespace(participant_ids=("name:иван иванов", "name:пётр петров"))
 
-    assert dashboard.StreamlitRuntime._offer_label(event, "match_winner", None, "p1") == "Победа Иван Иванов"
-    assert dashboard.StreamlitRuntime._offer_label(event, "total_games", 22.5, "over") == "Тотал игр больше 22.5"
-    assert dashboard.StreamlitRuntime._offer_label(event, "game_handicap", -2.5, "p1") == "Фора Иван Иванов -2.5"
-    assert dashboard.StreamlitRuntime._offer_label(event, "total_points", 22.5, "over") == "Тотал игр больше 22.5"
-    assert dashboard.StreamlitRuntime._offer_label(event, "game_handicap", -2.5, "p2") == "Фора Пётр Петров +2.5"
-    assert dashboard.StreamlitRuntime._offer_label(event, "future_market", 1.5, "side") == "future_market 1.5 side"
+    assert (
+        dashboard.StreamlitRuntime._offer_label(event, "match_winner", None, "p1")
+        == "Победа Иван Иванов"
+    )
+    assert (
+        dashboard.StreamlitRuntime._offer_label(event, "total_games", 22.5, "over")
+        == "Тотал игр больше 22.5"
+    )
+    assert (
+        dashboard.StreamlitRuntime._offer_label(event, "game_handicap", -2.5, "p1")
+        == "Фора Иван Иванов -2.5"
+    )
+    assert (
+        dashboard.StreamlitRuntime._offer_label(event, "total_points", 22.5, "over")
+        == "Тотал игр больше 22.5"
+    )
+    assert (
+        dashboard.StreamlitRuntime._offer_label(event, "game_handicap", -2.5, "p2")
+        == "Фора Пётр Петров +2.5"
+    )
+    assert (
+        dashboard.StreamlitRuntime._offer_label(event, "future_market", 1.5, "side")
+        == "future_market 1.5 side"
+    )
 
 
 class _Fig:
@@ -95,19 +113,21 @@ def test_render_uses_concrete_offer_in_table_and_chart(monkeypatch):
     monkeypatch.setattr(
         rt,
         "opportunity_feed",
-        lambda: [{
-            "sport": "tennis",
-            "event": "Иван Иванов — Пётр Петров",
-            "market": "total_games",
-            "line": 22.5,
-            "offer": "Тотал игр больше 22.5",
-            "pick_outcome": "over",
-            "pick_prob_%": 61.0,
-            "pick_best_odds": 2.0,
-            "coverage_books": 2,
-            "edge_%": 5.0,
-            "signal": "value",
-        }],
+        lambda: [
+            {
+                "sport": "tennis",
+                "event": "Иван Иванов — Пётр Петров",
+                "market": "total_games",
+                "line": 22.5,
+                "offer": "Тотал игр больше 22.5",
+                "pick_outcome": "over",
+                "pick_prob_%": 61.0,
+                "pick_best_odds": 2.0,
+                "coverage_books": 2,
+                "edge_%": 5.0,
+                "signal": "value",
+            }
+        ],
     )
     st = _St()
     px = _Px()

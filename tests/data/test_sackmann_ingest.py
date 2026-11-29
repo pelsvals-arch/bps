@@ -1,8 +1,8 @@
-from pathlib import Path
 import sqlite3
+from pathlib import Path
 
-from betdash.db.repository import Repository
 from betdash.data.sackmann import ingest_sackmann_matches
+from betdash.db.repository import Repository
 
 
 def test_ingest_sackmann_matches_creates_table_and_rows(tmp_path: Path):

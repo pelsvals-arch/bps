@@ -198,7 +198,19 @@ def test_latest_duplicate_uses_timestamp_not_prediction_id(tmp_path):
         )
         conn.execute(
             "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,actual,brier,log_loss,clv,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (prediction_id, "e1", "match_winner", "p1", prob, odds, actual, 0.0, 0.0, clv, observed),
+            (
+                prediction_id,
+                "e1",
+                "match_winner",
+                "p1",
+                prob,
+                odds,
+                actual,
+                0.0,
+                0.0,
+                clv,
+                observed,
+            ),
         )
     conn.commit()
     conn.close()
@@ -245,8 +257,24 @@ def test_recency_prefers_observed_at_over_settled_at(tmp_path):
         ("e1", "tennis", "ATP", '["name:A","name:B"]', NOW, 1.0),
     )
     rows = [
-        ("old_decision", "2026-11-28T10:00:00+00:00", "2026-11-28T12:00:00+00:00", 2.0, 0.5, 1, 0.1),
-        ("new_decision", "2026-11-28T11:00:00+00:00", "2026-11-28T09:00:00+00:00", 3.0, 0.6, 1, 0.2),
+        (
+            "old_decision",
+            "2026-11-28T10:00:00+00:00",
+            "2026-11-28T12:00:00+00:00",
+            2.0,
+            0.5,
+            1,
+            0.1,
+        ),
+        (
+            "new_decision",
+            "2026-11-28T11:00:00+00:00",
+            "2026-11-28T09:00:00+00:00",
+            3.0,
+            0.6,
+            1,
+            0.2,
+        ),
     ]
     for prediction_id, observed, settled, odds, prob, actual, clv in rows:
         conn.execute(
