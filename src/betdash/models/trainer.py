@@ -1,4 +1,5 @@
 """Resumable incremental trainer for baseline models."""
+
 from __future__ import annotations
 
 import copy
@@ -30,14 +31,20 @@ from betdash.db.repository import Repository, Snapshot
 from betdash.markets.consensus import consensus_prob
 from betdash.models.baseline import EloRating, GlickoRating, _welo_weight, score_margin
 from betdash.models.features import build_features
+from betdash.models.trainer_helpers import (  # noqa: F401 - re-exported for compatibility
+    _numeric_features,
+    barnett_clarke_hold_rates,
+    real_market_blend_pairs,
+    stake_probability,
+)
 from betdash.tennis.blend import blend_score_distributions, fit_blend_weight_from_repository
 from betdash.tennis.empirical_provider import empirical_provider_distribution
-from betdash.tennis.markov import markov_score_distribution, point_probability_from_hold
 from betdash.tennis.markets import (
     ScoreAtom,
     canonical_tennis_market,
     market_probabilities_for_outcomes,
 )
+from betdash.tennis.markov import markov_score_distribution, point_probability_from_hold
 from betdash.tennis.score import winner_side_with_source_fallback
 
 if TYPE_CHECKING:
@@ -48,66 +55,20 @@ logger = logging.getLogger(__name__)
 FEATURES_VERSION = "baseline-v2"
 TENNIS_ONLY_SPORT = "tennis"
 ELO_PER_RANK_UNIT = 15.0
-
-
-def _numeric_features(features: Mapping[str, Any]) -> dict[str, float]:
-    """Keep only model-usable numeric features; context strings stay out."""
-    out: dict[str, float] = {}
-    for key, value in features.items():
-        if isinstance(value, bool):
-            continue
-        try:
-            out[key] = float(value)
-        except (TypeError, ValueError):
-            continue
-    return out
 MARKET_PRIOR_MAX_AGE_HOURS = 6
 MIN_EDGE_FOR_STAKE = 0.015
-TENNIS_MARKETS = frozenset({
-    "match_winner", "total_points", "total_games", "spread",
-    "game_handicap", "set_handicap", "set_game_handicap",
-})
+TENNIS_MARKETS = frozenset(
+    {
+        "match_winner",
+        "total_points",
+        "total_games",
+        "spread",
+        "game_handicap",
+        "set_handicap",
+        "set_game_handicap",
+    }
+)
 LINE_MARKETS = TENNIS_MARKETS - {"match_winner"}
-
-
-def real_market_blend_pairs(
-    rows: list[tuple[float, int, dict[str, Any]]],
-) -> list[tuple[float, float, int]]:
-    """Keep only OOF rows backed by a real, finite market probability."""
-    out: list[tuple[float, float, int]] = []
-    for p, actual, row in rows:
-        try:
-            market_p = float(row.get("market_p1"))
-        except (TypeError, ValueError):
-            continue
-        if math.isfinite(market_p) and 0.0 < market_p < 1.0:
-            out.append((p, market_p, actual))
-    return out
-
-
-def stake_probability(model_p: Any, market_p: Any = None) -> float:
-    """Kelly uses the model probability; market values never stand in for it."""
-    try:
-        p = float(model_p)
-    except (TypeError, ValueError):
-        return 0.0
-    if not math.isfinite(p):
-        return 0.0
-    return min(max(p, 1e-6), 1.0 - 1e-6)
-
-
-def barnett_clarke_hold_rates(features: dict[str, Any]) -> tuple[float, float]:
-    """Convert serve and return rates into per-server hold rates."""
-    p1_serve = float(features.get("p1_srv_win", 0.62))
-    p2_serve = float(features.get("p2_srv_win", 0.62))
-    p1_return = float(features.get("p1_ret_win", 0.38))
-    p2_return = float(features.get("p2_ret_win", 0.38))
-    p1_hold = (p1_serve + (1.0 - p2_return)) / 2.0
-    p2_hold = (p2_serve + (1.0 - p1_return)) / 2.0
-    return (
-        min(0.99, max(0.01, p1_hold)),
-        min(0.99, max(0.01, p2_hold)),
-    )
 
 # Score predictions in batches to avoid refitting the model on every row.
 # With test_window=1 the trainer does O(n) model fits per step, which is
@@ -146,7 +107,8 @@ def build_score_distribution_rows(
         "elo_gap": (
             float(features.get("p1_elo_blend", 1500.0))
             - float(features.get("p2_elo_blend", 1500.0))
-        ) / ELO_PER_RANK_UNIT,
+        )
+        / ELO_PER_RANK_UNIT,
         "observed_at": str(event.start_at),
     }
     empirical = empirical_provider_distribution(repo, p1, p2, target)
@@ -249,8 +211,7 @@ class Trainer:
         stored_version = data.get("features_version")
         if stored_version != FEATURES_VERSION:
             logger.warning(
-                "Checkpoint features_version=%r != current %r; "
-                "ratings and history will be reset",
+                "Checkpoint features_version=%r != current %r; ratings and history will be reset",
                 stored_version,
                 FEATURES_VERSION,
             )
@@ -265,9 +226,7 @@ class Trainer:
         try:
             self._restore_ratings()
         except Exception:
-            logger.exception(
-                "Failed to restore ratings from checkpoint; resetting ratings"
-            )
+            logger.exception("Failed to restore ratings from checkpoint; resetting ratings")
             self._elo = {}
             self._glicko = {}
 
@@ -304,7 +263,8 @@ class Trainer:
         tennis_glicko = glicko.get(TENNIS_ONLY_SPORT)
         self._state["elo"] = (
             {TENNIS_ONLY_SPORT: {k: float(v) for k, v in tennis_elo.ratings.items()}}
-            if tennis_elo is not None else {}
+            if tennis_elo is not None
+            else {}
         )
         self._state["glicko"] = (
             {
@@ -313,7 +273,8 @@ class Trainer:
                     for k, s in tennis_glicko.ratings.items()
                 }
             }
-            if tennis_glicko is not None else {}
+            if tennis_glicko is not None
+            else {}
         )
 
     def _atomic_write_checkpoint(self) -> None:
@@ -328,21 +289,18 @@ class Trainer:
 
     def _watermarks(self) -> tuple[int, int]:
         with self.repo.connection() as conn:
-            snap = conn.execute(
-                "SELECT COALESCE(MAX(id), 0) AS m FROM odds_snapshots"
-            ).fetchone()
-            res = conn.execute(
-                "SELECT COALESCE(MAX(id), 0) AS m FROM results"
-            ).fetchone()
+            snap = conn.execute("SELECT COALESCE(MAX(id), 0) AS m FROM odds_snapshots").fetchone()
+            res = conn.execute("SELECT COALESCE(MAX(id), 0) AS m FROM results").fetchone()
         return int(snap["m"] if snap else 0), int(res["m"] if res else 0)
 
     @staticmethod
     def _norm_pid(value: str) -> str:
         from betdash.normalize.registry import normalize_name
+
         text = str(value or "")
         for prefix in ("name:", "unresolved:", "ambiguous:", "resolved:"):
             if text.startswith(prefix):
-                text = text[len(prefix):]
+                text = text[len(prefix) :]
                 break
         return normalize_name(text)
 
@@ -437,9 +395,7 @@ class Trainer:
         results_dict = {str(row["event_uid"]): row for row in self.repo.results()}
         all_results = list(results_dict.values())
 
-        candidates: list[
-            tuple[datetime, str, Any, dict[str, Any], datetime, int]
-        ] = []
+        candidates: list[tuple[datetime, str, Any, dict[str, Any], datetime, int]] = []
         for event in events:
             if event.event_uid in processed_uids:
                 continue
@@ -455,10 +411,9 @@ class Trainer:
             observed_at = self._event_decision_time(event.event_uid, start_at)
             if observed_at is None:
                 from datetime import timedelta
+
                 observed_at = start_at - timedelta(minutes=1)
-            candidates.append(
-                (start_at, event.event_uid, event, result, observed_at, int(actual))
-            )
+            candidates.append((start_at, event.event_uid, event, result, observed_at, int(actual)))
 
         candidates.sort(key=lambda x: (x[0], x[1]))
         new_rows: list[dict[str, Any]] = []
@@ -479,7 +434,8 @@ class Trainer:
             features["glicko_p1"] = float(gr.probability(p1, p2)) if p1 and p2 else 0.5
 
             winner_snaps = [
-                s for s in self.repo.last_snapshots(event.event_uid)
+                s
+                for s in self.repo.last_snapshots(event.event_uid)
                 if str(getattr(s, "market", "")) == "match_winner"
             ]
             market_p1, market_coverage = self._market_p1_from_snapshots(winner_snaps, start_at)
@@ -527,6 +483,7 @@ class Trainer:
         if self.settings.enable_catboost:
             try:
                 from catboost import CatBoostClassifier
+
                 if len(set(y)) >= 2:
                     model = CatBoostClassifier(
                         iterations=50,
@@ -569,7 +526,7 @@ class Trainer:
 
     @staticmethod
     def _implied_probs_from_outcomes(
-        outcomes: dict[str, tuple[float, str | None]]
+        outcomes: dict[str, tuple[float, str | None]],
     ) -> dict[str, float]:
         inv: dict[str, float] = {}
         for k, v in outcomes.items():
@@ -602,15 +559,16 @@ class Trainer:
             return {}
         if market == "match_winner":
             base = min(max(float(p1_prob), 1e-6), 1 - 1e-6)
+            mp1 = float(market_p1) if market_p1 is not None else None
             usable = (
-                market_p1 is not None
+                mp1 is not None
                 and int(coverage_books) >= 2
-                and math.isfinite(float(market_p1))
-                and 0.0 < float(market_p1) < 1.0
+                and math.isfinite(mp1)
+                and 0.0 < mp1 < 1.0
             )
-            if usable:
-                p1_m = min(max(float(market_p1), 1e-6), 1 - 1e-6)
-                p1 = base if model is None else apply_blend(base, p1_m, alpha)
+            if usable and mp1 is not None:
+                p1_m = min(max(mp1, 1e-6), 1 - 1e-6)
+                p1 = base if model is None else apply_blend(base, p1_m, float(alpha))
                 p1 = min(max(p1, 1e-6), 1 - 1e-6)
                 return {"p1": p1, "p2": 1 - p1}
             return {"p1": base, "p2": 1 - base}
@@ -624,8 +582,7 @@ class Trainer:
             if score_probs:
                 if implied and all(k in implied for k in score_probs):
                     blended = {
-                        k: apply_blend(score_probs[k], implied[k], alpha)
-                        for k in score_probs
+                        k: apply_blend(score_probs[k], implied[k], alpha) for k in score_probs
                     }
                     total = sum(blended.values())
                     return {k: v / total for k, v in blended.items()} if total > 0 else {}
@@ -703,15 +660,11 @@ class Trainer:
         """Summarize walk-forward folds from already-computed OOF rows."""
         test_window = max(1, int(window or DEFAULT_TEST_WINDOW))
         predictions = len(oof_rows)
-        correct = sum(
-            1 for p, actual, _ in oof_rows if (p >= 0.5) == bool(actual)
-        )
+        correct = sum(1 for p, actual, _ in oof_rows if (p >= 0.5) == bool(actual))
         folds: list[dict[str, Any]] = []
         for fold_no, start in enumerate(range(0, predictions, test_window), 1):
             chunk = oof_rows[start : start + test_window]
-            chunk_correct = sum(
-                1 for p, actual, _ in chunk if (p >= 0.5) == bool(actual)
-            )
+            chunk_correct = sum(1 for p, actual, _ in chunk if (p >= 0.5) == bool(actual))
             folds.append(
                 {
                     "fold": fold_no,
@@ -765,9 +718,7 @@ class Trainer:
         """Return out-of-fold (probability, actual) pairs."""
         return [(p, actual) for p, actual, _ in self._walk_forward_oof_rows(rows, window)]
 
-    def _write_model_run(
-        self, run: ModelRun, metrics: dict[str, Any] | None = None
-    ) -> None:
+    def _write_model_run(self, run: ModelRun, metrics: dict[str, Any] | None = None) -> None:
         try:
             metrics_json = json.dumps(metrics or {}, ensure_ascii=False, default=str)
         except Exception:
@@ -793,6 +744,7 @@ class Trainer:
         oof_rows: list[tuple[float, int, dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         from math import log
+
         valid = [r for r in processed_rows if r.get("actual") in (0, 1)]
 
         def _row_time(r: dict[str, Any]) -> tuple[datetime, str]:
@@ -815,45 +767,46 @@ class Trainer:
                 probs.append(p)
                 actuals.append(int(r["actual"]))
             brier = sum((p - a) ** 2 for p, a in zip(probs, actuals)) / len(rows)
-            logloss = -sum(
-                a * log(p) + (1 - a) * log(1 - p) for p, a in zip(probs, actuals)
-            ) / len(rows)
-            hit_rate = sum(
-                1 for p, a in zip(probs, actuals) if (p >= 0.5) == bool(a)
-            ) / len(rows)
+            logloss = -sum(a * log(p) + (1 - a) * log(1 - p) for p, a in zip(probs, actuals)) / len(
+                rows
+            )
+            hit_rate = sum(1 for p, a in zip(probs, actuals) if (p >= 0.5) == bool(a)) / len(rows)
             for i in range(10):
                 lo, hi = i / 10, (i + 1) / 10
                 bucket = [
-                    (p, a) for p, a in zip(probs, actuals)
+                    (p, a)
+                    for p, a in zip(probs, actuals)
                     if (lo <= p < hi) or (i == 9 and p == 1.0)
                 ]
                 if bucket:
-                    calib_bins.append({
-                        "bin_lo": lo, "bin_hi": hi, "count": len(bucket),
-                        "avg_pred": sum(p for p, _ in bucket) / len(bucket),
-                        "avg_actual": sum(a for _, a in bucket) / len(bucket),
-                    })
+                    calib_bins.append(
+                        {
+                            "bin_lo": lo,
+                            "bin_hi": hi,
+                            "count": len(bucket),
+                            "avg_pred": sum(p for p, _ in bucket) / len(bucket),
+                            "avg_actual": sum(a for _, a in bucket) / len(bucket),
+                        }
+                    )
         edge_allowed = len(rows) >= 30
         if oof_rows is None:
             oof_rows = self._walk_forward_oof_rows(rows)
         oof = [(p, actual) for p, actual, _ in oof_rows]
         oof_report = calibration_report(oof)
-        oof_hit_rate = (
-            sum(1 for p, a in oof if (p >= 0.5) == bool(a)) / len(oof) if oof else None
-        )
-        oof_calibration_bins = list(oof_report.get("bins") or [])
+        oof_hit_rate = sum(1 for p, a in oof if (p >= 0.5) == bool(a)) / len(oof) if oof else None
+        _bins = oof_report.get("bins")
+        oof_calibration_bins = list(_bins) if isinstance(_bins, list) else []
         blend_pairs = real_market_blend_pairs(oof_rows)
         blend_alpha = fit_blend_alpha(blend_pairs)
         blend_weight, blend_losses = fit_blend_weight_from_repository(self.repo)
         self._state["blend_weight"] = blend_weight
-        calibration_breakpoints = fit_isotonic(
-            [(p, actual) for p, actual in oof]
-        )
+        oof_pairs = [
+            (float(p), int(actual)) for p, actual in oof if p is not None and actual is not None
+        ]
+        calibration_breakpoints = fit_isotonic(oof_pairs)
         market_cmp = market_comparison(blend_pairs)
         stakes = []
-        stake_rows = oof_rows or [
-            (row.get("p1_prob"), None, row) for row in processed_rows
-        ]
+        stake_rows = oof_rows or [(row.get("p1_prob"), None, row) for row in processed_rows]
         for p, _actual, row in stake_rows:
             coverage = int(row.get("market_coverage") or 0)
             odds = row.get("offered_odds")
@@ -989,9 +942,7 @@ class Trainer:
             gr = glicko.setdefault(sport, GlickoRating())
             as_of = now
             try:
-                features = build_features(
-                    event, self.repo, as_of=as_of, cached_results=all_results
-                )
+                features = build_features(event, self.repo, as_of=as_of, cached_results=all_results)
             except Exception:
                 logger.exception(
                     "build_features failed for event %s; using empty features",
@@ -1005,9 +956,7 @@ class Trainer:
                 p1_prob = (features["elo_p1"] + features["glicko_p1"]) / 2.0
             p1_prob = min(max(float(p1_prob), 1e-6), 1 - 1e-6)
             if calibration_breaks:
-                p1_prob = float(
-                    predict_isotonic(list(calibration_breaks), [p1_prob])[0]
-                )
+                p1_prob = float(predict_isotonic(list(calibration_breaks), [p1_prob])[0])
                 p1_prob = min(max(p1_prob, 1e-6), 1 - 1e-6)
             event_score_rows: list[dict[str, Any]] = []
             try:
@@ -1031,15 +980,20 @@ class Trainer:
                 None,
             )
             snaps = [
-                s for s in self.repo.last_snapshots(event.event_uid)
+                s
+                for s in self.repo.last_snapshots(event.event_uid)
                 if not bool(getattr(s, "is_live", False))
                 and (dt := _to_dt(getattr(s, "observed_at", None))) is not None
                 and dt < start_at
                 and (start_at - dt).total_seconds() <= MARKET_PRIOR_MAX_AGE_HOURS * 3600
             ]
-            decision_at = max((_to_dt(getattr(s, "observed_at", None)) for s in snaps), default=None)
+            decision_at = max(
+                (dt for s in snaps if (dt := _to_dt(getattr(s, "observed_at", None))) is not None),
+                default=None,
+            )
             winner_snaps = [
-                s for s in snaps
+                s
+                for s in snaps
                 if canonical_tennis_market(getattr(s, "market", "")) == "match_winner"
             ]
             market_p1, market_coverage = self._market_p1_from_snapshots(winner_snaps, start_at)
@@ -1055,7 +1009,9 @@ class Trainer:
             for (market, _), entries in grouped.items():
                 handicap = market in {"game_handicap", "set_handicap", "set_game_handicap"}
                 lines = [line for _, line in entries if line is not None]
-                p1_lines = [line for snap, line in entries if snap.outcome == "p1" and line is not None]
+                p1_lines = [
+                    line for snap, line in entries if snap.outcome == "p1" and line is not None
+                ]
                 if handicap and p1_lines:
                     line = p1_lines[0]
                 elif handicap and lines:
@@ -1072,14 +1028,16 @@ class Trainer:
                 by_market[(market, line)] = slot
             urgency = 1.0 / (1.0 + max(seconds_to_start, 0) / 3600)
             tennis_bonus = 0.2 if sport == "tennis" else 0.0
-            by_market.setdefault(
-                ("match_winner", None), by_market.get(("match_winner", None), {})
-            )
+            by_market.setdefault(("match_winner", None), by_market.get(("match_winner", None), {}))
             for (market, line), outcomes in by_market.items():
                 if market in LINE_MARKETS and line is None:
                     continue
                 market_probs = self._market_probs(
-                    market, line, outcomes, p1_prob, model,
+                    market,
+                    line,
+                    outcomes,
+                    p1_prob,
+                    model,
                     alpha=alpha,
                     market_p1=market_p1,
                     coverage_books=market_coverage,
@@ -1091,22 +1049,24 @@ class Trainer:
                 priority = urgency + tennis_bonus + conf * 0.1
                 for outcome, prob in market_probs.items():
                     odds, bk = outcomes.get(outcome, (None, None))
-                    preds.append({
-                        "model_run_id": run_id,
-                        "event_uid": event.event_uid,
-                        "market": market,
-                        "line": line,
-                        "outcome": outcome,
-                        "model_prob": min(max(float(prob), 1e-6), 1 - 1e-6),
-                        "odds_decimal": odds,
-                        "bookmaker": bk,
-                        "observed_at": decision_at,
-                        "event_start_at": start_at,
-                        "is_research_only": True,
-                        "_priority_score": priority,
-                        "_seconds_to_start": seconds_to_start,
-                        "_sport": sport,
-                    })
+                    preds.append(
+                        {
+                            "model_run_id": run_id,
+                            "event_uid": event.event_uid,
+                            "market": market,
+                            "line": line,
+                            "outcome": outcome,
+                            "model_prob": min(max(float(prob), 1e-6), 1 - 1e-6),
+                            "odds_decimal": odds,
+                            "bookmaker": bk,
+                            "observed_at": decision_at,
+                            "event_start_at": start_at,
+                            "is_research_only": True,
+                            "_priority_score": priority,
+                            "_seconds_to_start": seconds_to_start,
+                            "_sport": sport,
+                        }
+                    )
         if score_rows:
             try:
                 self.repo.save_score_distributions(score_rows)
@@ -1144,9 +1104,7 @@ class Trainer:
 
         with self._lock:
             state_snapshot = {
-                "processed_rows": [
-                    dict(r) for r in (self._state.get("processed_rows") or [])
-                ],
+                "processed_rows": [dict(r) for r in (self._state.get("processed_rows") or [])],
                 "elo": copy.deepcopy(self._elo),
                 "glicko": copy.deepcopy(self._glicko),
                 "last_run_id": self.last_run_id,
@@ -1175,13 +1133,18 @@ class Trainer:
                 )
                 oof_rows = self._walk_forward_oof_rows(processed_rows)
                 metrics = self._build_metrics(
-                    processed_rows, [], self._walk_forward(processed_rows),
+                    processed_rows,
+                    [],
+                    self._walk_forward(processed_rows),
                     oof_rows=oof_rows,
                 )
                 metrics["no_op"] = True
                 self._write_model_run(run, metrics=metrics)
                 preds = self._generate_predictions(
-                    run.run_id, model_next, elo_next, glicko_next,
+                    run.run_id,
+                    model_next,
+                    elo_next,
+                    glicko_next,
                     alpha=float(metrics.get("blend_alpha") or 0.0),
                     calibration_breaks=metrics.get("calibration_breakpoints"),
                 )
@@ -1204,7 +1167,10 @@ class Trainer:
 
             try:
                 preds = self._generate_predictions(
-                    str(state_snapshot["last_run_id"]), model_next, elo_next, glicko_next,
+                    str(state_snapshot["last_run_id"]),
+                    model_next,
+                    elo_next,
+                    glicko_next,
                     alpha=float(state_snapshot.get("blend_alpha") or 0.0),
                     calibration_breaks=state_snapshot.get("calibration_breakpoints"),
                 )
@@ -1269,7 +1235,10 @@ class Trainer:
         metrics = self._build_metrics(processed_rows, new_rows, wf, oof_rows=oof_rows)
         self._write_model_run(run, metrics=metrics)
         preds = self._generate_predictions(
-            run.run_id, model_next, elo_next, glicko_next,
+            run.run_id,
+            model_next,
+            elo_next,
+            glicko_next,
             alpha=float(metrics.get("blend_alpha") or 0.0),
             calibration_breaks=metrics.get("calibration_breakpoints"),
         )
@@ -1287,9 +1256,7 @@ class Trainer:
             self._state["last_snapshot_id"] = snap_id
             self._state["last_result_id"] = result_id
             self._state["runs"] = int(state_snapshot["runs"]) + 1
-            self._state["processed_event_uids"] = [
-                str(r.get("event_uid")) for r in processed_rows
-            ]
+            self._state["processed_event_uids"] = [str(r.get("event_uid")) for r in processed_rows]
             self._state["processed_rows"] = processed_rows
             self._state["processed_count"] = len(processed_rows)
             self._state["predictions_count"] = len(preds)

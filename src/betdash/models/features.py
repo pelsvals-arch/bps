@@ -4,12 +4,13 @@ All features must be computed with information observed before the event
 starts. Callers should pass events whose snapshots/results are filtered
 by as_of/start to prevent future leakage.
 """
-from __future__ import annotations
-import json
-from pathlib import Path
 
+from __future__ import annotations
+
+import json
 import math
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from betdash.db.repository import Repository
@@ -60,19 +61,19 @@ def _parse_result_date(value: str | None) -> datetime | None:
 
 def _winner_from_score(score: str, comment: str = "", source: str = "") -> str | None:
     from betdash.tennis.score import winner_side_with_source_fallback
+
     return winner_side_with_source_fallback(str(score or ""), comment, source)
 
 
 def _norm_pid(value: str) -> str:
     from betdash.normalize.registry import normalize_name
+
     text = str(value or "")
     for prefix in ("name:", "unresolved:", "ambiguous:", "resolved:"):
         if text.startswith(prefix):
-            text = text[len(prefix):]
+            text = text[len(prefix) :]
             break
     return normalize_name(text)
-
-
 
 
 _SACKMANN_PLAYER_ALIAS_MAP: dict[str, str] | None = None
@@ -111,14 +112,9 @@ SACKMANN_CACHE_MAX_ENTRIES = 8
 _SACKMANN_ROWS_CACHE: dict[tuple[str, str, int], list[tuple[Any, ...]]] = {}
 
 
-def _remember_sackmann_rows(
-    cache_key: tuple[str, str, int], rows: list[tuple[Any, ...]]
-) -> None:
+def _remember_sackmann_rows(cache_key: tuple[str, str, int], rows: list[tuple[Any, ...]]) -> None:
     db_key, cutoff, _ = cache_key
-    for stale in [
-        key for key in _SACKMANN_ROWS_CACHE
-        if key[0] == db_key and key[1] == cutoff
-    ]:
+    for stale in [key for key in _SACKMANN_ROWS_CACHE if key[0] == db_key and key[1] == cutoff]:
         del _SACKMANN_ROWS_CACHE[stale]
     while len(_SACKMANN_ROWS_CACHE) >= SACKMANN_CACHE_MAX_ENTRIES:
         _SACKMANN_ROWS_CACHE.pop(next(iter(_SACKMANN_ROWS_CACHE)))
@@ -139,7 +135,9 @@ def _sackmann_aliases(name: str) -> set[str]:
     return a
 
 
-def _tennis_sackmann_features(repo: Repository, p1: str, p2: str, start_at: datetime) -> dict[str, float]:
+def _tennis_sackmann_features(
+    repo: Repository, p1: str, p2: str, start_at: datetime
+) -> dict[str, Any]:
     p1 = _sackmann_canonical_name(p1)
     p2 = _sackmann_canonical_name(p2)
     cutoff = start_at.strftime("%Y%m%d")
@@ -187,12 +185,27 @@ def _tennis_sackmann_features(repo: Repository, p1: str, p2: str, start_at: date
 
     def _st():
         return {
-            "svc_pts": 0, "svc_won": 0, "ret_pts": 0, "ret_won": 0,
-            "svc_w": 0.0, "svc_won_w": 0.0, "ret_w": 0.0, "ret_won_w": 0.0,
-            "matches_365": 0, "wins_365": 0, "matches_30": 0,
-            "matches_total": 0, "retirements": 0,
-            "surf_matches": 0, "surf_wins": 0, "elo": 1500.0, "last_date": None,
-            "rank": None, "last_surface": "", "last_best_of": 3, "elo_surface": {},
+            "svc_pts": 0,
+            "svc_won": 0,
+            "ret_pts": 0,
+            "ret_won": 0,
+            "svc_w": 0.0,
+            "svc_won_w": 0.0,
+            "ret_w": 0.0,
+            "ret_won_w": 0.0,
+            "matches_365": 0,
+            "wins_365": 0,
+            "matches_30": 0,
+            "matches_total": 0,
+            "retirements": 0,
+            "surf_matches": 0,
+            "surf_wins": 0,
+            "elo": 1500.0,
+            "last_date": None,
+            "rank": None,
+            "last_surface": "",
+            "last_best_of": 3,
+            "elo_surface": {},
         }
 
     stats = defaultdict(_st)
@@ -205,23 +218,24 @@ def _tennis_sackmann_features(repo: Repository, p1: str, p2: str, start_at: date
         except Exception:
             return 0
 
-    K=32.0
-    for r in rows:
-        d = _parse_result_date(str(r["tourney_date"]))
+    K = 32.0
+    for row in rows:
+        r: dict[str, Any] = dict(row)  # type: ignore[arg-type]
+        d = _parse_result_date(str(r.get("tourney_date") or ""))
         if d is None or d >= start_at:
             continue
         age_days = max(0, cutoff_ord - d.date().toordinal())
         recent = age_days <= 365
         in_30 = age_days <= 30
         recency_weight = 2.0 ** (-age_days / 365.0)
-        retired = i(r["is_retirement"]) == 1
-        w = _norm_pid(str(r["winner_name"] or ""))
-        l = _norm_pid(str(r["loser_name"] or ""))
-        surface = str(r["surface"] or "").lower().strip()
-        best_of = i(r["best_of"])
-        wrank = i(r["winner_rank"]) or None
-        lr_rank = i(r["loser_rank"]) or None
-        for name, won, is_w, rank in ((w, 1, True, wrank), (l, 0, False, lr_rank)):
+        retired = i(r.get("is_retirement")) == 1
+        w = _norm_pid(str(r.get("winner_name") or ""))
+        loser = _norm_pid(str(r.get("loser_name") or ""))
+        surface = str(r.get("surface") or "").lower().strip()
+        best_of = i(r.get("best_of"))
+        wrank = i(r.get("winner_rank")) or None
+        lr_rank = i(r.get("loser_rank")) or None
+        for name, won, is_w, rank in ((w, 1, True, wrank), (loser, 0, False, lr_rank)):
             if not name:
                 continue
             st = stats[name]
@@ -241,11 +255,19 @@ def _tennis_sackmann_features(repo: Repository, p1: str, p2: str, start_at: date
                 st["retirements"] += 1
             st["last_date"] = d
             if is_w:
-                svpt=i(r["w_svpt"]); s1=i(r["w_1stWon"]); s2=i(r["w_2ndWon"])
-                os1=i(r["l_1stWon"]); os2=i(r["l_2ndWon"]); ospt=i(r["l_svpt"])
+                svpt = i(r.get("w_svpt"))
+                s1 = i(r.get("w_1stWon"))
+                s2 = i(r.get("w_2ndWon"))
+                os1 = i(r.get("l_1stWon"))
+                os2 = i(r.get("l_2ndWon"))
+                ospt = i(r.get("l_svpt"))
             else:
-                svpt=i(r["l_svpt"]); s1=i(r["l_1stWon"]); s2=i(r["l_2ndWon"])
-                os1=i(r["w_1stWon"]); os2=i(r["w_2ndWon"]); ospt=i(r["w_svpt"])
+                svpt = i(r.get("l_svpt"))
+                s1 = i(r.get("l_1stWon"))
+                s2 = i(r.get("l_2ndWon"))
+                os1 = i(r.get("w_1stWon"))
+                os2 = i(r.get("w_2ndWon"))
+                ospt = i(r.get("w_svpt"))
             if svpt > 0:
                 st["svc_pts"] += svpt
                 st["svc_won"] += s1 + s2
@@ -257,62 +279,74 @@ def _tennis_sackmann_features(repo: Repository, p1: str, p2: str, start_at: date
                 st["ret_w"] += recency_weight * ospt
                 st["ret_won_w"] += recency_weight * max(ospt - os1 - os2, 0)
         # simple pre-event Elo update from Sackmann history
-        if w and l:
-            rw, rl = stats[w]["elo"], stats[l]["elo"]
-            ew = 1.0/(1.0+10**((rl-rw)/400.0))
-            stats[w]["elo"] = rw + K*(1.0-ew)
-            stats[l]["elo"] = rl + K*(0.0-ew)
+        if w and loser:
+            rw, rl = stats[w]["elo"], stats[loser]["elo"]
+            ew = 1.0 / (1.0 + 10 ** ((rl - rw) / 400.0))
+            stats[w]["elo"] = rw + K * (1.0 - ew)
+            stats[loser]["elo"] = rl + K * (0.0 - ew)
             if surface:
                 sw = stats[w]["elo_surface"].get(surface, 1500.0)
-                sl = stats[l]["elo_surface"].get(surface, 1500.0)
-                es = 1.0/(1.0+10**((sl-sw)/400.0))
-                stats[w]["elo_surface"][surface] = sw + K*(1.0-es)
-                stats[l]["elo_surface"][surface] = sl + K*(0.0-es)
+                sl = stats[loser]["elo_surface"].get(surface, 1500.0)
+                es = 1.0 / (1.0 + 10 ** ((sl - sw) / 400.0))
+                stats[w]["elo_surface"][surface] = sw + K * (1.0 - es)
+                stats[loser]["elo_surface"][surface] = sl + K * (0.0 - es)
     evt_surface = (
-        (stats.get(p1) or {}).get("last_surface")
-        or (stats.get(p2) or {}).get("last_surface")
-        or ""
+        (stats.get(p1) or {}).get("last_surface") or (stats.get(p2) or {}).get("last_surface") or ""
     )
     evt_best_of = int(
-        (stats.get(p1) or {}).get("last_best_of")
-        or (stats.get(p2) or {}).get("last_best_of")
-        or 3
+        (stats.get(p1) or {}).get("last_best_of") or (stats.get(p2) or {}).get("last_best_of") or 3
     )
 
     def surface_rate(name, surface):
-        if not name or not surface: return 0.5
-        wins=tot=0
-        aliases=_sackmann_aliases(name)
-        for r in rows:
-            d=_parse_result_date(str(r["tourney_date"]))
-            if d is None or d>=start_at: continue
-            if (cutoff_ord-d.date().toordinal())>365*3: continue
-            if str(r["surface"] or "").lower().strip()!=surface: continue
-            w=_norm_pid(str(r["winner_name"] or "")); l=_norm_pid(str(r["loser_name"] or ""))
-            if w in aliases: wins+=1; tot+=1
-            elif l in aliases: tot+=1
-        return (wins/tot) if tot>=3 else 0.5
+        if not name or not surface:
+            return 0.5
+        wins = tot = 0
+        aliases = _sackmann_aliases(name)
+        for row in rows:
+            r: dict[str, Any] = dict(row)  # type: ignore[arg-type]
+            d = _parse_result_date(str(r.get("tourney_date") or ""))
+            if d is None or d >= start_at:
+                continue
+            if (cutoff_ord - d.date().toordinal()) > 365 * 3:
+                continue
+            if str(r.get("surface") or "").lower().strip() != surface:
+                continue
+            w = _norm_pid(str(r.get("winner_name") or ""))
+            loser = _norm_pid(str(r.get("loser_name") or ""))
+            if w in aliases:
+                wins += 1
+                tot += 1
+            elif loser in aliases:
+                tot += 1
+        return (wins / tot) if tot >= 3 else 0.5
 
     def get(name):
         st = stats.get(name)
         if not st:
             return {
-                "srv_win": SRV_PRIOR, "ret_win": RET_PRIOR,
-                "retire_risk": RETIRE_PRIOR, "matches_365": 0.0, "matches_30": 0.0,
-                "win_rate_365": 0.5, "elo": 1500.0, "surface_win_rate": 0.5,
-                "rank": None, "elo_surface": {},
+                "srv_win": SRV_PRIOR,
+                "ret_win": RET_PRIOR,
+                "retire_risk": RETIRE_PRIOR,
+                "matches_365": 0.0,
+                "matches_30": 0.0,
+                "win_rate_365": 0.5,
+                "elo": 1500.0,
+                "surface_win_rate": 0.5,
+                "rank": None,
+                "elo_surface": {},
             }
         srv = (
             (st["svc_won_w"] + SRV_PRIOR * SRV_SHRINK) / (st["svc_w"] + SRV_SHRINK)
-            if st["svc_w"] > 0 else SRV_PRIOR
+            if st["svc_w"] > 0
+            else SRV_PRIOR
         )
         ret = (
             (st["ret_won_w"] + RET_PRIOR * RET_SHRINK) / (st["ret_w"] + RET_SHRINK)
-            if st["ret_w"] > 0 else RET_PRIOR
+            if st["ret_w"] > 0
+            else RET_PRIOR
         )
-        retire_risk = (
-            (st["retirements"] + RETIRE_PRIOR * RETIRE_SHRINK)
-            / (st["matches_total"] + RETIRE_SHRINK)
+        retire_risk = (st["retirements"] + RETIRE_PRIOR * RETIRE_SHRINK) / (
+            st["matches_total"] + RETIRE_SHRINK
         )
         m365 = st["matches_365"]
         return {
@@ -340,15 +374,24 @@ def _tennis_sackmann_features(repo: Repository, p1: str, p2: str, start_at: date
         return float(player["elo_surface"].get(evt_surface, 1500.0))
 
     return {
-        "surface": evt_surface, "best_of": evt_best_of,
-        "p1_srv_win": a["srv_win"], "p2_srv_win": b["srv_win"],
-        "p1_ret_win": a["ret_win"], "p2_ret_win": b["ret_win"],
-        "p1_retire_risk": a["retire_risk"], "p2_retire_risk": b["retire_risk"],
-        "p1_matches_365": a["matches_365"], "p2_matches_365": b["matches_365"],
-        "p1_matches_30": a["matches_30"], "p2_matches_30": b["matches_30"],
-        "p1_win_rate_365": a["win_rate_365"], "p2_win_rate_365": b["win_rate_365"],
-        "p1_surface_win_rate": a["surface_win_rate"], "p2_surface_win_rate": b["surface_win_rate"],
-        "p1_elo_sackmann": a["elo"], "p2_elo_sackmann": b["elo"],
+        "surface": evt_surface,
+        "best_of": evt_best_of,
+        "p1_srv_win": a["srv_win"],
+        "p2_srv_win": b["srv_win"],
+        "p1_ret_win": a["ret_win"],
+        "p2_ret_win": b["ret_win"],
+        "p1_retire_risk": a["retire_risk"],
+        "p2_retire_risk": b["retire_risk"],
+        "p1_matches_365": a["matches_365"],
+        "p2_matches_365": b["matches_365"],
+        "p1_matches_30": a["matches_30"],
+        "p2_matches_30": b["matches_30"],
+        "p1_win_rate_365": a["win_rate_365"],
+        "p2_win_rate_365": b["win_rate_365"],
+        "p1_surface_win_rate": a["surface_win_rate"],
+        "p2_surface_win_rate": b["surface_win_rate"],
+        "p1_elo_sackmann": a["elo"],
+        "p2_elo_sackmann": b["elo"],
         "p1_rank": float(a["rank"]) if a["rank"] is not None else 300.0,
         "p2_rank": float(b["rank"]) if b["rank"] is not None else 300.0,
         "p1_rank_diff": rank_diff(a["rank"], b["rank"]),
@@ -359,10 +402,12 @@ def _tennis_sackmann_features(repo: Repository, p1: str, p2: str, start_at: date
         "p2_elo_clay": b["elo_surface"].get("clay", 1500.0),
         "p1_elo_grass": a["elo_surface"].get("grass", 1500.0),
         "p2_elo_grass": b["elo_surface"].get("grass", 1500.0),
-        "p1_surface_elo": surface_elo(a), "p2_surface_elo": surface_elo(b),
+        "p1_surface_elo": surface_elo(a),
+        "p2_surface_elo": surface_elo(b),
         "p1_elo_blend": 0.6 * surface_elo(a) + 0.4 * a["elo"],
         "p2_elo_blend": 0.6 * surface_elo(b) + 0.4 * b["elo"],
     }
+
 
 def build_features(
     event: CanonicalEvent,
@@ -509,7 +554,7 @@ def build_features(
         if winner == p1:
             h2h_p1_wins += 1
 
-    feats = {
+    feats: dict[str, Any] = {
         "p1_form": float(_form(p1)),
         "p2_form": float(_form(p2)),
         "p1_rest_days": float(_rest_days(p1)),

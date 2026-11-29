@@ -3,6 +3,7 @@
 Ratings are per-sport in the trainer; these classes hold rating state
 and provide probability(a, b).
 """
+
 from __future__ import annotations
 
 import re
@@ -23,6 +24,8 @@ def score_margin(score: str | None) -> float:
 
 def _welo_weight(margin: float | None) -> float:
     """Normalized Kovalchik WElo weight, bounded for local K=20 stability."""
+    if margin is None:
+        return 1.0
     try:
         value = max(0.0, float(margin))
     except (TypeError, ValueError):
@@ -46,9 +49,7 @@ class EloRating:
         rb = self.get(b)
         return 1.0 / (1.0 + 10 ** ((rb - ra) / 400.0))
 
-    def update(
-        self, a: str, b: str, score_a: float, weight: float = 1.0
-    ) -> None:
+    def update(self, a: str, b: str, score_a: float, weight: float = 1.0) -> None:
         # Clamp to [0, 1] to keep rating state bounded even if callers pass
         # an out-of-range value by mistake. NaN is treated as a draw.
         try:
