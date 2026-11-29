@@ -108,7 +108,12 @@ class TrayController:
         training: dict[str, Any] = {"started": False, "last_run_id": None}
         try:
             repo = self._repo()
-            health_rows = repo.list_adapter_health() if hasattr(repo, "list_adapter_health") else repo.adapter_health()
+            raw_health = (
+                repo.list_adapter_health()
+                if hasattr(repo, "list_adapter_health")
+                else repo.adapter_health()
+            )
+            health_rows = list(raw_health) if raw_health is not None else []
             adapters = [
                 {
                     "bookmaker": r.bookmaker,
@@ -149,6 +154,7 @@ class TrayController:
 
     def _build_icon_image(self, running: bool | None = None):
         from PIL import Image, ImageDraw  # type: ignore
+
         if running is None:
             running = self.dashboard_running()
         bg = (20, 24, 28)
@@ -189,7 +195,9 @@ class TrayController:
         menu = pystray.Menu(
             pystray.MenuItem(
                 lambda *_: "Stop dashboard" if self.dashboard_running() else "Start dashboard",
-                lambda *_: self.stop_dashboard() if self.dashboard_running() else self.start_dashboard(),
+                lambda *_: self.stop_dashboard()
+                if self.dashboard_running()
+                else self.start_dashboard(),
                 default=True,
             ),
             pystray.MenuItem("Open in browser", lambda *_: self.open_browser()),
@@ -198,7 +206,9 @@ class TrayController:
         )
         self._icon = pystray.Icon("betdash", self._build_icon_image(), self._icon_title(), menu)
         self._stop_event.clear()
-        self._monitor_thread = threading.Thread(target=self._monitor_loop, name="betdash-tray-monitor", daemon=True)
+        self._monitor_thread = threading.Thread(
+            target=self._monitor_loop, name="betdash-tray-monitor", daemon=True
+        )
         self._monitor_thread.start()
         if self.autostart_dashboard:
             self.start_dashboard()
@@ -239,4 +249,3 @@ class TrayController:
         self._monitor_thread = None
         if monitor is not None and monitor.is_alive() and monitor is not threading.current_thread():
             monitor.join(timeout=1)
-

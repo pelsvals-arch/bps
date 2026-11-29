@@ -11,116 +11,36 @@ import atexit
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from betdash.config import Settings
 from betdash.analytics import prediction_outcomes
 from betdash.analytics.forecast_quality import forecast_quality_report
 from betdash.analytics.settled_metrics import settled_prediction_report
+from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.ingest.collector import Collector
 from betdash.live import fetch_live_events_cached
-from betdash.markets.consensus import consensus_prob
 from betdash.models.trainer import Trainer
 from betdash.normalize import EntityRegistry
 from betdash.risk.engine import ExposureState, RiskEngine
-from betdash.tennis.markets import canonical_tennis_market, market_probabilities
+from betdash.tennis.markets import canonical_tennis_market
 
 TENNIS_ONLY_SPORT = "tennis"
-SCORE_MARKET_MAX_AGE_HOURS = 6
 
 
-def _distribution_time_key(row: dict[str, Any]) -> tuple[int, Any]:
-    value = row.get("observed_at")
-    if isinstance(value, datetime):
-        return (1, value.timestamp())
-    return (0, str(value or ""))
-
-
-def score_market_rows(
-    distributions: list[dict[str, Any]],
-    snapshots: list[Any],
-    provider: str,
-) -> list[dict[str, Any]]:
-    """Aggregate score-derived probabilities into one row per match and market."""
-    selected: dict[str, dict[str, Any]] = {}
-    for row in distributions:
-        if str(row.get("provider")) != provider:
-            continue
-        key = str(row.get("event_uid"))
-        current = selected.get(key)
-        if current is None or _distribution_time_key(row) >= _distribution_time_key(current):
-            selected[key] = row
-    by_key: dict[tuple[str, str, float | None], list[Any]] = {}
-    usable = [
-        snap
-        for snap in snapshots
-        if not bool(getattr(snap, "is_live", False))
-        and isinstance(getattr(snap, "observed_at", None), datetime)
-    ]
-    by_event: dict[str, list[Any]] = {}
-    for snap in usable:
-        by_event.setdefault(str(getattr(snap, "event_uid", "")), []).append(snap)
-    if not by_event:
-        return []
-    for event_snaps in by_event.values():
-        reference = max(snap.observed_at for snap in event_snaps)
-        for snap in event_snaps:
-            if abs((reference - snap.observed_at).total_seconds()) > SCORE_MARKET_MAX_AGE_HOURS * 3600:
-                continue
-            line = getattr(snap, "line", None)
-            key = (str(getattr(snap, "event_uid", "")), str(getattr(snap, "market", "")), line)
-            by_key.setdefault(key, []).append(snap)
-
-    rows: list[dict[str, Any]] = []
-    for (event_uid, market, line), market_snaps in by_key.items():
-        dist_row = selected.get(event_uid)
-        if dist_row is None or not dist_row.get("distribution"):
-            continue
-        try:
-            probabilities = market_probabilities(dist_row["distribution"], market, line)
-        except ValueError:
-            continue
-        best = max(market_snaps, key=lambda snap: float(getattr(snap, "odds_decimal", 0.0)))
-        outcome = str(getattr(best, "outcome", ""))
-        if outcome not in probabilities:
-            continue
-        odds = float(getattr(best, "odds_decimal", 0.0))
-        model_prob = float(probabilities[outcome])
-        market_prob, coverage = consensus_prob(market_snaps, outcome)
-        valid = coverage >= 2 and 0.0 < market_prob < 1.0 and odds > 1.0
-        rows.append(
-            {
-                "event_uid": event_uid,
-                "market": market,
-                "market_canonical": canonical_tennis_market(market),
-                "line": line,
-                "provider": provider,
-                "outcome": outcome,
-                "best_odds": odds,
-                "bookmaker": getattr(best, "bookmaker", None),
-                "model_prob": model_prob,
-                "market_prob": market_prob if valid else None,
-                "value_ev": (odds * model_prob - 1.0) if valid else None,
-            }
-        )
-    return rows
+from betdash.app.dashboard_helpers import (  # noqa: E402
+    SCORE_MARKET_MAX_AGE_HOURS as SCORE_MARKET_MAX_AGE_HOURS,
+)
+from betdash.app.dashboard_helpers import (  # noqa: E402,F401
+    _distribution_time_key as _distribution_time_key,
+)
+from betdash.app.dashboard_helpers import score_market_rows as score_market_rows  # noqa: E402,F401
+from betdash.app.dashboard_helpers import tennis_only as tennis_only  # noqa: E402,F401
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def tennis_only(rows: Any) -> list[Any]:
-    """Keep only rows/events belonging to the single supported sport."""
-
-    def _sport(row: Any) -> Any:
-        if isinstance(row, dict):
-            return row.get("sport")
-        return getattr(row, "sport", None)
-
-    return [row for row in rows if _sport(row) == TENNIS_ONLY_SPORT]
 
 
 def format_msk(value: Any) -> str:
@@ -278,7 +198,7 @@ class StreamlitRuntime:
                 "payload_hash": getattr(r, "payload_hash", None),
                 "freshness_sec": getattr(r, "freshness_sec", None),
             }
-            for r in rows
+            for r in list(rows or [])
         ]
 
     def training_status(self) -> dict[str, Any]:
@@ -286,8 +206,12 @@ class StreamlitRuntime:
         return {
             "started": self.started,
             "last_run_id": trainer.last_run_id if trainer is not None else None,
-            "features_version": getattr(trainer, "_state", {}).get("features_version") if trainer is not None else None,
-            "processed_count": getattr(trainer, "_state", {}).get("processed_count", 0) if trainer is not None else 0,
+            "features_version": getattr(trainer, "_state", {}).get("features_version")
+            if trainer is not None
+            else None,
+            "processed_count": getattr(trainer, "_state", {}).get("processed_count", 0)
+            if trainer is not None
+            else 0,
         }
 
     def check(self) -> dict[str, Any]:
@@ -309,7 +233,7 @@ class StreamlitRuntime:
             text = str(p)
             for prefix in ("name:", "unresolved:", "ambiguous:", "resolved:"):
                 if text.startswith(prefix):
-                    text = text[len(prefix):]
+                    text = text[len(prefix) :]
                     break
             text = text.replace("_", " ").strip()
             if text:
@@ -333,10 +257,20 @@ class StreamlitRuntime:
     def _offer_label(event: Any, market: str, line: float | None, outcome: str) -> str:
         label = StreamlitRuntime._event_label(event).split(" (", 1)[0]
         names = [part.strip() for part in label.split("—") if part.strip()]
-        side = 0 if outcome in {"p1", "p1_over", "p1_under"} else 1 if outcome in {"p2", "p2_over", "p2_under"} else -1
+        side = (
+            0
+            if outcome in {"p1", "p1_over", "p1_under"}
+            else 1
+            if outcome in {"p2", "p2_over", "p2_under"}
+            else -1
+        )
         player = names[side] if 0 <= side < len(names) else label
         market_key = canonical_tennis_market(str(market))
-        shown_line = -line if (line is not None and side == 1 and market_key in {"game_handicap", "set_handicap"}) else line
+        shown_line = (
+            -line
+            if (line is not None and side == 1 and market_key in {"game_handicap", "set_handicap"})
+            else line
+        )
         if shown_line is None:
             line_text = ""
         elif shown_line >= 0 and side == 1 and market_key in {"game_handicap", "set_handicap"}:
@@ -413,13 +347,17 @@ class StreamlitRuntime:
                             "edge": edge,
                         }
                     )
-                market_margin = (sum(1.0 / p for p in best_prices) - 1.0) if len(best_prices) >= 2 else None
+                market_margin = (
+                    (sum(1.0 / p for p in best_prices) - 1.0) if len(best_prices) >= 2 else None
+                )
 
                 if not outcomes_data:
                     continue
 
                 # weighted pick: highest consensus prob when coverage is adequate; else highest best odds
-                with_cov = [o for o in outcomes_data if o["coverage_books"] >= 2 and o["consensus_prob"] > 0]
+                with_cov = [
+                    o for o in outcomes_data if o["coverage_books"] >= 2 and o["consensus_prob"] > 0
+                ]
                 if with_cov:
                     pick = max(with_cov, key=lambda o: (o["consensus_prob"], o["edge"] or -999))
                     pick_basis = "consensus"
@@ -438,26 +376,48 @@ class StreamlitRuntime:
                     signal = "low_coverage"
 
                 probs_summary = " | ".join(
-                    f"{o['outcome']}: {o['consensus_prob']*100:.1f}%"
+                    f"{o['outcome']}: {o['consensus_prob'] * 100:.1f}%"
                     for o in sorted(outcomes_data, key=lambda x: x["consensus_prob"], reverse=True)
                     if o["consensus_prob"] > 0
                 )
                 odds_summary = " | ".join(
-                    f"{o['outcome']}: {o['best_odds']:.3g}" + (f" ({o['best_bookmaker']})" if o['best_bookmaker'] else "")
-                    for o in sorted(outcomes_data, key=lambda x: (x["best_odds"] or 0), reverse=True)
+                    f"{o['outcome']}: {o['best_odds']:.3g}"
+                    + (f" ({o['best_bookmaker']})" if o["best_bookmaker"] else "")
+                    for o in sorted(
+                        outcomes_data, key=lambda x: (x["best_odds"] or 0), reverse=True
+                    )
                     if o["best_odds"] is not None
                 )
 
-                observed_at = max((s.observed_at for s in msnaps if getattr(s, "observed_at", None)), default=None)
+                observed_at = max(
+                    (s.observed_at for s in msnaps if getattr(s, "observed_at", None)), default=None
+                )
                 movement_abs = movement_pct = None
                 movement_60m_pct = None
                 try:
-                    hist = repo.snapshot_history(event.event_uid, market=market, outcome=pick["outcome"], line=line, limit=400)
+                    hist = repo.snapshot_history(
+                        event.event_uid,
+                        market=market,
+                        outcome=pick["outcome"],
+                        line=line,
+                        limit=400,
+                    )
                     if len(hist) >= 2:
-                        from betdash.analytics.market_metrics import movement_delta, movement_windows
+                        from betdash.analytics.market_metrics import (
+                            movement_delta,
+                            movement_windows,
+                        )
+
                         md = movement_delta(hist[0].odds_decimal, hist[-1].odds_decimal)
                         movement_abs, movement_pct = md["abs"], md["pct"]
-                        mw = movement_windows([(h.observed_at, h.odds_decimal) for h in hist if getattr(h,"observed_at",None)], windows_min=[5,60])
+                        mw = movement_windows(
+                            [
+                                (h.observed_at, h.odds_decimal)
+                                for h in hist
+                                if getattr(h, "observed_at", None)
+                            ],
+                            windows_min=[5, 60],
+                        )
                         movement_60m_pct = mw.get("60m_pct")
                 except Exception:
                     movement_abs = movement_pct = movement_60m_pct = None
@@ -471,14 +431,26 @@ class StreamlitRuntime:
                         "line": line,
                         "offer": self._offer_label(event, str(market), line, str(pick["outcome"])),
                         "pick_outcome": pick["outcome"],
-                        "pick_prob_%": round(pick["consensus_prob"] * 100, 1) if pick["consensus_prob"] > 0 else None,
+                        "pick_prob_%": round(pick["consensus_prob"] * 100, 1)
+                        if pick["consensus_prob"] > 0
+                        else None,
                         "pick_best_odds": pick["best_odds"],
                         "pick_bookmaker": pick["best_bookmaker"],
-                        "edge_%": round(pick["edge"] * 100, 2) if pick["edge"] is not None else None,
-                        "market_margin_%": round(market_margin * 100, 2) if market_margin is not None else None,
-                        "movement_abs": round(movement_abs, 4) if movement_abs is not None else None,
-                        "movement_%": round(movement_pct * 100, 2) if movement_pct is not None else None,
-                        "movement_60m_%": round(movement_60m_pct, 2) if movement_60m_pct is not None else None,
+                        "edge_%": round(pick["edge"] * 100, 2)
+                        if pick["edge"] is not None
+                        else None,
+                        "market_margin_%": round(market_margin * 100, 2)
+                        if market_margin is not None
+                        else None,
+                        "movement_abs": round(movement_abs, 4)
+                        if movement_abs is not None
+                        else None,
+                        "movement_%": round(movement_pct * 100, 2)
+                        if movement_pct is not None
+                        else None,
+                        "movement_60m_%": round(movement_60m_pct, 2)
+                        if movement_60m_pct is not None
+                        else None,
                         "signal": signal,
                         "coverage_books": pick["coverage_books"],
                         "pick_basis": pick_basis,
@@ -577,20 +549,26 @@ class StreamlitRuntime:
         for r in rows:
             uid = str(r.get("event_uid"))
             ev = by_uid.get(uid)
-            out.append({
-                "event": labels.get(uid, uid),
-                "sport": getattr(ev, "sport", None),
-                "league": getattr(ev, "league", None),
-                "start_at": getattr(ev.start_at, "isoformat", lambda: None)() if ev and ev.start_at else r.get("event_start_at"),
-                "event_start_at": getattr(ev.start_at, "isoformat", lambda: None)() if ev and ev.start_at else r.get("event_start_at"),
-                "market": r.get("market"),
-                "outcome": r.get("outcome"),
-                "model_prob_%": round(float(r.get("model_prob", 0)) * 100, 2),
-                "odds_decimal": r.get("odds_decimal"),
-                "model_run_id": r.get("model_run_id"),
-                "observed_at": r.get("observed_at"),
-                "event_uid": uid,
-            })
+            out.append(
+                {
+                    "event": labels.get(uid, uid),
+                    "sport": getattr(ev, "sport", None),
+                    "league": getattr(ev, "league", None),
+                    "start_at": getattr(ev.start_at, "isoformat", lambda: None)()
+                    if ev and ev.start_at
+                    else r.get("event_start_at"),
+                    "event_start_at": getattr(ev.start_at, "isoformat", lambda: None)()
+                    if ev and ev.start_at
+                    else r.get("event_start_at"),
+                    "market": r.get("market"),
+                    "outcome": r.get("outcome"),
+                    "model_prob_%": round(float(r.get("model_prob", 0)) * 100, 2),
+                    "odds_decimal": r.get("odds_decimal"),
+                    "model_run_id": r.get("model_run_id"),
+                    "observed_at": r.get("observed_at"),
+                    "event_uid": uid,
+                }
+            )
         return tennis_only(out)
 
     def model_diagnostics(self) -> dict[str, Any]:
@@ -622,12 +600,22 @@ class StreamlitRuntime:
                     "metrics": metrics,
                 }
             )
-        return {"runs": runs, "training": self.training_status(), "predictions": self.model_predictions(limit=100)}
+        return {
+            "runs": runs,
+            "training": self.training_status(),
+            "predictions": self.model_predictions(limit=100),
+        }
 
     def backtest_lab(self) -> dict[str, Any]:
         repo = self.repository
         if repo is None:
-            return {"report": None, "summary": {}, "n_events": 0, "n_results": 0, "paper_only": True}
+            return {
+                "report": None,
+                "summary": {},
+                "n_events": 0,
+                "n_results": 0,
+                "paper_only": True,
+            }
         events = tennis_only(repo.events_for_resolution())
         results = repo.results()
         result = settled_prediction_report(repo)
@@ -655,7 +643,8 @@ class StreamlitRuntime:
             "max_daily_loss": self.settings.max_daily_loss,
             "risk_policy": "max(state.daily_loss, report.loss) when state passed; no execution",
             "adapter_health": [
-                {"bookmaker": h.bookmaker, "status": h.status, "error_count": h.error_count} for h in health
+                {"bookmaker": h.bookmaker, "status": h.status, "error_count": h.error_count}
+                for h in list(health or [])
             ],
             "exposure_state": {
                 "daily_loss": state.daily_loss,
@@ -696,14 +685,18 @@ class StreamlitRuntime:
 
     def _render_prediction_accuracy(self, st: Any, px: Any) -> None:
         st.header("Prediction accuracy")
-        st.caption("Оценка сохранённых прогнозов: исторические рассчитанные исходы, не OOF. Brier, log-loss, hit rate и CLV.")
+        st.caption(
+            "Оценка сохранённых прогнозов: исторические рассчитанные исходы, не OOF. Brier, log-loss, hit rate и CLV."
+        )
         if self.repository is None:
             st.info("Repository is not configured.")
             return
         report = forecast_quality_report(self.repository)
         if not report.get("n_settled"):
             st.info("Settled prediction outcomes are not available yet.")
-            st.warning(str(report.get("warning") or "Historical predictions only, not out-of-sample."))
+            st.warning(
+                str(report.get("warning") or "Historical predictions only, not out-of-sample.")
+            )
             return
         rows = _with_msk_times(prediction_outcomes(self.repository))
         if not rows:
@@ -711,21 +704,38 @@ class StreamlitRuntime:
             return
         import pandas as pd
 
-        df = pd.DataFrame(rows)
+        df = pd.DataFrame(list(rows))
         st.metric("Settled", len(df))
+        actual_mean = cast(pd.Series, pd.to_numeric(df.get("actual"), errors="coerce")).mean()
+        brier_mean = cast(pd.Series, pd.to_numeric(df.get("brier"), errors="coerce")).mean()
         st.metric(
             "Paired-outcome hit rate",
-            f'{float(df["actual"].mean()) * 100:.1f}%',
+            f"{float(actual_mean) * 100:.1f}%" if pd.notna(actual_mean) else "n/a",  # type: ignore[arg-type]
             help="Share of settled p1/p2 outcome rows; with two outcomes this baseline is about 50%.",
         )
-        st.caption("Hit rate below ~50% on two-way outcomes is not automatically good; compare Brier/log-loss and market parity.")
-        st.metric("Mean Brier", f'{float(df["brier"].mean()):.4f}')
+        st.caption(
+            "Hit rate below ~50% on two-way outcomes is not automatically good; compare Brier/log-loss and market parity."
+        )
+        st.metric("Mean Brier", f"{float(brier_mean):.4f}" if pd.notna(brier_mean) else "n/a")  # type: ignore[arg-type]
         market = report.get("market") or {}
         if market.get("n"):
-            st.metric("Market log-loss", f'{float(market["log_loss_market"]):.4f}')
-            st.metric("Model log-loss", f'{float(market["log_loss_model"]):.4f}')
+            st.metric("Market log-loss", f"{float(market['log_loss_market']):.4f}")
+            st.metric("Model log-loss", f"{float(market['log_loss_model']):.4f}")
         st.caption(str(report.get("warning") or "Historical predictions only, not out-of-sample."))
-        cols = [c for c in ["event_uid", "outcome", "model_prob", "actual", "brier", "log_loss", "clv", "settled_at_msk"] if c in df.columns]
+        cols = [
+            c
+            for c in [
+                "event_uid",
+                "outcome",
+                "model_prob",
+                "actual",
+                "brier",
+                "log_loss",
+                "clv",
+                "settled_at_msk",
+            ]
+            if c in df.columns
+        ]
         st.dataframe(df[cols], width="stretch")
 
     def _render_live_scoreboard(self, st: Any, px: Any) -> None:
@@ -739,7 +749,9 @@ class StreamlitRuntime:
             st.info("Live-матчи сейчас недоступны или сервис не отвечает.")
             return
         if any(bool(row.get("_stale")) for row in rows):
-            st.warning("Показаны устаревшие live-данные: последний удачный ответ сервиса всё ещё в кэше.")
+            st.warning(
+                "Показаны устаревшие live-данные: последний удачный ответ сервиса всё ещё в кэше."
+            )
         import pandas as pd
 
         df = pd.DataFrame(rows)
@@ -767,7 +779,9 @@ class StreamlitRuntime:
                     continue
                 text = str(item.get("state", ""))
                 leader = item.get("leader")
-                leader_name = home_name if leader == "home" else away_name if leader == "away" else ""
+                leader_name = (
+                    home_name if leader == "home" else away_name if leader == "away" else ""
+                )
                 if leader_name:
                     text = f"{leader_name} ведёт {text}"
                 pieces.append(f"{item.get('label', item.get('market', ''))}: {text}")
@@ -780,9 +794,20 @@ class StreamlitRuntime:
                 market_summary(value, str(row.get("home") or ""), str(row.get("away") or ""))
                 for value, row in zip(df["market_states"], df.to_dict("records"))
             ]
-        cols = [c for c in [
-            "start_at_msk", "tournament", "home", "away", "score_summary", "market_states", "status", "url"
-        ] if c in df.columns]
+        cols = [
+            c
+            for c in [
+                "start_at_msk",
+                "tournament",
+                "home",
+                "away",
+                "score_summary",
+                "market_states",
+                "status",
+                "url",
+            ]
+            if c in df.columns
+        ]
         st.dataframe(df[cols], width="stretch")
 
     def _render_opportunity_feed(self, st: Any, px: Any) -> None:
@@ -802,9 +827,15 @@ class StreamlitRuntime:
         df = pd.DataFrame(rows)
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Рынки", len(df))
-        c2.metric("Value (edge>=5%)", int((df.get("signal") == "value").sum()) if "signal" in df else 0)
-        c3.metric("Small edge", int((df.get("signal") == "small_edge").sum()) if "signal" in df else 0)
-        c4.metric("Low coverage", int((df.get("signal") == "low_coverage").sum()) if "signal" in df else 0)
+        c2.metric(
+            "Value (edge>=5%)", int((df.get("signal") == "value").sum()) if "signal" in df else 0
+        )
+        c3.metric(
+            "Small edge", int((df.get("signal") == "small_edge").sum()) if "signal" in df else 0
+        )
+        c4.metric(
+            "Low coverage", int((df.get("signal") == "low_coverage").sum()) if "signal" in df else 0
+        )
 
         f1, f2, f3, f4 = st.columns(4)
         with f1:
@@ -818,17 +849,23 @@ class StreamlitRuntime:
 
         show_all = st.checkbox("Показать все рынки (включая no_edge/low coverage)", value=False)
 
-        view = df.copy()
+        view = cast(pd.DataFrame, df.copy())
         if "sport" in view.columns:
-            view = view[view["sport"].astype(str) == TENNIS_ONLY_SPORT]
+            view = cast(pd.DataFrame, view[view["sport"].astype(str) == TENNIS_ONLY_SPORT])
         if "edge_%" in view.columns:
-            view = view[view["edge_%"].fillna(-999) >= float(min_edge)]
+            edge_vals = cast(pd.Series, pd.to_numeric(view["edge_%"], errors="coerce")).fillna(-999)
+            view = cast(pd.DataFrame, view[edge_vals >= float(min_edge)])
         if "coverage_books" in view.columns:
-            view = view[view["coverage_books"].fillna(0) >= int(min_cov)]
+            cov_vals = cast(pd.Series, pd.to_numeric(view["coverage_books"], errors="coerce")).fillna(0)
+            view = cast(pd.DataFrame, view[cov_vals >= int(min_cov)])
         if "pick_best_odds" in view.columns:
-            view = view[view["pick_best_odds"].fillna(0).between(float(min_odds), float(max_odds))]
+            odds_vals = cast(pd.Series, pd.to_numeric(view["pick_best_odds"], errors="coerce")).fillna(0)
+            view = cast(pd.DataFrame, view[odds_vals.between(float(min_odds), float(max_odds))])
         if not show_all and "signal" in view.columns:
-            view = view[view["signal"].isin(["value", "small_edge", "low_coverage"])]
+            view = cast(
+                pd.DataFrame,
+                view[view["signal"].astype(str).isin(["value", "small_edge", "low_coverage"])],
+            )
         if view.empty and not df.empty:
             st.info(
                 "Фильтры не оставили ни одного рынка; ниже показан пример без фильтров. "
@@ -836,25 +873,60 @@ class StreamlitRuntime:
             )
             view = df.head(60)
 
-        show_cols = [c for c in [
-            "event", "offer", "league", "start_at_msk", "market", "line", "pick_outcome", "pick_prob_%", "pick_best_odds",
-            "pick_bookmaker", "edge_%", "signal", "coverage_books", "probabilities", "best_odds_by_outcome"
-        ] if c in view.columns]
+        show_cols = [
+            c
+            for c in [
+                "event",
+                "offer",
+                "league",
+                "start_at_msk",
+                "market",
+                "line",
+                "pick_outcome",
+                "pick_prob_%",
+                "pick_best_odds",
+                "pick_bookmaker",
+                "edge_%",
+                "signal",
+                "coverage_books",
+                "probabilities",
+                "best_odds_by_outcome",
+            ]
+            if c in view.columns
+        ]
         st.dataframe(view[show_cols] if show_cols else view, width="stretch")
 
         if not view.empty and {"edge_%", "event"}.issubset(view.columns):
             chart_df = view.dropna(subset=["edge_%"]).copy()
             if not chart_df.empty:
                 if "offer" in chart_df.columns:
-                    chart_df["label"] = chart_df["event"].astype(str) + " / " + chart_df["offer"].fillna(chart_df["market"].astype(str))
+                    chart_df["label"] = (
+                        chart_df["event"].astype(str)
+                        + " / "
+                        + chart_df["offer"].fillna(chart_df["market"].astype(str))
+                    )
                 else:
-                    chart_df["label"] = chart_df["event"].astype(str) + " / " + chart_df["market"].astype(str) + " " + chart_df["line"].fillna("").astype(str) + " / " + chart_df["pick_outcome"].astype(str)
+                    chart_df["label"] = (
+                        chart_df["event"].astype(str)
+                        + " / "
+                        + chart_df["market"].astype(str)
+                        + " "
+                        + chart_df["line"].fillna("").astype(str)
+                        + " / "
+                        + chart_df["pick_outcome"].astype(str)
+                    )
                 fig = px.bar(
                     chart_df.head(25),
                     x="label",
                     y="edge_%",
                     color="signal",
-                    hover_data=["pick_prob_%", "pick_best_odds", "pick_bookmaker", "coverage_books", "probabilities"],
+                    hover_data=[
+                        "pick_prob_%",
+                        "pick_best_odds",
+                        "pick_bookmaker",
+                        "coverage_books",
+                        "probabilities",
+                    ],
                 )
                 fig.update_layout(xaxis_tickangle=-35, height=450, yaxis_title="Edge %")
                 st.plotly_chart(fig, width="stretch")
@@ -867,28 +939,37 @@ class StreamlitRuntime:
             return
         import pandas as pd
 
-        df = pd.DataFrame(rows)
+        df = cast(pd.DataFrame, pd.DataFrame(rows))
         if "event" in df.columns:
             options = sorted(df["event"].dropna().unique().tolist())
             selected = st.selectbox("Event", options)
-            df = df[df["event"] == selected]
+            df = cast(pd.DataFrame, df[df["event"] == selected])
         if "market" in df.columns:
             mopts = ["all"] + sorted(df["market"].dropna().astype(str).unique().tolist())
             msel = st.selectbox("Market", mopts)
             if msel != "all":
-                df = df[df["market"].astype(str) == msel]
+                df = cast(pd.DataFrame, df[df["market"].astype(str) == msel])
         if "line" in df.columns:
             lopts = ["all"] + [str(x) for x in sorted(df["line"].dropna().unique().tolist())]
             lsel = st.selectbox("Line", lopts)
             if lsel != "all":
                 try:
-                    df = df[df["line"].astype(float) == float(lsel)]
+                    df = cast(pd.DataFrame, df[df["line"].astype(float) == float(lsel)])
                 except Exception:
-                    df = df[df["line"].astype(str) == lsel]
+                    df = cast(pd.DataFrame, df[df["line"].astype(str) == lsel])
         show_cols = [
-            c for c in [
-                "event", "market", "line", "best_outcome", "best_odds",
-                "best_bookmaker", "coverage_books", "best_odds_by_outcome", "start_at_msk", "observed_at_msk",
+            c
+            for c in [
+                "event",
+                "market",
+                "line",
+                "best_outcome",
+                "best_odds",
+                "best_bookmaker",
+                "coverage_books",
+                "best_odds_by_outcome",
+                "start_at_msk",
+                "observed_at_msk",
             ]
             if c in df.columns
         ]
@@ -917,13 +998,23 @@ class StreamlitRuntime:
             return
         import pandas as pd
 
-        df = pd.DataFrame(rows)
-        if all(pd.isna(value) for value in df.get("value_ev", [])):
-            df = df.drop(columns=[c for c in ["market_prob", "value_ev"] if c in df.columns])
+        df = cast(pd.DataFrame, pd.DataFrame(rows))
+        value_ev = df.get("value_ev")
+        if value_ev is not None and all(pd.isna(value) for value in value_ev):  # type: ignore[union-attr]
+            df = cast(pd.DataFrame, df.drop(columns=[c for c in ["market_prob", "value_ev"] if c in df.columns]))
         columns = [
-            c for c in [
-                "event_uid", "market", "market_canonical", "line", "outcome", "model_prob",
-                "best_odds", "bookmaker", "market_prob", "value_ev",
+            c
+            for c in [
+                "event_uid",
+                "market",
+                "market_canonical",
+                "line",
+                "outcome",
+                "model_prob",
+                "best_odds",
+                "bookmaker",
+                "market_prob",
+                "value_ev",
             ]
             if c in df.columns
         ]
@@ -937,52 +1028,124 @@ class StreamlitRuntime:
         preds = _with_msk_times(diag.get("predictions", []))
         st.subheader("Активные прогнозы модели")
         if preds:
-            import pandas as pd
             from datetime import datetime, timezone
 
+            import pandas as pd
+
             pdf = pd.DataFrame(preds)
-            if {"event_uid","market","model_prob_%"}.issubset(pdf.columns):
-                pdf["event_start_at_dt"] = pd.to_datetime(pdf.get("event_start_at"), utc=True, errors="coerce")
+            if {"event_uid", "market", "model_prob_%"}.issubset(pdf.columns):
+                pdf["event_start_at_dt"] = pd.to_datetime(
+                    pdf.get("event_start_at"), utc=True, errors="coerce"  # type: ignore[arg-type]
+                )
                 now = pd.Timestamp(datetime.now(timezone.utc))
-                pdf["minutes_to_start"] = ((pdf["event_start_at_dt"] - now).dt.total_seconds() / 60).round(0)
+                minutes = (pdf["event_start_at_dt"] - now).dt.total_seconds() / 60  # type: ignore[operator]
+                pdf["minutes_to_start"] = minutes.round(0)  # type: ignore[union-attr]
 
                 f1, f2 = st.columns(2)
                 horizon_h = f1.slider("Горизонт, часов", 1, 168, 72, key="md_horizon")
-                min_prob = f2.slider("Мин. вероятность выбора, %", 50.0, 95.0, 55.0, 0.5, key="md_min_prob")
+                min_prob = f2.slider(
+                    "Мин. вероятность выбора, %", 50.0, 95.0, 55.0, 0.5, key="md_min_prob"
+                )
 
-                view = pdf.copy()
+                view = cast(pd.DataFrame, pdf.copy())
                 if "sport" in view.columns:
-                    view = view[view["sport"].astype(str) == TENNIS_ONLY_SPORT]
-                view = view[view["minutes_to_start"].isna() | (view["minutes_to_start"] <= horizon_h * 60)]
+                    view = cast(pd.DataFrame, view[view["sport"].astype(str) == TENNIS_ONLY_SPORT])
+                mts = cast(pd.Series, pd.to_numeric(view.get("minutes_to_start"), errors="coerce"))
+                view = cast(pd.DataFrame, view[mts.isna() | (mts <= float(horizon_h) * 60)])
 
-                ranked = view.sort_values(["event_uid","market","model_prob_%","outcome"], ascending=[True,True,False,True]).copy()
-                top = ranked.groupby(["event_uid","market"], as_index=False).head(1).copy()
-                ties = view.groupby(["event_uid","market"])["model_prob_%"].nunique().reset_index(name="prob_levels")
-                top = top.merge(ties, on=["event_uid","market"], how="left")
-                top["pick"] = top["outcome"].where(top["prob_levels"].fillna(1) > 1, "no_clear_pick")
-                top = top[pd.to_numeric(top["model_prob_%"], errors="coerce").fillna(0) >= float(min_prob)]
+                ranked = cast(
+                    pd.DataFrame,
+                    view.sort_values(
+                        ["event_uid", "market", "model_prob_%", "outcome"],
+                        ascending=[True, True, False, True],
+                    ).copy(),
+                )
+                top = cast(pd.DataFrame, ranked.groupby(["event_uid", "market"], as_index=False).head(1).copy())
+                ties_raw = (
+                    view.groupby(["event_uid", "market"], as_index=False)["model_prob_%"]
+                    .nunique()
+                )
+                ties_raw.columns = ["event_uid", "market", "prob_levels"]
+                ties = cast(pd.DataFrame, ties_raw)
+                top = cast(pd.DataFrame, top.merge(ties, on=["event_uid", "market"], how="left"))
+                prob_levels = cast(pd.Series, pd.to_numeric(top.get("prob_levels"), errors="coerce")).fillna(1)
+                top["pick"] = top["outcome"].astype(str).where(prob_levels > 1, "no_clear_pick")
+                min_prob_col = cast(pd.Series, pd.to_numeric(top.get("model_prob_%"), errors="coerce")).fillna(0)
+                top = cast(pd.DataFrame, top[min_prob_col >= float(min_prob)])
 
                 def _status(m: Any) -> str:
-                    if pd.isna(m): return "unknown"
+                    if pd.isna(m):
+                        return "unknown"
                     m = float(m)
-                    if m <= 0: return "live/recent"
-                    if m <= 60: return "soon_1h"
-                    if m <= 360: return "soon_6h"
-                    if m <= 1440: return "today_24h"
+                    if m <= 0:
+                        return "live/recent"
+                    if m <= 60:
+                        return "soon_1h"
+                    if m <= 360:
+                        return "soon_6h"
+                    if m <= 1440:
+                        return "today_24h"
                     return "later"
-                top["status"] = top["minutes_to_start"].map(_status)
-                top = top.sort_values(["minutes_to_start", "model_prob_%"], ascending=[True, False], na_position="last")
 
-                st.caption("Ближайшие теннисные матчи первыми. Расписание часто появляется поздно — прогнозы обновляются на каждом шаге trainer.")
-                cols = [c for c in ["status","event","sport","league","event_start_at_msk","minutes_to_start","market","pick","model_prob_%","odds_decimal","observed_at_msk"] if c in top.columns]
+                top["status"] = top["minutes_to_start"].map(_status)
+                top = top.sort_values(
+                    ["minutes_to_start", "model_prob_%"],
+                    ascending=[True, False],
+                    na_position="last",
+                )
+
+                st.caption(
+                    "Ближайшие теннисные матчи первыми. Расписание часто появляется поздно — прогнозы обновляются на каждом шаге trainer."
+                )
+                cols = [
+                    c
+                    for c in [
+                        "status",
+                        "event",
+                        "sport",
+                        "league",
+                        "event_start_at_msk",
+                        "minutes_to_start",
+                        "market",
+                        "pick",
+                        "model_prob_%",
+                        "odds_decimal",
+                        "observed_at_msk",
+                    ]
+                    if c in top.columns
+                ]
                 st.dataframe(top[cols].head(120), width="stretch")
                 with st.expander("Все исходы (p1/p2 и др.)"):
-                    raw_cols = [c for c in ["event","sport","league","event_start_at_msk","minutes_to_start","market","outcome","model_prob_%","odds_decimal","observed_at_msk"] if c in view.columns]
-                    st.dataframe(view.sort_values(["minutes_to_start","model_prob_%"], ascending=[True,False], na_position="last")[raw_cols].head(400), width="stretch")
+                    raw_cols = [
+                        c
+                        for c in [
+                            "event",
+                            "sport",
+                            "league",
+                            "event_start_at_msk",
+                            "minutes_to_start",
+                            "market",
+                            "outcome",
+                            "model_prob_%",
+                            "odds_decimal",
+                            "observed_at_msk",
+                        ]
+                        if c in view.columns
+                    ]
+                    st.dataframe(
+                        view.sort_values(
+                            ["minutes_to_start", "model_prob_%"],
+                            ascending=[True, False],
+                            na_position="last",
+                        )[raw_cols].head(400),
+                        width="stretch",
+                    )
             else:
                 st.dataframe(pdf, width="stretch")
         else:
-            st.info("Прогнозы модели пока пусты. Collector собрал снапшоты, но для обучения нужны результаты матчей; после шага trainer появятся fallback/baseline прогнозы.")
+            st.info(
+                "Прогнозы модели пока пусты. Collector собрал снапшоты, но для обучения нужны результаты матчей; после шага trainer появятся fallback/baseline прогнозы."
+            )
 
         runs = diag.get("runs", [])
         st.subheader("Model runs")
@@ -1022,11 +1185,25 @@ class StreamlitRuntime:
         st.subheader("Последний run: OOF-метрики")
         c1, c2, c3, c4, c5, c6 = st.columns(6)
         c1.metric("OOF samples", m.get("oof_samples", 0))
-        c2.metric("OOF Brier ↓", f"{m.get('oof_brier'):.4f}" if m.get("oof_brier") is not None else "n/a")
-        c3.metric("OOF Logloss ↓", f"{m.get('oof_log_loss'):.4f}" if m.get("oof_log_loss") is not None else "n/a")
-        c4.metric("OOF hit rate", f"{m.get('oof_hit_rate')*100:.2f}%" if m.get("oof_hit_rate") is not None else "n/a")
-        c5.metric("Alpha (blend)", f"{m.get('blend_alpha'):.2f}" if m.get("blend_alpha") is not None else "n/a")
-        c6.metric("ROI (sim)", f"{m.get('roi')*100:.2f}%" if m.get("roi") is not None else "n/a")
+        c2.metric(
+            "OOF Brier ↓", f"{m.get('oof_brier'):.4f}" if m.get("oof_brier") is not None else "n/a"
+        )
+        c3.metric(
+            "OOF Logloss ↓",
+            f"{m.get('oof_log_loss'):.4f}" if m.get("oof_log_loss") is not None else "n/a",
+        )
+        oof_hit = m.get("oof_hit_rate")
+        blend_alpha = m.get("blend_alpha")
+        roi_val = m.get("roi")
+        c4.metric(
+            "OOF hit rate",
+            f"{float(oof_hit) * 100:.2f}%" if oof_hit is not None else "n/a",
+        )
+        c5.metric(
+            "Alpha (blend)",
+            f"{float(blend_alpha):.2f}" if blend_alpha is not None else "n/a",
+        )
+        c6.metric("ROI (sim)", f"{float(roi_val) * 100:.2f}%" if roi_val is not None else "n/a")
         st.caption(
             "Качество модели показывается только на out-of-fold выборке. in_sample_* остаются в JSON "
             "как диагностика и не используются как качество. ROI/CLV — симуляция; при малой выборке "
@@ -1036,26 +1213,44 @@ class StreamlitRuntime:
         if m.get("edge_warning"):
             st.warning(str(m.get("edge_warning")))
         if m.get("bad_actual"):
-            st.warning(f"bad_actual={m.get('bad_actual')} — часть результатов не сопоставилась однозначно, их нельзя считать в метриках.")
+            st.warning(
+                f"bad_actual={m.get('bad_actual')} — часть результатов не сопоставилась однозначно, их нельзя считать в метриках."
+            )
 
         calib = m.get("calibration_bins") or []
         if calib:
             cdf = pd.DataFrame(calib)
             if {"avg_pred", "avg_actual", "count"}.issubset(cdf.columns):
                 st.subheader("Калибровка (предсказанная vs фактическая вероятность)")
-                fig = px.line(cdf, x="avg_pred", y="avg_actual", markers=True, hover_data=["count", "bin_lo", "bin_hi"])
-                fig.add_shape(type="line", x0=0, y0=0, x1=1, y1=1, line=dict(dash="dash", color="gray"))
+                fig = px.line(
+                    cdf,
+                    x="avg_pred",
+                    y="avg_actual",
+                    markers=True,
+                    hover_data=["count", "bin_lo", "bin_hi"],
+                )
+                fig.add_shape(
+                    type="line", x0=0, y0=0, x1=1, y1=1, line=dict(dash="dash", color="gray")
+                )
                 fig.update_layout(xaxis_title="Avg predicted", yaxis_title="Avg actual", height=380)
                 st.plotly_chart(fig, width="stretch")
 
         by_market = m.get("profit_by_market") or {}
         if by_market:
-            mdf = pd.DataFrame([{"market": k, "profit_units": v} for k, v in by_market.items()]).sort_values("profit_units", ascending=False)
+            mdf = cast(
+                pd.DataFrame,
+                pd.DataFrame([{"market": k, "profit_units": v} for k, v in by_market.items()]).sort_values(
+                    "profit_units", ascending=False
+                ),
+            )
             st.subheader("Profit by market (sim, units)")
             st.plotly_chart(px.bar(mdf, x="market", y="profit_units"), width="stretch")
 
-        if "wf_accuracy" in df.columns and df["wf_accuracy"].notna().any():
-            fig = px.line(df.sort_values("created_at"), x="created_at", y="wf_accuracy", markers=True)
+        wf_acc = df.get("wf_accuracy")
+        if "wf_accuracy" in df.columns and wf_acc is not None and bool(wf_acc.notna().any()):  # type: ignore[union-attr]
+            fig = px.line(
+                cast(pd.DataFrame, df.sort_values("created_at")), x="created_at", y="wf_accuracy", markers=True
+            )
             fig.update_layout(yaxis_title="Walk-forward accuracy")
             st.plotly_chart(fig, width="stretch")
 
@@ -1067,7 +1262,13 @@ class StreamlitRuntime:
         )
         data = self.backtest_lab()
         summary = data.get("summary", {})
-        st.write({"n_events": data["n_events"], "n_results": data["n_results"], "paper_only": data.get("paper_only", True)})
+        st.write(
+            {
+                "n_events": data["n_events"],
+                "n_results": data["n_results"],
+                "paper_only": data.get("paper_only", True),
+            }
+        )
 
         settled_count = int(summary.get("settled_count", 0) or 0)
         if settled_count == 0:
@@ -1138,16 +1339,18 @@ class StreamlitRuntime:
                 ]
             )
             st.dataframe(df, width="stretch")
-            if df["clv"].notna().any():
-                fig = px.histogram(df[df["clv"].notna()], x="clv", nbins=20)
+            clv_col = df.get("clv")
+            if clv_col is not None and bool(clv_col.notna().any()):  # type: ignore[union-attr]
+                fig = px.histogram(cast(pd.DataFrame, df[df["clv"].notna()]), x="clv", nbins=20)  # type: ignore[index]
                 st.plotly_chart(fig, width="stretch")
 
     def _render_data_health(self, st: Any, px: Any) -> None:
         st.header("Data health")
         repo = self.repository
         rows = self.adapter_status()
-        import pandas as pd
         from pathlib import Path
+
+        import pandas as pd
 
         c1, c2, c3 = st.columns(3)
         n_events = len(repo.events_for_resolution()) if repo is not None else 0
@@ -1161,12 +1364,29 @@ class StreamlitRuntime:
             st.warning("No adapter health rows recorded yet.")
         else:
             df = pd.DataFrame(rows)
-            cols = [c for c in ["bookmaker","status","last_success","freshness_sec","rows_last_poll","error_count","last_error","adapter_version","payload_hash"] if c in df.columns]
+            cols = [
+                c
+                for c in [
+                    "bookmaker",
+                    "status",
+                    "last_success",
+                    "freshness_sec",
+                    "rows_last_poll",
+                    "error_count",
+                    "last_error",
+                    "adapter_version",
+                    "payload_hash",
+                ]
+                if c in df.columns
+            ]
             st.dataframe(df[cols] if cols else df, width="stretch")
             if "freshness_sec" in df.columns:
                 stale = df[df["freshness_sec"].fillna(0) > 900]
                 if not stale.empty:
-                    st.warning("Stale adapters (>15m): " + ", ".join(stale["bookmaker"].astype(str).tolist()))
+                    st.warning(
+                        "Stale adapters (>15m): "
+                        + ", ".join(stale["bookmaker"].astype(str).tolist())
+                    )
             if "error_count" in df.columns:
                 fig = px.bar(df, x="bookmaker", y="error_count", color="status")
                 st.plotly_chart(fig, width="stretch")
@@ -1182,12 +1402,20 @@ class StreamlitRuntime:
             value=True,
             key="create_missing_events_ingest",
         )
-        up = st.file_uploader("CSV/XLSX file", type=["csv", "xlsx"], accept_multiple_files=False, key="results_csv_upload")
-        if up is not None and st.button("Импортировать файл", type="primary", key="import_results_btn"):
+        up = st.file_uploader(
+            "CSV/XLSX file",
+            type=["csv", "xlsx"],
+            accept_multiple_files=False,
+            key="results_csv_upload",
+        )
+        if up is not None and st.button(
+            "Импортировать файл", type="primary", key="import_results_btn"
+        ):
             if repo is None:
                 st.error("Repository unavailable")
             else:
                 from tempfile import NamedTemporaryFile
+
                 from betdash.results.ingest import ingest_tennis_results_report
 
                 suffix = ".xlsx" if str(up.name).lower().endswith(".xlsx") else ".csv"
@@ -1195,7 +1423,9 @@ class StreamlitRuntime:
                     tmp.write(up.getvalue())
                     tmp_path = tmp.name
                 try:
-                    report = ingest_tennis_results_report(tmp_path, repo, create_missing_events=bool(create_missing))
+                    report = ingest_tennis_results_report(
+                        tmp_path, repo, create_missing_events=bool(create_missing)
+                    )
                     st.session_state["last_ingest_report"] = report.as_dict()
                 finally:
                     try:
