@@ -759,7 +759,10 @@ class StreamlitRuntime:
         if not show_all and "signal" in view.columns:
             view = view[view["signal"].isin(["value", "small_edge", "low_coverage"])]
         if view.empty and not df.empty:
-            st.info("Нет рынков после фильтров. Ослабьте пороги или включите 'Показать все рынки'.")
+            st.info(
+                "Фильтры не оставили ни одного рынка; ниже показан пример без фильтров. "
+                "Ослабьте пороги или включите 'Показать все рынки', чтобы увидеть отфильтрованные строки."
+            )
             view = df.head(60)
 
         show_cols = [c for c in [
