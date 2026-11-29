@@ -49,10 +49,12 @@ python3 -m venv .venv
 
 ## Running the dashboard
 
-Smoke check (no long-running services):
+Smoke check (no long-running services, **non-mutating**: does not create DB/schema if missing):
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m betdash.app --check
+# or
+PYTHONPATH=src .venv/bin/python -m betdash.cli --check
 ```
 
 Run dashboard directly:
@@ -66,6 +68,8 @@ Run tray controller (recommended, so you don't forget to stop dashboard):
 ```bash
 PYTHONPATH=src .venv/bin/python -m betdash.app --tray
 ```
+
+CLI entrypoints are unified: `betdash.app.__main__` and `betdash.cli` delegate to the same canonical command implementation in `betdash.app.cli`.
 
 Tray menu: Start/Stop dashboard, Open in browser, Show status, Quit tray (stops dashboard). Dashboard subprocess is controlled by tray; workers live inside dashboard process to avoid duplicates.
 
