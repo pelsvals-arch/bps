@@ -85,6 +85,18 @@ def test_tennis_spread_maps_to_game_handicap():
     assert _map_factor(927, {"p": "-2.5"}, "Теннис") == ("game_handicap", "p1", -2.5)
 
 
+def test_scaled_total_games_line_is_normalized():
+    assert _map_factor(1848, {"p": "2250"}, "Теннис") == ("total_games", "over", 22.5)
+
+
+def test_decimal_total_games_line_is_unchanged():
+    assert _map_factor(1848, {"p": 22.5}, "Теннис") == ("total_games", "over", 22.5)
+
+
+def test_handicap_line_is_not_rescaled():
+    assert _map_factor(927, {"p": -2.5}, "Теннис") == ("game_handicap", "p1", -2.5)
+
+
 def test_parses_factor_921_923_as_p1_p2():
     raw = JsonFamilyAdapter("pari", Settings()).parse_fixture(FIXTURE)
     assert [(r.outcome, r.odds_decimal) for r in raw[:2]] == [("p1", 2.1), ("p2", 1.75)]

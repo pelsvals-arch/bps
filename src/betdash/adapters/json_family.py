@@ -359,6 +359,8 @@ def _map_factor(f_id: int, factor: dict, sport: str) -> tuple[str, str, float | 
             market = "total_games"
         if market == "spread":
             market = "game_handicap"
+    if market == "total_games" and line >= 100:
+        line /= 100
     return market, outcome, line
 
 
