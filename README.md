@@ -57,6 +57,12 @@ PYTHONPATH=src .venv/bin/python -m betdash.app --check
 PYTHONPATH=src .venv/bin/python -m betdash.cli --check
 ```
 
+Deeper local diagnostics (also non-mutating): reports DB/autostart/service status and key import smoke checks.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m betdash.app doctor
+```
+
 Run tray controller (recommended): starts dashboard subprocess and shows tray icon/state.
 
 ```bash
