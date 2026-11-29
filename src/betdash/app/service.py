@@ -1,0 +1,131 @@
+"""User systemd service management for 24/7 BetDash runtime."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SERVICE_NAME = "betdash.service"
+
+
+def _project_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def _user_systemd_dir() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "systemd" / "user"
+
+
+def service_path() -> Path:
+    return _user_systemd_dir() / SERVICE_NAME
+
+
+def logs_dir() -> Path:
+    return _project_root() / "data" / "logs"
+
+
+def _python_exec() -> str:
+    return sys.executable
+
+
+def render_unit() -> str:
+    root = _project_root()
+    src = root / "src"
+    py = _python_exec()
+    log_dir = logs_dir()
+    return f"""[Unit]
+Description=BetDash 24/7 runtime (dashboard + collector + trainer)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory={root}
+Environment=PYTHONPATH={src}
+Environment=PYTHONUNBUFFERED=1
+ExecStart={py} -m streamlit run {root / 'src/betdash/app/dashboard_page.py'} --server.headless true --server.address 127.0.0.1 --server.port 8501
+Restart=always
+RestartSec=10
+StandardOutput=append:{log_dir / 'betdash-service.log'}
+StandardError=append:{log_dir / 'betdash-service.err.log'}
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def _systemctl(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+    cmd = ["systemctl", "--user", *args]
+    return subprocess.run(cmd, text=True, capture_output=True, check=check)
+
+
+def install_service(enable_now: bool = True) -> dict[str, object]:
+    if shutil.which("systemctl") is None:
+        return {"ok": False, "error": "systemctl not found"}
+    logs_dir().mkdir(parents=True, exist_ok=True)
+    path = service_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_unit(), encoding="utf-8")
+    daemon = _systemctl("daemon-reload")
+    enable = _systemctl("enable", SERVICE_NAME) if enable_now else None
+    start = _systemctl("restart", SERVICE_NAME) if enable_now else None
+    return {
+        "ok": daemon.returncode == 0 and (enable is None or enable.returncode == 0) and (start is None or start.returncode == 0),
+        "path": str(path),
+        "daemon_reload": daemon.returncode,
+        "enable": None if enable is None else enable.returncode,
+        "start": None if start is None else start.returncode,
+        "stderr": "\n".join(x for x in [(enable.stderr if enable else ""), (start.stderr if start else ""), daemon.stderr] if x).strip(),
+    }
+
+
+def remove_service() -> dict[str, object]:
+    if shutil.which("systemctl") is None:
+        return {"ok": False, "error": "systemctl not found"}
+    stop = _systemctl("disable", "--now", SERVICE_NAME)
+    path = service_path()
+    if path.exists():
+        path.unlink()
+    daemon = _systemctl("daemon-reload")
+    return {
+        "ok": daemon.returncode == 0,
+        "path": str(path),
+        "stop_disable": stop.returncode,
+        "daemon_reload": daemon.returncode,
+        "stderr": "\n".join(x for x in [stop.stderr, daemon.stderr] if x).strip(),
+    }
+
+
+def service_status() -> dict[str, object]:
+    path = service_path()
+    status = {
+        "installed": path.exists(),
+        "path": str(path),
+        "logs_dir": str(logs_dir()),
+    }
+    if shutil.which("systemctl") is None:
+        status["systemctl"] = False
+        return status
+    active = _systemctl("is-active", SERVICE_NAME)
+    enabled = _systemctl("is-enabled", SERVICE_NAME)
+    show = _systemctl("show", SERVICE_NAME, "--property=ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus,FragmentPath")
+    props: dict[str, str] = {}
+    for line in show.stdout.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            props[k] = v
+    status.update(
+        {
+            "systemctl": True,
+            "active": active.stdout.strip(),
+            "enabled": enabled.stdout.strip(),
+            "props": props,
+            "rc": {"active": active.returncode, "enabled": enabled.returncode, "show": show.returncode},
+        }
+    )
+    return status

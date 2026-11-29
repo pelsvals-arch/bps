@@ -15,6 +15,7 @@ from betdash.app.autostart import (
     remove_autostart,
     start_tray_now,
 )
+from betdash.app.service import install_service, remove_service, service_status
 from betdash.backtest.closing import refresh_closing_lines
 from betdash.backtest.clv import backfill_clv, clv_report
 from betdash.bets.journal import BetJournal
@@ -35,6 +36,7 @@ def check_cmd() -> None:
     settings = Settings()
     status = Repository(settings.db_path, init=False).status()
     status["autostart"] = autostart_status()
+    status["service"] = service_status()
     typer.echo(json.dumps(status, default=str))
 
 
@@ -66,6 +68,22 @@ def remove_autostart_cmd() -> None:
 @app.command("autostart-status")
 def autostart_status_cmd() -> None:
     typer.echo(json.dumps(autostart_status(), default=str))
+
+
+@app.command("install-service")
+def install_service_cmd(enable_now: bool = typer.Option(True, "--enable-now/--no-enable-now")) -> None:
+    """Install user systemd service for 24/7 dashboard+collector+trainer."""
+    typer.echo(json.dumps(install_service(enable_now=enable_now), default=str))
+
+
+@app.command("remove-service")
+def remove_service_cmd() -> None:
+    typer.echo(json.dumps(remove_service(), default=str))
+
+
+@app.command("service-status")
+def service_status_cmd() -> None:
+    typer.echo(json.dumps(service_status(), default=str))
 
 
 @app.command("refresh-closing")
@@ -137,7 +155,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install-autostart", action="store_true")
     parser.add_argument("--remove-autostart", action="store_true")
     parser.add_argument("--autostart-status", action="store_true")
+    parser.add_argument("--install-service", action="store_true")
+    parser.add_argument("--remove-service", action="store_true")
+    parser.add_argument("--service-status", action="store_true")
     parser.add_argument("--no-start-now", action="store_true")
+    parser.add_argument("--no-enable-now", action="store_true")
     parser.add_argument("--no-autostart-dashboard", action="store_true")
     parser.add_argument("--ingest-tennis")
     parser.add_argument("--create-missing-events", action="store_true")
@@ -157,6 +179,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.autostart_status:
         autostart_status_cmd()
+        return 0
+    if args.install_service:
+        install_service_cmd(enable_now=not args.no_enable_now)
+        return 0
+    if args.remove_service:
+        remove_service_cmd()
+        return 0
+    if args.service_status:
+        service_status_cmd()
         return 0
     if args.ingest_tennis:
         from betdash.results.ingest import ingest_tennis_results_report

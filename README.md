@@ -71,6 +71,16 @@ PYTHONPATH=src .venv/bin/python -m betdash.app autostart-status
 PYTHONPATH=src .venv/bin/python -m betdash.app remove-autostart
 ```
 
+Install 24/7 user systemd service (runs headless dashboard, so collector+trainer keep running; restarts on failure):
+
+```bash
+PYTHONPATH=src .venv/bin/python -m betdash.app install-service
+PYTHONPATH=src .venv/bin/python -m betdash.app service-status
+PYTHONPATH=src .venv/bin/python -m betdash.app remove-service
+```
+
+Notes: `install-service` creates `~/.config/systemd/user/betdash.service`, enables it, and writes logs to `data/logs/`. For true 24/7 across reboots without login, enable lingering once: `sudo loginctl enable-linger $USER`.
+
 Run dashboard directly (without tray):
 
 ```bash
