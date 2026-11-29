@@ -92,6 +92,7 @@ def start_tray_now() -> subprocess.Popen[str] | None:
     root = _project_root()
     src = root / "src"
     env = os.environ.copy()
+    env.setdefault("PYSTRAY_BACKEND", "appindicator")
     env["PYTHONPATH"] = str(src) + (
         os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
     )
