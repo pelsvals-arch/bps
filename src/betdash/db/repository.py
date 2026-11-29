@@ -251,8 +251,11 @@ class Repository:
     def status(self) -> dict[str, Any]:
         """Read-only status snapshot. Never creates or mutates DB files."""
         path = Path(self.path)
+        from betdash import __version__
+
         payload: dict[str, Any] = {
             "ok": True,
+            "version": __version__,
             "workers_started": False,
             "adapters": [],
             "training": {"started": False, "last_run_id": None},

@@ -16,6 +16,7 @@ def test_check_does_not_create_missing_db(tmp_path, monkeypatch, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["db_exists"] is False
     assert payload["snapshots"] == 0
+    assert payload.get("version")
     assert not Path(db_path).exists()
 
 
