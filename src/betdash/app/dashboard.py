@@ -730,7 +730,10 @@ class StreamlitRuntime:
 
     def _render_live_scoreboard(self, st: Any, px: Any) -> None:
         st.header("Live scoreboard")
-        st.caption("Публичные live-матчи SofaScore без ключа. Это только счёт и статус, не прогноз и не котировка БК.")
+        st.caption(
+            "Публичные live-матчи SofaScore без ключа. Состояния рынков вычислены из счёта: "
+            "они не являются букмекерскими линиями или odds, не прогноз и не котировка БК."
+        )
         rows = _with_msk_times(fetch_live_events_cached(TENNIS_ONLY_SPORT))
         if not rows:
             st.info("Live-матчи сейчас недоступны или сервис не отвечает.")
@@ -741,7 +744,36 @@ class StreamlitRuntime:
 
         df = pd.DataFrame(rows)
         df["start_at_msk"] = df["start_at"].map(format_msk)
-        cols = [c for c in ["start_at_msk", "tournament", "home", "away", "home_score", "away_score", "status", "url"] if c in df.columns]
+
+        def score_summary(value: Any) -> str:
+            if not isinstance(value, dict):
+                return ""
+            sets = value.get("sets") or {}
+            games = value.get("games") or {}
+            points = value.get("points") or {}
+            return (
+                f"Сеты {sets.get('home', 0)}:{sets.get('away', 0)}; "
+                f"игра {games.get('home', 0)}:{games.get('away', 0)}; "
+                f"очки {points.get('home', '0')}/{points.get('away', '0')}; "
+                f"сет {value.get('current_set', 1)}"
+            )
+
+        def market_summary(value: Any) -> str:
+            if not isinstance(value, list):
+                return ""
+            return " | ".join(
+                f"{item.get('label', item.get('market', ''))}: {item.get('state', '')}"
+                for item in value
+                if isinstance(item, dict)
+            )
+
+        if "score" in df.columns:
+            df["score_summary"] = df["score"].map(score_summary)
+        if "market_states" in df.columns:
+            df["market_states"] = df["market_states"].map(market_summary)
+        cols = [c for c in [
+            "start_at_msk", "tournament", "home", "away", "score_summary", "market_states", "status", "url"
+        ] if c in df.columns]
         st.dataframe(df[cols], width="stretch")
 
     def _render_opportunity_feed(self, st: Any, px: Any) -> None:
