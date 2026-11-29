@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
+
+logger = logging.getLogger(__name__)
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository, Snapshot
@@ -58,6 +61,7 @@ class Collector:
                 else self.repository.adapter_health()
             )
         except Exception:
+            logger.debug("Failed to seed adapter health from repository", exc_info=True)
             return
         if not rows:
             return
@@ -101,10 +105,12 @@ class Collector:
 
         for adapter, bookmaker, raw_odds, fetch_error in self._fetch_all_adapters():
             if fetch_error is not None:
+                logger.warning("Adapter %s fetch failed: %s", bookmaker, fetch_error)
                 self._mark_degraded(adapter, bookmaker, last_error=fetch_error, rows_last_poll=0)
                 continue
 
             if not raw_odds:
+                logger.info("Adapter %s returned empty snapshot", bookmaker)
                 self._mark_degraded(
                     adapter, bookmaker, last_error="empty_snapshot", rows_last_poll=0
                 )
@@ -114,6 +120,7 @@ class Collector:
             try:
                 normalized, canonicals, had_persistable = self._normalize_fetched(adapter, raw_odds)
             except Exception as exc:
+                logger.exception("Adapter %s normalization failed", bookmaker)
                 self._mark_degraded(
                     adapter,
                     bookmaker,
