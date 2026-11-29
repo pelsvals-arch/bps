@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -25,6 +26,67 @@ def _name(team: dict[str, Any]) -> str:
     return str(translated or team.get("name") or "")
 
 
+def _as_int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _score_state(event: dict[str, Any]) -> dict[str, Any]:
+    home = event.get("homeScore") or {}
+    away = event.get("awayScore") or {}
+    periods = {
+        int(match.group(1)): (
+            _as_int(home.get(f"period{match.group(1)}")),
+            _as_int(away.get(f"period{match.group(1)}")),
+        )
+        for key in home
+        if (match := re.fullmatch(r"period(\d+)", str(key)))
+    }
+    status = str((event.get("status") or {}).get("description") or "")
+    status_match = re.search(r"(\d+)", status)
+    current_set = int(status_match.group(1)) if status_match else max(periods, default=1)
+    games_home, games_away = periods.get(current_set, (0, 0))
+    sets_home, sets_away = _as_int(home.get("current")), _as_int(away.get("current"))
+    completed = [
+        {"set": index, "score": f"{h}:{a}", "winner": "home" if h > a else "away" if a > h else None}
+        for index, (h, a) in sorted(periods.items())
+        if index < current_set
+    ]
+    total_games = sum(h + a for h, a in periods.values())
+    return {
+        "score": {
+            "sets": {"home": sets_home, "away": sets_away},
+            "games": {"home": games_home, "away": games_away},
+            "points": {"home": str(home.get("point") or "0"), "away": str(away.get("point") or "0")},
+            "current_set": current_set,
+            "completed_sets": completed,
+        },
+        "market_states": [
+            {
+                "market": "match_winner",
+                "label": "Победа в матче",
+                "state": f"{sets_home}:{sets_away} по сетам",
+                "leader": "home" if sets_home > sets_away else "away" if sets_away > sets_home else None,
+            },
+            {
+                "market": "set_winner",
+                "label": f"Победа в {current_set}-м сете",
+                "state": f"{games_home}:{games_away}",
+                "leader": "home" if games_home > games_away else "away" if games_away > games_home else None,
+            },
+            {"market": "total_games", "label": "Тотал игр", "state": f"сыграно {total_games}", "leader": None},
+            {
+                "market": "game_handicap",
+                "label": "Фора по играм",
+                "state": f"{games_home - games_away:+d}" if games_home != games_away else "0",
+                "leader": None,
+            },
+        ],
+    }
+
+
 def _row(event: dict[str, Any]) -> dict[str, Any]:
     event_id = event.get("id")
     start = event.get("startTimestamp")
@@ -33,13 +95,14 @@ def _row(event: dict[str, Any]) -> dict[str, Any]:
         if isinstance(start, (int, float)) or str(start or "").isdigit()
         else ""
     )
+    score_state = _score_state(event)
     return {
         "event_id": event_id,
         "start_at": start_at,
         "home": _name(event.get("homeTeam") or {}),
         "away": _name(event.get("awayTeam") or {}),
-        "home_score": (event.get("homeScore") or {}).get("current"),
-        "away_score": (event.get("awayScore") or {}).get("current"),
+        "score": score_state["score"],
+        "market_states": score_state["market_states"],
         "status": str((event.get("status") or {}).get("description") or ""),
         "tournament": str((event.get("tournament") or {}).get("name") or ""),
         "url": f"https://www.sofascore.com/event/{event_id}",

@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 from types import SimpleNamespace
+from unittest.mock import ANY
 
 import pytest
 
@@ -41,9 +42,9 @@ def _event(event_id, home, away, home_translation=None):
         "startTimestamp": 1764253200,
         "homeTeam": team,
         "awayTeam": {"name": away},
-        "homeScore": {"current": 1},
-        "awayScore": {"current": 2},
-        "status": {"description": "1st set"},
+        "homeScore": {"current": 1, "period1": 6, "period2": 0, "point": "0"},
+        "awayScore": {"current": 2, "period1": 4, "period2": 0, "point": "15"},
+        "status": {"description": "2nd set"},
         "tournament": {"name": "ATP Cup"},
         "category": {"slug": "tennis"},
     }
@@ -58,9 +59,9 @@ def test_fetch_live_events_parses_all_supported_sports():
             "start_at": "2025-11-27T14:20:00+00:00",
             "home": "Джокович",
             "away": "Alcaraz",
-            "home_score": 1,
-            "away_score": 2,
-            "status": "1st set",
+            "score": ANY,
+            "market_states": ANY,
+            "status": "2nd set",
             "tournament": "ATP Cup",
             "url": "https://www.sofascore.com/event/1",
         },
@@ -69,13 +70,45 @@ def test_fetch_live_events_parses_all_supported_sports():
             "start_at": "2025-11-27T14:20:00+00:00",
             "home": "Team A",
             "away": "Team B",
-            "home_score": 1,
-            "away_score": 2,
-            "status": "1st set",
+            "score": ANY,
+            "market_states": ANY,
+            "status": "2nd set",
             "tournament": "ATP Cup",
             "url": "https://www.sofascore.com/event/2",
         },
     ]
+
+
+def test_live_score_describes_tennis_markets():
+    rows = fetch_live_events("tennis", opener=_opener({"events": [_event(3, "Sweeny", "Schoolkate")]}))
+    row = rows[0]
+
+    assert row["score"]["sets"] == {"home": 1, "away": 2}
+    assert row["score"]["games"] == {"home": 0, "away": 0}
+    assert row["score"]["points"] == {"home": "0", "away": "15"}
+    assert row["score"]["current_set"] == 2
+    assert row["score"]["completed_sets"][0]["score"] == "6:4"
+    states = {state["market"]: state for state in row["market_states"]}
+    assert states["match_winner"]["leader"] == "away"
+    assert states["set_winner"]["state"] == "0:0"
+    assert states["total_games"]["state"] == "сыграно 10"
+    assert states["game_handicap"]["state"] == "0"
+
+
+def test_live_score_handles_missing_score_fields():
+    event = _event(4, "A", "B")
+    event["homeScore"] = {}
+    event["awayScore"] = {}
+    event["status"] = {}
+
+    row = fetch_live_events("tennis", opener=_opener({"events": [event]}))[0]
+
+    assert row["score"]["sets"] == {"home": 0, "away": 0}
+    assert row["score"]["games"] == {"home": 0, "away": 0}
+    assert row["score"]["current_set"] == 1
+    assert {state["market"] for state in row["market_states"]} == {
+        "match_winner", "set_winner", "total_games", "game_handicap"
+    }
 
 
 def test_live_events_returns_empty_on_http_error():
