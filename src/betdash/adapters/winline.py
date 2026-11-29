@@ -9,6 +9,7 @@ the fixture.
 from __future__ import annotations
 
 import gzip
+import logging
 import math
 import struct
 from datetime import datetime, timezone
@@ -16,6 +17,8 @@ from datetime import datetime, timezone
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
 from betdash.normalize.models import RawOdd
+
+logger = logging.getLogger(__name__)
 
 ADAPTER_VERSION = "winline_ws/1"
 WS_PATH = "/data_ng?client=newsite&nb=true"
@@ -150,6 +153,7 @@ class WinlineAdapter:
             self._mark_success()
             return rows
         except Exception:
+            logger.warning("winline: fetch_snapshot failed", exc_info=True)
             self._mark_failure()
             return []
         finally:
@@ -157,7 +161,7 @@ class WinlineAdapter:
                 try:
                     client.close()
                 except Exception:
-                    pass
+                    logger.debug("winline: failed to close ws client", exc_info=True)
 
     def health(self) -> AdapterHealth:
         return self._health

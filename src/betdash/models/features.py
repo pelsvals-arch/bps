@@ -8,10 +8,13 @@ by as_of/start to prevent future leakage.
 from __future__ import annotations
 
 import json
+import logging
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from betdash.db.repository import Repository
 from betdash.normalize.models import CanonicalEvent
@@ -154,6 +157,7 @@ def _tennis_sackmann_features(
                 ).fetchone()[0]
             )
     except Exception:
+        logger.debug("features: sackmann lookup failed for %s vs %s", p1, p2, exc_info=True)
         return {}
     cache_key = (db_key, cutoff, total)
     rows = _SACKMANN_ROWS_CACHE.get(cache_key)

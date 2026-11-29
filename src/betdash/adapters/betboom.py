@@ -8,6 +8,7 @@ account session, no captcha bypass.
 
 from __future__ import annotations
 
+import logging
 import math
 from datetime import datetime, timezone
 
@@ -16,6 +17,8 @@ import httpx
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
 from betdash.normalize.models import RawOdd
+
+logger = logging.getLogger(__name__)
 
 ADAPTER_VERSION = "betboom_siteapi/1"
 TIMEOUT_SECONDS = 10.0
@@ -128,6 +131,7 @@ class BetBoomAdapter:
             self._mark_success()
             return rows
         except Exception:
+            logger.warning("betboom: fetch_snapshot failed", exc_info=True)
             self._mark_failure()
             return []
         finally:

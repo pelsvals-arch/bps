@@ -6,10 +6,13 @@ qualifying books have zero benchmark coverage.
 
 from __future__ import annotations
 
+import logging
 from statistics import median
 
 from betdash.db.repository import Snapshot
 from betdash.markets.de_vig import implied_probs
+
+logger = logging.getLogger(__name__)
 
 
 def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]:
@@ -52,6 +55,11 @@ def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]
             try:
                 devigged = implied_probs(odds)
             except Exception:
+                logger.debug(
+                    "consensus: de-vig failed for bookmaker=%s",
+                    book_snaps[0].bookmaker if book_snaps else "?",
+                    exc_info=True,
+                )
                 continue
             outcome_prob = devigged[outcomes.index(outcome)]
             if not (0.0 <= outcome_prob <= 1.0):

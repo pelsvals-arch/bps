@@ -8,6 +8,7 @@ requested.
 
 from __future__ import annotations
 
+import logging
 import math
 from datetime import datetime, timezone
 
@@ -17,6 +18,8 @@ from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
 from betdash.normalize.models import RawOdd
 from betdash.normalize.registry import canon_sport
+
+logger = logging.getLogger(__name__)
 
 ADAPTER_VERSION = "json_family/1"
 TIMEOUT_SECONDS = 10.0
@@ -156,6 +159,7 @@ class JsonFamilyAdapter:
                     return rows
             raise ValueError("no responding line host")
         except Exception:
+            logger.warning("%s: fetch_snapshot failed", self.bookmaker, exc_info=True)
             self._mark_failure()
             return []
         finally:

@@ -9,6 +9,7 @@ Failures are surfaced as degraded adapter health.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from datetime import datetime, timezone
@@ -20,6 +21,8 @@ from lxml import html as lxml_html
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
 from betdash.normalize.models import RawOdd
+
+logger = logging.getLogger(__name__)
 
 ADAPTER_VERSION = "marathon_api/1"
 TIMEOUT_SECONDS = 10.0
@@ -77,6 +80,7 @@ class MarathonAdapter:
         try:
             doc = lxml_html.fromstring(html_text)
         except Exception:
+            logger.debug("marathon: failed to parse HTML fixture", exc_info=True)
             return []
 
         events_meta = _extract_embedded_events(doc)
@@ -141,6 +145,7 @@ class MarathonAdapter:
             self._mark_success()
             return rows
         except Exception:
+            logger.warning("marathon: fetch_snapshot failed", exc_info=True)
             self._mark_failure()
             return []
         finally:
@@ -249,6 +254,7 @@ class MarathonAdapter:
             response.raise_for_status()
             payload = response.json()
         except Exception:
+            logger.debug("marathon: JSON endpoint fetch failed", exc_info=True)
             return None
         if not isinstance(payload, dict) or "items" not in payload:
             return None
@@ -299,6 +305,7 @@ def _json_objects_from_script(script: str) -> list[object]:
         try:
             objects.append(json.loads(blob))
         except Exception:
+            logger.debug("marathon: failed to parse embedded JSON blob", exc_info=True)
             continue
     # Fallback: any JSON object containing "events".
     if not objects and '"events"' in script:
@@ -309,6 +316,7 @@ def _json_objects_from_script(script: str) -> list[object]:
             try:
                 obj = json.loads(blob)
             except Exception:
+                logger.debug("marathon: failed to parse fallback JSON blob", exc_info=True)
                 continue
             if isinstance(obj, dict):
                 objects.append(obj)
@@ -517,6 +525,7 @@ def _is_unrecognized_or_blocked(html_text: str) -> bool:
     try:
         lxml_html.fromstring(html_text)
     except Exception:
+        logger.debug("marathon: HTML unparseable in block check", exc_info=True)
         return True
     return not _looks_like_marathon_line(html_text)
 

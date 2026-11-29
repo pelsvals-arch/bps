@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 APP_NAME = "betdash-tray"
 DESKTOP_FILENAME = f"{APP_NAME}.desktop"
@@ -108,4 +111,5 @@ def start_tray_now() -> subprocess.Popen[str] | None:
             start_new_session=True,
         )
     except Exception:
+        logger.warning("autostart: failed to start tray process", exc_info=True)
         return None

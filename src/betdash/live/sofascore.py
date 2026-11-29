@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 import time
 from datetime import datetime, timezone
 from typing import Any
 from urllib.request import urlopen
+
+logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.sofascore.com/api/v1"
 _TIMEOUT = 5
@@ -199,6 +202,7 @@ def fetch_live_events(sport: str, opener: Any = None) -> list[dict[str, Any]]:
     try:
         return _load_with_fallback(sport, opener)
     except _NETWORK_ERRORS:
+        logger.debug("sofascore: live fetch failed for sport=%s", sport, exc_info=True)
         return []
 
 
@@ -246,6 +250,7 @@ def fetch_live_events_cached(
     try:
         rows = _load_with_fallback(sport, opener)
     except _NETWORK_ERRORS:
+        logger.debug("sofascore: cached live fetch failed for sport=%s", sport, exc_info=True)
         if cached is not None and current - cached[0] <= ttl + max_fallback_age:
             return _cached_rows(cached[1], True)
         return []

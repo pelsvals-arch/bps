@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING
 
 from betdash.normalize.models import CanonicalEvent
 from betdash.normalize.registry import normalize_name
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from betdash.results.ingest import ResultRow
@@ -52,6 +55,7 @@ def resolve_result(
     try:
         target_date = _result_date(result.date)
     except Exception:
+        logger.debug("resolve: failed to parse result date %r", result.date, exc_info=True)
         return None
 
     resolved_ids: set[str] | None = None
