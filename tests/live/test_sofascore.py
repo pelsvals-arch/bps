@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -172,6 +173,59 @@ def test_cached_live_events_returns_copies():
 
 def broken_opener(url, timeout=None):
     raise OSError("offline")
+
+
+def test_default_fetch_falls_back_to_curl(monkeypatch):
+    import subprocess
+    import betdash.live.sofascore as sofascore
+
+    def blocked(url, timeout=None):
+        raise OSError("403")
+
+    def fake_run(args, **kwargs):
+        assert args[0] == "curl"
+        assert "events/live" in args[-1]
+        payload = json.dumps({"events": [_event(11, "Sinner", "Fritz")]}).encode()
+        return subprocess.CompletedProcess(args, 0, payload, b"")
+
+    monkeypatch.setattr(sofascore, "urlopen", blocked, raising=False)
+    fake_subprocess = SimpleNamespace(run=fake_run, PIPE=subprocess.PIPE)
+    monkeypatch.setattr(sofascore, "subprocess", fake_subprocess, raising=False)
+
+    rows = fetch_live_events("tennis", opener=None)
+    assert [row["event_id"] for row in rows] == [11]
+
+
+def test_custom_opener_failure_does_not_invoke_curl(monkeypatch):
+    import subprocess
+
+    import betdash.live.sofascore as sofascore
+
+    monkeypatch.setattr(
+        sofascore,
+        "subprocess",
+        SimpleNamespace(run=lambda *args, **kwargs: pytest.fail("curl must not be called"), PIPE=subprocess.PIPE),
+        raising=False,
+    )
+
+    assert fetch_live_events("tennis", opener=broken_opener) == []
+
+
+def test_curl_failure_returns_empty(monkeypatch):
+    import subprocess
+    import betdash.live.sofascore as sofascore
+
+    def blocked(url, timeout=None):
+        raise OSError("403")
+
+    def failed_run(args, **kwargs):
+        return subprocess.CompletedProcess(args, 22, b"", b"curl failed")
+
+    monkeypatch.setattr(sofascore, "urlopen", blocked, raising=False)
+    fake_subprocess = SimpleNamespace(run=failed_run, PIPE=subprocess.PIPE)
+    monkeypatch.setattr(sofascore, "subprocess", fake_subprocess, raising=False)
+
+    assert fetch_live_events("tennis", opener=None) == []
 
 
 def test_cached_live_events_uses_monotonic_clock_by_default():

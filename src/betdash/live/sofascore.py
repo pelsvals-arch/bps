@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -55,11 +56,52 @@ def _load_live_events(sport: str, opener: Any) -> list[dict[str, Any]]:
     return [_row(event) for event in events if isinstance(event, dict)]
 
 
-def fetch_live_events(sport: str, opener: Any = urlopen) -> list[dict[str, Any]]:
+_NETWORK_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError)
+
+
+class _CurlResponse:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self) -> bytes:
+        return self._payload
+
+
+def _curl_opener(url: str, timeout: float = _TIMEOUT) -> _CurlResponse:
+    seconds = str(max(1, int(timeout)))
+    result = subprocess.run(
+        ["curl", "--fail", "--silent", "--show-error", "--max-time", seconds, str(url)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=float(timeout) + 1,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or b"").decode("utf-8", "replace").strip()
+        raise OSError(detail or "curl failed")
+    return _CurlResponse(result.stdout)
+
+
+def _load_with_fallback(sport: str, opener: Any) -> list[dict[str, Any]]:
+    if opener is not None:
+        return _load_live_events(sport, opener)
+    try:
+        return _load_live_events(sport, urlopen)
+    except _NETWORK_ERRORS:
+        return _load_live_events(sport, _curl_opener)
+
+
+def fetch_live_events(sport: str, opener: Any = None) -> list[dict[str, Any]]:
     """Fetch live events, returning an empty list on any network/parse error."""
     try:
-        return _load_live_events(sport, opener)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return _load_with_fallback(sport, opener)
+    except _NETWORK_ERRORS:
         return []
 
 
@@ -77,7 +119,7 @@ def _cached_rows(rows: list[dict[str, Any]], stale: bool) -> list[dict[str, Any]
 
 def fetch_live_events_cached(
     sport: str,
-    opener: Any = urlopen,
+    opener: Any = None,
     ttl_seconds: float = 30,
     max_fallback_age_seconds: float = 300,
     now: Any = None,
@@ -91,8 +133,8 @@ def fetch_live_events_cached(
     if cached is not None and current - cached[0] < ttl:
         return _cached_rows(cached[1], False)
     try:
-        rows = _load_live_events(sport, opener)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        rows = _load_with_fallback(sport, opener)
+    except _NETWORK_ERRORS:
         if cached is not None and current - cached[0] <= ttl + max_fallback_age:
             return _cached_rows(cached[1], True)
         return []
