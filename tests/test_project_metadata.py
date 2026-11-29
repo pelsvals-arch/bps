@@ -4,7 +4,7 @@ from pathlib import Path
 def test_supported_python_version_is_pinned():
     text = Path("pyproject.toml").read_text()
 
-    assert 'requires-python = ">=3.12,<3.13"' in text
+    assert 'requires-python = ">=3.12,<3.15"' in text
 
 
 def test_pytest_is_not_a_runtime_dependency():

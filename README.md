@@ -39,7 +39,7 @@ tests/
 
 ## Development
 
-Python 3.12 is required (`>=3.12,<3.13`).
+Python 3.12+ is supported (`>=3.12,<3.15`); 3.12 and 3.14 are CI-tested.
 
 ```bash
 python3 -m venv .venv
