@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import logging
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -13,6 +14,8 @@ from typing import Any
 
 from betdash.db.repository import Repository
 from betdash.results.resolve import resolve_result
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +146,7 @@ def _xlsx_rows(path: str | Path) -> list[dict[str, str]]:
                     try:
                         val = shared[int(val)]
                     except Exception:
-                        pass
+                        logger.debug("ingest: invalid shared-string index %r", val, exc_info=True)
                 vals[col] = str(val).strip()
             if not vals:
                 continue
@@ -249,6 +252,7 @@ def ingest_tennis_results_report(
                 with Path(file_path).open(newline="", encoding="utf-8-sig") as handle:
                     report.total_rows += sum(1 for _ in csv.DictReader(handle))
             except Exception:
+                logger.debug("ingest: failed to count raw CSV rows for %s", file_path, exc_info=True)
                 report.total_rows += len(parsed)
         report.parsed += len(parsed)
         if not events and not create_missing_events:
@@ -271,7 +275,7 @@ def ingest_tennis_results_report(
                             )
                             break
                         except Exception:
-                            pass
+                            continue
                     if dt is None:
                         dt = datetime.fromisoformat(str(result.date).strip().replace("Z", "+00:00"))
                         if dt.tzinfo is None:

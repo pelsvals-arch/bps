@@ -251,7 +251,7 @@ class StreamlitRuntime:
             try:
                 label += f" ({start:%Y-%m-%d %H:%M UTC})"
             except Exception:
-                pass  # formatting only, safe to ignore
+                logger.debug("dashboard: failed to format event start", exc_info=True)
         return label
 
     def _event_labels(self, events: list[Any]) -> dict[str, str]:
@@ -965,6 +965,7 @@ class StreamlitRuntime:
                 try:
                     df = cast(pd.DataFrame, df[df["line"].astype(float) == float(lsel)])
                 except Exception:
+                    logger.debug("dashboard: line filter fallback to string compare", exc_info=True)
                     df = cast(pd.DataFrame, df[df["line"].astype(str) == lsel])
         show_cols = [
             c
@@ -1331,6 +1332,7 @@ class StreamlitRuntime:
                 if repo is not None:
                     labels = self._event_labels(repo.events_for_resolution())
             except Exception:
+                logger.debug("dashboard: failed to load event labels for report table", exc_info=True)
                 labels = {}
             df = pd.DataFrame(
                 [
@@ -1440,7 +1442,7 @@ class StreamlitRuntime:
                     try:
                         Path(tmp_path).unlink(missing_ok=True)
                     except Exception:
-                        pass
+                        logger.debug("dashboard: failed to remove temp import file %s", tmp_path, exc_info=True)
                 st.success("Импорт завершён. См. отчёт ниже.")
                 try:
                     runtime = st.session_state.get("betdash_runtime")
