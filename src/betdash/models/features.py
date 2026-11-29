@@ -220,6 +220,7 @@ def _tennis_sackmann_features(
                 return 0
             return int(float(v))
         except Exception:
+            logger.debug("features: failed to parse int value %r", v, exc_info=True)
             return 0
 
     K = 32.0

@@ -243,6 +243,7 @@ def ingest_tennis_results_report(
         try:
             parsed = parse_tennis_results(file_path)
         except Exception as e:
+            logger.warning("ingest: parse error for %s", file_path, exc_info=True)
             report.errors.append(f"{file_path}: parse_error: {e}")
             continue
         if Path(file_path).suffix.lower() == ".xlsx":
@@ -262,6 +263,7 @@ def ingest_tennis_results_report(
             try:
                 event_uid = resolve_result(result, events, registry=registry) if events else None
             except Exception as e:
+                logger.warning("ingest: resolve error for %s", file_path, exc_info=True)
                 report.errors.append(f"{file_path}: resolve_error: {e}")
                 continue
             if event_uid is None and create_missing_events:
@@ -275,6 +277,7 @@ def ingest_tennis_results_report(
                             )
                             break
                         except Exception:
+                            logger.debug("ingest: date format did not match for %r", result.date, exc_info=True)
                             continue
                     if dt is None:
                         dt = datetime.fromisoformat(str(result.date).strip().replace("Z", "+00:00"))
@@ -296,6 +299,7 @@ def ingest_tennis_results_report(
                     repo.upsert_canonical_event(ce)
                     events.append(ce)
                 except Exception as e:
+                    logger.warning("ingest: create event error for %s", file_path, exc_info=True)
                     report.errors.append(f"{file_path}: create_event_error: {e}")
                     event_uid = None
             if event_uid is None:
@@ -308,6 +312,7 @@ def ingest_tennis_results_report(
                 else:
                     report.duplicates += 1
             except Exception as e:
+                logger.warning("ingest: store error for %s", file_path, exc_info=True)
                 report.errors.append(f"{file_path}: store_error: {e}")
     return report
 

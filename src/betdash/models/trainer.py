@@ -535,6 +535,7 @@ class Trainer:
             try:
                 odds = float(v[0])
             except Exception:
+                logger.debug("trainer: invalid odds value %r", v, exc_info=True)
                 continue
             if odds > 1.01 and math.isfinite(odds):
                 inv[k] = 1.0 / odds

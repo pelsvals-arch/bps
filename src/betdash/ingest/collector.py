@@ -154,11 +154,13 @@ class Collector:
             try:
                 self.repository.upsert_canonical_event(canonical)
             except Exception as exc:
+                logger.warning("collector: failed to upsert canonical event %s", uid, exc_info=True)
                 failed_events[uid] = f"persist:{type(exc).__name__}"
 
         try:
             saved = self.repository.save_snapshots(self._dedupe_snapshots(snapshots))
         except Exception as exc:
+            logger.exception("collector: failed to save snapshots")
             for adapter, bookmaker, rows, payload_hash, _ in ready:
                 self._mark_degraded(
                     adapter,
@@ -195,6 +197,7 @@ class Collector:
             try:
                 return adapter, bookmaker, list(adapter.fetch_snapshot() or []), None
             except Exception as exc:
+                logger.warning("collector: adapter fetch failed for %s", bookmaker, exc_info=True)
                 return adapter, bookmaker, None, f"{type(exc).__name__}: {exc}"
 
         with ThreadPoolExecutor(max_workers=min(4, len(self.adapters))) as pool:

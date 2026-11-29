@@ -103,10 +103,11 @@ class TrayController:
                 proc.terminate()
                 proc.wait(timeout=8)
             except Exception:
+                logger.warning("tray: terminate failed, killing dashboard", exc_info=True)
                 try:
                     proc.kill()
                 except Exception:
-                    logger.debug("tray: failed to kill dashboard process", exc_info=True)
+                    logger.exception("tray: failed to kill dashboard process")
 
     def open_browser(self) -> None:
         webbrowser.open(self.dashboard_url)
@@ -134,7 +135,7 @@ class TrayController:
             ]
             training = self._read_training_status()
         except Exception:
-            pass
+            logger.debug("tray: failed to read adapter health/training status", exc_info=True)
         running = self.dashboard_running()
         return {
             "dashboard_running": running,
@@ -214,7 +215,10 @@ class TrayController:
 
     def _monitor_loop(self) -> None:
         while not self._stop_event.wait(self.status_poll_seconds):
-            self.refresh_icon()
+            try:
+                self.refresh_icon()
+            except Exception:
+                logger.debug("tray: monitor refresh failed", exc_info=True)
 
     def start(self, detached: bool = True) -> None:
         pystray, _, _ = _load_pystray()

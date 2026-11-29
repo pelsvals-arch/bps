@@ -340,6 +340,7 @@ class StreamlitRuntime:
                         try:
                             c_prob, coverage = consensus_prob(msnaps, outcome)
                         except Exception:
+                            logger.debug("dashboard: consensus_prob failed", exc_info=True)
                             c_prob, coverage = (0.0, 0)
                     edge = (best * c_prob - 1.0) if (best is not None and c_prob > 0) else None
                     outcomes_data.append(
@@ -425,6 +426,7 @@ class StreamlitRuntime:
                         )
                         movement_60m_pct = mw.get("60m_pct")
                 except Exception:
+                    logger.debug("dashboard: failed to compute movement metrics", exc_info=True)
                     movement_abs = movement_pct = movement_60m_pct = None
                 feed.append(
                     {
@@ -1451,6 +1453,7 @@ class StreamlitRuntime:
                         trainer.step()
                         st.info("Trainer step executed after import.")
                 except Exception as e:
+                    logger.exception("dashboard: trainer step after import failed")
                     st.warning(f"Trainer step after import failed: {e}")
 
         rep = st.session_state.get("last_ingest_report")
@@ -1519,7 +1522,7 @@ def run_dashboard() -> None:
         if get_script_run_ctx() is not None:
             runtime.render()
     except Exception:
-        # Not in a Streamlit script context; start-only mode.
+        logger.debug("dashboard: not in streamlit script context or render check failed", exc_info=True)
         return
 
 
@@ -1530,5 +1533,5 @@ def run_dashboard_cached() -> None:
     try:
         runtime.render()
     except Exception:
-        # Render failures should not crash background workers.
+        logger.exception("dashboard: render failed")
         raise

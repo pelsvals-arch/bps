@@ -213,6 +213,7 @@ def _now_value(now: Any) -> float:
         try:
             value: Any = now()
         except Exception:
+            logger.debug("sofascore: now() callable failed", exc_info=True)
             return time.monotonic()
         if isinstance(value, (int, float, str)):
             try:
