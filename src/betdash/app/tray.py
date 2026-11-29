@@ -21,6 +21,10 @@ from betdash.db.repository import Repository
 
 
 def _load_pystray():
+    import os
+
+    # KDE Wayland commonly needs AppIndicator backend for tray visibility.
+    os.environ.setdefault("PYSTRAY_BACKEND", "appindicator")
     import pystray  # type: ignore
     from PIL import Image, ImageDraw  # type: ignore
 

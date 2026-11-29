@@ -35,7 +35,11 @@ def _exec_command() -> str:
     py = _python_exec()
     # Use python -m betdash.app --tray; set PYTHONPATH to src for dev checkouts.
     src = root / "src"
-    return f"/usr/bin/env PYTHONPATH={src} {py} -m betdash.app --tray"
+    # Quote paths for .desktop Exec (project path may contain spaces).
+    return (
+        f"/usr/bin/env PYSTRAY_BACKEND=appindicator PYTHONPATH=\"{src}\" "
+        f"\"{py}\" -m betdash.app --tray"
+    )
 
 
 def render_desktop() -> str:

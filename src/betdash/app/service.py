@@ -38,6 +38,9 @@ def render_unit() -> str:
     src = root / "src"
     py = _python_exec()
     log_dir = logs_dir()
+    dashboard_page = root / "src/betdash/app/dashboard_page.py"
+    # systemd: WorkingDirectory/StandardOutput append paths are not quoted;
+    # ExecStart may quote arguments to handle spaces in project paths.
     return f"""[Unit]
 Description=BetDash 24/7 runtime (dashboard + collector + trainer)
 After=network-online.target
@@ -48,7 +51,7 @@ Type=simple
 WorkingDirectory={root}
 Environment=PYTHONPATH={src}
 Environment=PYTHONUNBUFFERED=1
-ExecStart={py} -m streamlit run {root / 'src/betdash/app/dashboard_page.py'} --server.headless true --server.address 127.0.0.1 --server.port 8501
+ExecStart="{py}" -m streamlit run "{dashboard_page}" --server.headless true --server.address 127.0.0.1 --server.port 8501
 Restart=always
 RestartSec=10
 StandardOutput=append:{log_dir / 'betdash-service.log'}
