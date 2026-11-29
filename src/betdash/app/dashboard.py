@@ -107,7 +107,9 @@ def default_adapters(settings: Settings) -> list[Any]:
             try:
                 adapters.append(JsonFamilyAdapter(bookmaker=bookmaker, settings=settings))
             except Exception:
-                logger.debug("dashboard: failed to load JsonFamilyAdapter %s", bookmaker, exc_info=True)
+                logger.debug(
+                    "dashboard: failed to load JsonFamilyAdapter %s", bookmaker, exc_info=True
+                )
                 continue
     except Exception:
         logger.debug("dashboard: failed to load json_family module", exc_info=True)
@@ -601,7 +603,11 @@ class StreamlitRuntime:
 
                 metrics = json.loads(row["metrics_json"] or "{}")
             except Exception:
-                logger.debug("dashboard: failed to parse metrics_json for run %s", row["run_id"], exc_info=True)
+                logger.debug(
+                    "dashboard: failed to parse metrics_json for run %s",
+                    row["run_id"],
+                    exc_info=True,
+                )
                 metrics = {}
             runs.append(
                 {
@@ -867,10 +873,14 @@ class StreamlitRuntime:
             edge_vals = cast(pd.Series, pd.to_numeric(view["edge_%"], errors="coerce")).fillna(-999)
             view = cast(pd.DataFrame, view[edge_vals >= float(min_edge)])
         if "coverage_books" in view.columns:
-            cov_vals = cast(pd.Series, pd.to_numeric(view["coverage_books"], errors="coerce")).fillna(0)
+            cov_vals = cast(
+                pd.Series, pd.to_numeric(view["coverage_books"], errors="coerce")
+            ).fillna(0)
             view = cast(pd.DataFrame, view[cov_vals >= int(min_cov)])
         if "pick_best_odds" in view.columns:
-            odds_vals = cast(pd.Series, pd.to_numeric(view["pick_best_odds"], errors="coerce")).fillna(0)
+            odds_vals = cast(
+                pd.Series, pd.to_numeric(view["pick_best_odds"], errors="coerce")
+            ).fillna(0)
             view = cast(pd.DataFrame, view[odds_vals.between(float(min_odds), float(max_odds))])
         if not show_all and "signal" in view.columns:
             view = cast(
@@ -1013,7 +1023,10 @@ class StreamlitRuntime:
         df = cast(pd.DataFrame, pd.DataFrame(rows))
         value_ev = df.get("value_ev")
         if value_ev is not None and all(pd.isna(value) for value in value_ev):  # type: ignore[union-attr]
-            df = cast(pd.DataFrame, df.drop(columns=[c for c in ["market_prob", "value_ev"] if c in df.columns]))
+            df = cast(
+                pd.DataFrame,
+                df.drop(columns=[c for c in ["market_prob", "value_ev"] if c in df.columns]),
+            )
         columns = [
             c
             for c in [
@@ -1047,7 +1060,9 @@ class StreamlitRuntime:
             pdf = pd.DataFrame(preds)
             if {"event_uid", "market", "model_prob_%"}.issubset(pdf.columns):
                 pdf["event_start_at_dt"] = pd.to_datetime(
-                    pdf.get("event_start_at"), utc=True, errors="coerce"  # type: ignore[arg-type]
+                    pdf.get("event_start_at"),
+                    utc=True,
+                    errors="coerce",  # type: ignore[arg-type]
                 )
                 now = pd.Timestamp(datetime.now(timezone.utc))
                 minutes = (pdf["event_start_at_dt"] - now).dt.total_seconds() / 60  # type: ignore[operator]
@@ -1072,17 +1087,23 @@ class StreamlitRuntime:
                         ascending=[True, True, False, True],
                     ).copy(),
                 )
-                top = cast(pd.DataFrame, ranked.groupby(["event_uid", "market"], as_index=False).head(1).copy())
-                ties_raw = (
-                    view.groupby(["event_uid", "market"], as_index=False)["model_prob_%"]
-                    .nunique()
+                top = cast(
+                    pd.DataFrame,
+                    ranked.groupby(["event_uid", "market"], as_index=False).head(1).copy(),
                 )
+                ties_raw = view.groupby(["event_uid", "market"], as_index=False)[
+                    "model_prob_%"
+                ].nunique()
                 ties_raw.columns = ["event_uid", "market", "prob_levels"]
                 ties = cast(pd.DataFrame, ties_raw)
                 top = cast(pd.DataFrame, top.merge(ties, on=["event_uid", "market"], how="left"))
-                prob_levels = cast(pd.Series, pd.to_numeric(top.get("prob_levels"), errors="coerce")).fillna(1)
+                prob_levels = cast(
+                    pd.Series, pd.to_numeric(top.get("prob_levels"), errors="coerce")
+                ).fillna(1)
                 top["pick"] = top["outcome"].astype(str).where(prob_levels > 1, "no_clear_pick")
-                min_prob_col = cast(pd.Series, pd.to_numeric(top.get("model_prob_%"), errors="coerce")).fillna(0)
+                min_prob_col = cast(
+                    pd.Series, pd.to_numeric(top.get("model_prob_%"), errors="coerce")
+                ).fillna(0)
                 top = cast(pd.DataFrame, top[min_prob_col >= float(min_prob)])
 
                 def _status(m: Any) -> str:
@@ -1251,9 +1272,9 @@ class StreamlitRuntime:
         if by_market:
             mdf = cast(
                 pd.DataFrame,
-                pd.DataFrame([{"market": k, "profit_units": v} for k, v in by_market.items()]).sort_values(
-                    "profit_units", ascending=False
-                ),
+                pd.DataFrame(
+                    [{"market": k, "profit_units": v} for k, v in by_market.items()]
+                ).sort_values("profit_units", ascending=False),
             )
             st.subheader("Profit by market (sim, units)")
             st.plotly_chart(px.bar(mdf, x="market", y="profit_units"), width="stretch")
@@ -1261,7 +1282,10 @@ class StreamlitRuntime:
         wf_acc = df.get("wf_accuracy")
         if "wf_accuracy" in df.columns and wf_acc is not None and bool(wf_acc.notna().any()):  # type: ignore[union-attr]
             fig = px.line(
-                cast(pd.DataFrame, df.sort_values("created_at")), x="created_at", y="wf_accuracy", markers=True
+                cast(pd.DataFrame, df.sort_values("created_at")),
+                x="created_at",
+                y="wf_accuracy",
+                markers=True,
             )
             fig.update_layout(yaxis_title="Walk-forward accuracy")
             st.plotly_chart(fig, width="stretch")
@@ -1334,7 +1358,9 @@ class StreamlitRuntime:
                 if repo is not None:
                     labels = self._event_labels(repo.events_for_resolution())
             except Exception:
-                logger.debug("dashboard: failed to load event labels for report table", exc_info=True)
+                logger.debug(
+                    "dashboard: failed to load event labels for report table", exc_info=True
+                )
                 labels = {}
             df = pd.DataFrame(
                 [
@@ -1444,7 +1470,11 @@ class StreamlitRuntime:
                     try:
                         Path(tmp_path).unlink(missing_ok=True)
                     except Exception:
-                        logger.debug("dashboard: failed to remove temp import file %s", tmp_path, exc_info=True)
+                        logger.debug(
+                            "dashboard: failed to remove temp import file %s",
+                            tmp_path,
+                            exc_info=True,
+                        )
                 st.success("Импорт завершён. См. отчёт ниже.")
                 try:
                     runtime = st.session_state.get("betdash_runtime")
@@ -1522,7 +1552,9 @@ def run_dashboard() -> None:
         if get_script_run_ctx() is not None:
             runtime.render()
     except Exception:
-        logger.debug("dashboard: not in streamlit script context or render check failed", exc_info=True)
+        logger.debug(
+            "dashboard: not in streamlit script context or render check failed", exc_info=True
+        )
         return
 
 

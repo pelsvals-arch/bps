@@ -59,7 +59,12 @@ def doctor_cmd() -> None:
         checks["db_error"] = f"{type(exc).__name__}: {exc}"
 
     imports: dict[str, str] = {}
-    for mod in ("betdash.adapters", "betdash.models.trainer", "betdash.ingest.collector", "betdash.app.dashboard"):
+    for mod in (
+        "betdash.adapters",
+        "betdash.models.trainer",
+        "betdash.ingest.collector",
+        "betdash.app.dashboard",
+    ):
         try:
             __import__(mod)
             imports[mod] = "ok"
@@ -82,13 +87,17 @@ def tray_cmd(
 
 
 @app.command("install-autostart")
-def install_autostart_cmd(start_now: bool = typer.Option(True, "--start-now/--no-start-now")) -> None:
+def install_autostart_cmd(
+    start_now: bool = typer.Option(True, "--start-now/--no-start-now"),
+) -> None:
     path = install_autostart()
     started = False
     if start_now:
         proc = start_tray_now()
         started = proc is not None
-    typer.echo(json.dumps({"installed": True, "path": str(path), "started_now": started}, default=str))
+    typer.echo(
+        json.dumps({"installed": True, "path": str(path), "started_now": started}, default=str)
+    )
 
 
 @app.command("remove-autostart")
@@ -103,7 +112,9 @@ def autostart_status_cmd() -> None:
 
 
 @app.command("install-service")
-def install_service_cmd(enable_now: bool = typer.Option(True, "--enable-now/--no-enable-now")) -> None:
+def install_service_cmd(
+    enable_now: bool = typer.Option(True, "--enable-now/--no-enable-now"),
+) -> None:
     """Install user systemd service for 24/7 dashboard+collector+trainer."""
     typer.echo(json.dumps(install_service(enable_now=enable_now), default=str))
 

@@ -40,8 +40,7 @@ def _exec_command() -> str:
     src = root / "src"
     # Quote paths for .desktop Exec (project path may contain spaces).
     return (
-        f"/usr/bin/env PYSTRAY_BACKEND=appindicator PYTHONPATH=\"{src}\" "
-        f"\"{py}\" -m betdash.app --tray"
+        f'/usr/bin/env PYSTRAY_BACKEND=appindicator PYTHONPATH="{src}" "{py}" -m betdash.app --tray'
     )
 
 
@@ -96,9 +95,7 @@ def start_tray_now() -> subprocess.Popen[str] | None:
     src = root / "src"
     env = os.environ.copy()
     env.setdefault("PYSTRAY_BACKEND", "appindicator")
-    env["PYTHONPATH"] = str(src) + (
-        os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
-    )
+    env["PYTHONPATH"] = str(src) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     cmd = [_python_exec(), "-m", "betdash.app", "--tray"]
     try:
         return subprocess.Popen(

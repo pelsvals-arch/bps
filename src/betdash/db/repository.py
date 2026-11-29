@@ -284,9 +284,13 @@ class Repository:
                         ).fetchall()
                     ]
                     payload["adapters"] = adapters
-                    degraded = [a for a in adapters if str(a.get("status")) not in {"ok", "healthy", "idle"}]
+                    degraded = [
+                        a for a in adapters if str(a.get("status")) not in {"ok", "healthy", "idle"}
+                    ]
                     payload["degraded_adapters"] = len(degraded)
-                    payload["adapter_errors"] = sum(int(a.get("error_count") or 0) for a in adapters)
+                    payload["adapter_errors"] = sum(
+                        int(a.get("error_count") or 0) for a in adapters
+                    )
                 except sqlite3.Error as exc:
                     payload["ok"] = False
                     payload["db_readable"] = False

@@ -80,7 +80,9 @@ class Collector:
                 else self.repository.adapter_health()
             )
         except Exception:
-            logger.debug("collector: failed to read adapter health for %s", bookmaker, exc_info=True)
+            logger.debug(
+                "collector: failed to read adapter health for %s", bookmaker, exc_info=True
+            )
             rows = []
         for row in rows or []:
             if row.bookmaker != bookmaker:
@@ -94,7 +96,9 @@ class Collector:
         try:
             self._adapter_versions.setdefault(bookmaker, self._adapter_version(adapter))
         except Exception:
-            logger.debug("collector: failed to get adapter version for %s", bookmaker, exc_info=True)
+            logger.debug(
+                "collector: failed to get adapter version for %s", bookmaker, exc_info=True
+            )
             self._adapter_versions.setdefault(bookmaker, "unknown")
 
     def _poll_once_locked(self) -> int:
@@ -244,7 +248,11 @@ class Collector:
                 events[canonical.event_uid] = canonical
                 had_persistable = True
             except Exception:
-                logger.debug("collector: snapshot normalization skipped row for %s", raw.bookmaker, exc_info=True)
+                logger.debug(
+                    "collector: snapshot normalization skipped row for %s",
+                    raw.bookmaker,
+                    exc_info=True,
+                )
                 continue
         return snapshots, events, had_persistable
 
@@ -385,7 +393,9 @@ class Collector:
             if last_success is None:
                 last_success = adapter_health.last_success
         except Exception:
-            logger.debug("collector: failed to read adapter.health() for %s", bookmaker, exc_info=True)
+            logger.debug(
+                "collector: failed to read adapter.health() for %s", bookmaker, exc_info=True
+            )
         self._last_success[bookmaker] = last_success
         freshness = None
         if last_success is not None:

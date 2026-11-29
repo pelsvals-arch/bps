@@ -1,4 +1,3 @@
-
 from betdash.app import autostart, service
 
 
@@ -12,7 +11,7 @@ def test_autostart_exec_quotes_paths_and_sets_backend(monkeypatch, tmp_path):
     assert f'PYTHONPATH="{root / "src"}"' in cmd
     assert f'"{"/opt/py/bin/python"}" -m betdash.app --tray' in cmd
     desktop = autostart.render_desktop()
-    assert f'Exec={cmd}\n' in desktop
+    assert f"Exec={cmd}\n" in desktop
 
 
 def test_service_unit_quotes_execstart_and_keeps_unquoted_paths(monkeypatch, tmp_path):
@@ -24,5 +23,8 @@ def test_service_unit_quotes_execstart_and_keeps_unquoted_paths(monkeypatch, tmp
     monkeypatch.setattr(service, "logs_dir", lambda: root / "data/logs")
     unit = service.render_unit()
     assert f"WorkingDirectory={root}\n" in unit
-    assert f'ExecStart="/opt/py/bin/python" -m streamlit run "{root / "src/betdash/app/dashboard_page.py"}"' in unit
+    assert (
+        f'ExecStart="/opt/py/bin/python" -m streamlit run "{root / "src/betdash/app/dashboard_page.py"}"'
+        in unit
+    )
     assert f"StandardOutput=append:{root / 'data/logs/betdash-service.log'}\n" in unit

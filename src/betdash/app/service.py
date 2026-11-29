@@ -54,8 +54,8 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart="{py}" -m streamlit run "{dashboard_page}" --server.headless true --server.address 127.0.0.1 --server.port 8501
 Restart=always
 RestartSec=10
-StandardOutput=append:{log_dir / 'betdash-service.log'}
-StandardError=append:{log_dir / 'betdash-service.err.log'}
+StandardOutput=append:{log_dir / "betdash-service.log"}
+StandardError=append:{log_dir / "betdash-service.err.log"}
 
 [Install]
 WantedBy=default.target
@@ -78,12 +78,22 @@ def install_service(enable_now: bool = True) -> dict[str, object]:
     enable = _systemctl("enable", SERVICE_NAME) if enable_now else None
     start = _systemctl("restart", SERVICE_NAME) if enable_now else None
     return {
-        "ok": daemon.returncode == 0 and (enable is None or enable.returncode == 0) and (start is None or start.returncode == 0),
+        "ok": daemon.returncode == 0
+        and (enable is None or enable.returncode == 0)
+        and (start is None or start.returncode == 0),
         "path": str(path),
         "daemon_reload": daemon.returncode,
         "enable": None if enable is None else enable.returncode,
         "start": None if start is None else start.returncode,
-        "stderr": "\n".join(x for x in [(enable.stderr if enable else ""), (start.stderr if start else ""), daemon.stderr] if x).strip(),
+        "stderr": "\n".join(
+            x
+            for x in [
+                (enable.stderr if enable else ""),
+                (start.stderr if start else ""),
+                daemon.stderr,
+            ]
+            if x
+        ).strip(),
     }
 
 
@@ -116,7 +126,11 @@ def service_status() -> dict[str, object]:
         return status
     active = _systemctl("is-active", SERVICE_NAME)
     enabled = _systemctl("is-enabled", SERVICE_NAME)
-    show = _systemctl("show", SERVICE_NAME, "--property=ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus,FragmentPath")
+    show = _systemctl(
+        "show",
+        SERVICE_NAME,
+        "--property=ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus,FragmentPath",
+    )
     props: dict[str, str] = {}
     for line in show.stdout.splitlines():
         if "=" in line:
@@ -128,7 +142,11 @@ def service_status() -> dict[str, object]:
             "active": active.stdout.strip(),
             "enabled": enabled.stdout.strip(),
             "props": props,
-            "rc": {"active": active.returncode, "enabled": enabled.returncode, "show": show.returncode},
+            "rc": {
+                "active": active.returncode,
+                "enabled": enabled.returncode,
+                "show": show.returncode,
+            },
         }
     )
     return status
