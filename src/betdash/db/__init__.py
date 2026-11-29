@@ -6,7 +6,6 @@ from betdash.db.repository import (
     Snapshot,
     init_db,
 )
-
 from betdash.db.tennis_migration import archive_and_purge_non_tennis, migrate_checkpoint
 
 __all__ = [

@@ -6,18 +6,76 @@ from pathlib import Path
 from typing import Iterable
 
 SACKMANN_MATCH_COLUMNS = [
-    "tour","tourney_id","tourney_name","surface","draw_size","tourney_level",
-    "tourney_date","match_num","winner_id","winner_name","loser_id","loser_name",
-    "score","best_of","round","minutes",
-    "w_ace","w_df","w_svpt","w_1stIn","w_1stWon","w_2ndWon","w_SvGms","w_bpSaved","w_bpFaced",
-    "l_ace","l_df","l_svpt","l_1stIn","l_1stWon","l_2ndWon","l_SvGms","l_bpSaved","l_bpFaced",
-    "is_retirement","winner_rank","winner_rank_points","loser_rank","loser_rank_points",
+    "tour",
+    "tourney_id",
+    "tourney_name",
+    "surface",
+    "draw_size",
+    "tourney_level",
+    "tourney_date",
+    "match_num",
+    "winner_id",
+    "winner_name",
+    "loser_id",
+    "loser_name",
+    "score",
+    "best_of",
+    "round",
+    "minutes",
+    "w_ace",
+    "w_df",
+    "w_svpt",
+    "w_1stIn",
+    "w_1stWon",
+    "w_2ndWon",
+    "w_SvGms",
+    "w_bpSaved",
+    "w_bpFaced",
+    "l_ace",
+    "l_df",
+    "l_svpt",
+    "l_1stIn",
+    "l_1stWon",
+    "l_2ndWon",
+    "l_SvGms",
+    "l_bpSaved",
+    "l_bpFaced",
+    "is_retirement",
+    "winner_rank",
+    "winner_rank_points",
+    "loser_rank",
+    "loser_rank_points",
 ]
 INT_COLS = {
-    "draw_size","match_num","winner_id","loser_id","best_of","minutes",
-    "w_ace","w_df","w_svpt","w_1stIn","w_1stWon","w_2ndWon","w_SvGms","w_bpSaved","w_bpFaced",
-    "l_ace","l_df","l_svpt","l_1stIn","l_1stWon","l_2ndWon","l_SvGms","l_bpSaved","l_bpFaced",
-    "is_retirement","winner_rank","winner_rank_points","loser_rank","loser_rank_points",
+    "draw_size",
+    "match_num",
+    "winner_id",
+    "loser_id",
+    "best_of",
+    "minutes",
+    "w_ace",
+    "w_df",
+    "w_svpt",
+    "w_1stIn",
+    "w_1stWon",
+    "w_2ndWon",
+    "w_SvGms",
+    "w_bpSaved",
+    "w_bpFaced",
+    "l_ace",
+    "l_df",
+    "l_svpt",
+    "l_1stIn",
+    "l_1stWon",
+    "l_2ndWon",
+    "l_SvGms",
+    "l_bpSaved",
+    "l_bpFaced",
+    "is_retirement",
+    "winner_rank",
+    "winner_rank_points",
+    "loser_rank",
+    "loser_rank_points",
 }
 
 
@@ -75,8 +133,12 @@ def ensure_sackmann_tables(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sackmann_date ON sackmann_matches(tourney_date)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sackmann_winner ON sackmann_matches(winner_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sackmann_loser ON sackmann_matches(loser_id)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_sackmann_winner_date ON sackmann_matches(winner_id,tourney_date)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_sackmann_loser_date ON sackmann_matches(loser_id,tourney_date)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sackmann_winner_date ON sackmann_matches(winner_id,tourney_date)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sackmann_loser_date ON sackmann_matches(loser_id,tourney_date)"
+    )
 
 
 def ingest_sackmann_matches(repo, csv_paths: Iterable[Path], tour: str) -> int:
@@ -92,7 +154,10 @@ def ingest_sackmann_matches(repo, csv_paths: Iterable[Path], tour: str) -> int:
                 rows = []
                 for raw in reader:
                     score = (raw.get("score") or "").strip()
-                    row = {"tour": tour.lower(), "is_retirement": 1 if "RET" in score.upper() else 0}
+                    row = {
+                        "tour": tour.lower(),
+                        "is_retirement": 1 if "RET" in score.upper() else 0,
+                    }
                     for col in SACKMANN_MATCH_COLUMNS:
                         if col in {"tour", "is_retirement"}:
                             continue
@@ -100,7 +165,9 @@ def ingest_sackmann_matches(repo, csv_paths: Iterable[Path], tour: str) -> int:
                         if col in INT_COLS:
                             row[col] = _as_int(val)
                         else:
-                            row[col] = (val.strip() if isinstance(val, str) and val.strip() != "" else None)
+                            row[col] = (
+                                val.strip() if isinstance(val, str) and val.strip() != "" else None
+                            )
                     rows.append(row)
                 if not rows:
                     continue
@@ -115,15 +182,26 @@ def ingest_sackmann_matches(repo, csv_paths: Iterable[Path], tour: str) -> int:
                 # only missing ranks, leaving the rest of the immutable snapshot intact.
                 rank_updates = [
                     (
-                        r["winner_rank"], r["winner_rank_points"],
-                        r["loser_rank"], r["loser_rank_points"],
-                        r["tour"], r["tourney_id"], r["match_num"],
-                        r["winner_id"], r["loser_id"],
+                        r["winner_rank"],
+                        r["winner_rank_points"],
+                        r["loser_rank"],
+                        r["loser_rank_points"],
+                        r["tour"],
+                        r["tourney_id"],
+                        r["match_num"],
+                        r["winner_id"],
+                        r["loser_id"],
                     )
                     for r in rows
-                    if any(r.get(k) is not None for k in (
-                        "winner_rank", "winner_rank_points", "loser_rank", "loser_rank_points"
-                    ))
+                    if any(
+                        r.get(k) is not None
+                        for k in (
+                            "winner_rank",
+                            "winner_rank_points",
+                            "loser_rank",
+                            "loser_rank_points",
+                        )
+                    )
                 ]
                 if rank_updates:
                     conn.executemany(

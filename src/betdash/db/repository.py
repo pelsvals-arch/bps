@@ -43,8 +43,7 @@ def _decode_score_distribution(distribution: dict[str, Any]) -> dict[Any, float]
         if parts and all(part.count("-") == 1 for part in parts):
             try:
                 atom = tuple(
-                    (int(part.split("-", 1)[0]), int(part.split("-", 1)[1]))
-                    for part in parts
+                    (int(part.split("-", 1)[0]), int(part.split("-", 1)[1])) for part in parts
                 )
             except ValueError:
                 atom = key
@@ -219,13 +218,16 @@ def init_db(path: str) -> None:
 
 def _snapshot_from_row(row: sqlite3.Row) -> Snapshot:
     keys = set(row.keys())
+    observed_at = _from_iso(row["observed_at"])
+    if observed_at is None:
+        raise ValueError(f"snapshot observed_at missing for event {row['event_uid']}")
     return Snapshot(
         event_uid=row["event_uid"],
         bookmaker=row["bookmaker"],
         market=row["market"],
         outcome=row["outcome"],
         odds_decimal=row["odds_decimal"],
-        observed_at=_from_iso(row["observed_at"]),
+        observed_at=observed_at,
         source_event_id=row["source_event_id"],
         adapter_version=row["adapter_version"],
         is_live=bool(row["is_live"]),
@@ -246,12 +248,64 @@ class Repository:
         except OSError:
             return None
 
+    def status(self) -> dict[str, Any]:
+        """Read-only status snapshot. Never creates or mutates DB files."""
+        path = Path(self.path)
+        payload: dict[str, Any] = {
+            "ok": True,
+            "workers_started": False,
+            "adapters": [],
+            "training": {"started": False, "last_run_id": None},
+            "predictions": 0,
+            "snapshots": 0,
+            "db_path": self.path,
+            "db_exists": path.exists(),
+            "db_readable": True,
+        }
+        if not path.exists():
+            return payload
+        try:
+            with self.connection(ensure_schema=False, read_only=True) as conn:
+                try:
+                    conn.execute("SELECT 1")
+                except sqlite3.Error as exc:
+                    payload["ok"] = False
+                    payload["db_readable"] = False
+                    payload["error"] = f"{type(exc).__name__}: {exc}"
+                    return payload
+                try:
+                    payload["adapters"] = [
+                        dict(r)
+                        for r in conn.execute(
+                            "SELECT * FROM adapter_health ORDER BY bookmaker"
+                        ).fetchall()
+                    ]
+                except sqlite3.Error as exc:
+                    payload["ok"] = False
+                    payload["db_readable"] = False
+                    payload["error"] = f"{type(exc).__name__}: {exc}"
+                for key, query in (
+                    ("predictions", "SELECT COUNT(*) c FROM predictions"),
+                    ("snapshots", "SELECT COUNT(*) c FROM odds_snapshots"),
+                ):
+                    try:
+                        row = conn.execute(query).fetchone()
+                        payload[key] = int(row[0]) if row else 0
+                    except sqlite3.Error as exc:
+                        payload["ok"] = False
+                        payload["db_readable"] = False
+                        payload["error"] = f"{type(exc).__name__}: {exc}"
+        except sqlite3.Error as exc:
+            payload["ok"] = False
+            payload["db_readable"] = False
+            payload["error"] = f"{type(exc).__name__}: {exc}"
+        return payload
+
     def _schema_signature(self) -> str:
         connection = sqlite3.connect(self.path)
         try:
             rows = connection.execute(
-                "SELECT type,name,tbl_name,sql FROM sqlite_master "
-                "ORDER BY type,name,tbl_name"
+                "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name,tbl_name"
             ).fetchall()
         finally:
             connection.close()
@@ -272,20 +326,27 @@ class Repository:
         with self._READY_LOCK:
             self._READY_PATHS[key] = self._schema_signature()
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, *, init: bool = True):
         self.path = path
-        init_db(path)
+        if init:
+            init_db(path)
 
     @contextmanager
-    def connection(self) -> Iterator[sqlite3.Connection]:
+    def connection(
+        self, *, ensure_schema: bool = True, read_only: bool = False
+    ) -> Iterator[sqlite3.Connection]:
         """Public connection context manager for repository callers."""
-        connection = sqlite3.connect(self.path)
+        if read_only:
+            uri = f"{Path(self.path).resolve().as_uri()}?mode=ro"
+            connection = sqlite3.connect(uri, uri=True)
+        else:
+            connection = sqlite3.connect(self.path)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
-        ready = self._schema_ready()
+        ready = self._schema_ready() if (ensure_schema and not read_only) else True
         try:
-            if not ready:
+            if ensure_schema and not read_only and not ready:
                 self._ensure_odds_snapshot_columns(connection)
                 self._ensure_prediction_columns(connection)
                 self._ensure_result_columns(connection)
@@ -294,7 +355,8 @@ class Repository:
                 self._ensure_new_tables(connection)
                 self._mark_schema_ready()
             yield connection
-            connection.commit()
+            if ensure_schema and not read_only:
+                connection.commit()
         finally:
             connection.close()
 
@@ -391,7 +453,8 @@ class Repository:
         CREATE INDEX IF NOT EXISTS idx_score_distributions_event ON score_distributions(event_uid);
         """)
         score_cols = {
-            row["name"] for row in connection.execute("PRAGMA table_info(score_distributions)").fetchall()
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(score_distributions)").fetchall()
         }
         if "blend_weight" not in score_cols:
             connection.execute(
@@ -400,12 +463,19 @@ class Repository:
 
     @staticmethod
     def _ensure_odds_snapshot_columns(connection: sqlite3.Connection) -> None:
-        cols = {row["name"] for row in connection.execute("PRAGMA table_info(odds_snapshots)").fetchall()}
+        cols = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(odds_snapshots)").fetchall()
+        }
         if "line" not in cols:
             connection.execute("ALTER TABLE odds_snapshots ADD COLUMN line REAL")
         if "line_key" not in cols:
-            connection.execute("ALTER TABLE odds_snapshots ADD COLUMN line_key REAL NOT NULL DEFAULT -1e308")
-            connection.execute("UPDATE odds_snapshots SET line_key = COALESCE(line, -1e308) WHERE line_key IS NULL OR line_key = -1e308")
+            connection.execute(
+                "ALTER TABLE odds_snapshots ADD COLUMN line_key REAL NOT NULL DEFAULT -1e308"
+            )
+            connection.execute(
+                "UPDATE odds_snapshots SET line_key = COALESCE(line, -1e308) WHERE line_key IS NULL OR line_key = -1e308"
+            )
 
     def save_snapshots(self, rows: list[Snapshot]) -> int:
         """Insert snapshots, skipping keys that already exist.
@@ -475,7 +545,7 @@ class Repository:
         SELECT event_uid, bookmaker, market, outcome, line, odds_decimal, observed_at,
                source_event_id, source_url, adapter_version, is_live
         FROM odds_snapshots
-        WHERE {' AND '.join(where)}
+        WHERE {" AND ".join(where)}
         ORDER BY observed_at ASC, id ASC
         LIMIT ?
         """
@@ -497,11 +567,19 @@ class Repository:
         for writes. This dual form is kept for backward compatibility.
         """
 
-        if bookmaker is None and status is None and last_success is None and error_count is None and adapter_version is None:
+        if (
+            bookmaker is None
+            and status is None
+            and last_success is None
+            and error_count is None
+            and adapter_version is None
+        ):
             return self.list_adapter_health()
 
         if bookmaker is None or status is None or error_count is None or adapter_version is None:
-            raise TypeError("adapter_health upsert requires bookmaker, status, error_count, adapter_version")
+            raise TypeError(
+                "adapter_health upsert requires bookmaker, status, error_count, adapter_version"
+            )
         self.upsert_adapter_health(
             AdapterHealth(
                 bookmaker=bookmaker,
@@ -527,17 +605,21 @@ class Repository:
         out: list[AdapterHealth] = []
         for row in rows:
             keys = set(row.keys())
-            out.append(AdapterHealth(
-                bookmaker=row["bookmaker"],
-                status=row["status"],
-                last_success=_from_iso(row["last_success"]),
-                error_count=row["error_count"],
-                adapter_version=row["adapter_version"],
-                last_error=row["last_error"] if "last_error" in keys else None,
-                rows_last_poll=row["rows_last_poll"] if "rows_last_poll" in keys else None,
-                payload_hash=row["payload_hash"] if "payload_hash" in keys else None,
-                freshness_sec=float(row["freshness_sec"]) if "freshness_sec" in keys and row["freshness_sec"] is not None else None,
-            ))
+            out.append(
+                AdapterHealth(
+                    bookmaker=row["bookmaker"],
+                    status=row["status"],
+                    last_success=_from_iso(row["last_success"]),
+                    error_count=row["error_count"],
+                    adapter_version=row["adapter_version"],
+                    last_error=row["last_error"] if "last_error" in keys else None,
+                    rows_last_poll=row["rows_last_poll"] if "rows_last_poll" in keys else None,
+                    payload_hash=row["payload_hash"] if "payload_hash" in keys else None,
+                    freshness_sec=float(row["freshness_sec"])
+                    if "freshness_sec" in keys and row["freshness_sec"] is not None
+                    else None,
+                )
+            )
         return out
 
     def health(self) -> list[AdapterHealth]:
@@ -563,7 +645,9 @@ class Repository:
                 ),
             )
 
-    def upsert_canonical_event(self, event: CanonicalEvent, market_close_at: datetime | None = None) -> None:
+    def upsert_canonical_event(
+        self, event: CanonicalEvent, market_close_at: datetime | None = None
+    ) -> None:
         """Insert or replace a canonical event used for result resolution."""
 
         with self._connect() as connection:
@@ -640,13 +724,16 @@ class Repository:
         for row in rows:
             raw_ids = json.loads(row["participant_ids"])
             participant_ids = tuple(str(value) for value in raw_ids)
+            start_at = _from_iso(row["start_at"])
+            if start_at is None:
+                continue
             events.append(
                 CanonicalEvent(
                     event_uid=row["event_uid"],
                     sport=row["sport"],
                     league=row["league"],
                     participant_ids=participant_ids,
-                    start_at=_from_iso(row["start_at"]),
+                    start_at=start_at,
                     mapping_confidence=float(row["mapping_confidence"]),
                 )
             )
@@ -709,7 +796,9 @@ class Repository:
 
     @staticmethod
     def _ensure_prediction_columns(connection: sqlite3.Connection) -> None:
-        cols = {row["name"] for row in connection.execute("PRAGMA table_info(predictions)").fetchall()}
+        cols = {
+            row["name"] for row in connection.execute("PRAGMA table_info(predictions)").fetchall()
+        }
         for name, ddl in {
             "prediction_id": "ALTER TABLE predictions ADD COLUMN prediction_id TEXT",
             "line": "ALTER TABLE predictions ADD COLUMN line REAL",
@@ -730,10 +819,16 @@ class Repository:
             "WHERE prediction_id IS NULL OR prediction_id = ''"
         )
         # indexes created only after columns exist
-        cols = {row["name"] for row in connection.execute("PRAGMA table_info(predictions)").fetchall()}
+        cols = {
+            row["name"] for row in connection.execute("PRAGMA table_info(predictions)").fetchall()
+        }
         if "clv" in cols:
-            connection.execute("CREATE INDEX IF NOT EXISTS idx_predictions_event ON predictions(event_uid)")
-            connection.execute("CREATE INDEX IF NOT EXISTS idx_predictions_clv ON predictions(clv) WHERE clv IS NOT NULL")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_predictions_event ON predictions(event_uid)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_predictions_clv ON predictions(clv) WHERE clv IS NOT NULL"
+            )
         connection.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_predictions_prediction_id "
             "ON predictions(prediction_id) WHERE prediction_id IS NOT NULL"
@@ -741,7 +836,10 @@ class Repository:
 
     @staticmethod
     def _ensure_adapter_health_columns(connection: sqlite3.Connection) -> None:
-        cols = {row["name"] for row in connection.execute("PRAGMA table_info(adapter_health)").fetchall()}
+        cols = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(adapter_health)").fetchall()
+        }
         for name, ddl in {
             "last_error": "ALTER TABLE adapter_health ADD COLUMN last_error TEXT",
             "rows_last_poll": "ALTER TABLE adapter_health ADD COLUMN rows_last_poll INTEGER",
@@ -875,7 +973,9 @@ class Repository:
                 rows.append(item)
             return rows
 
-    def predictions(self, model_run_id: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
+    def predictions(
+        self, model_run_id: str | None = None, limit: int = 500
+    ) -> list[dict[str, Any]]:
         with self._connect() as conn:
             self._ensure_prediction_columns(conn)
             query = """

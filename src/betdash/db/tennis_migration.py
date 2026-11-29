@@ -1,4 +1,5 @@
 """One-time migration helpers for the tennis-only project scope."""
+
 from __future__ import annotations
 
 import argparse
@@ -48,9 +49,7 @@ def _purge_predicate(conn: sqlite3.Connection, table: str) -> str | None:
     return " OR ".join(parts) if parts else None
 
 
-def archive_and_purge_non_tennis(
-    repo: Repository, archive_path: Path
-) -> dict[str, dict[str, int]]:
+def archive_and_purge_non_tennis(repo: Repository, archive_path: Path) -> dict[str, dict[str, int]]:
     """Archive non-tennis rows into ``archive_path`` and purge them from ``repo``.
 
     Returns a report keyed by table. ``canonical_events`` counts are keyed by
@@ -77,7 +76,9 @@ def archive_and_purge_non_tennis(
                 (table,),
             ).fetchone()
             if row and row[0]:
-                conn.execute(f"CREATE TABLE archive.{_quote(table)} ({row[0].split('(', 1)[1] if '(' in row[0] else ''}")
+                conn.execute(
+                    f"CREATE TABLE archive.{_quote(table)} ({row[0].split('(', 1)[1] if '(' in row[0] else ''}"
+                )
 
         conn.execute(
             """
