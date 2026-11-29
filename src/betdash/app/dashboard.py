@@ -8,23 +8,26 @@ and keeps them running while the dashboard is open. Workers are created through
 from __future__ import annotations
 
 import atexit
+import logging
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from betdash.analytics import prediction_outcomes
-from betdash.analytics.forecast_quality import forecast_quality_report
-from betdash.analytics.settled_metrics import settled_prediction_report
-from betdash.config import Settings
-from betdash.db.repository import Repository
-from betdash.ingest.collector import Collector
-from betdash.live import fetch_live_events_cached
-from betdash.models.trainer import Trainer
-from betdash.normalize import EntityRegistry
-from betdash.risk.engine import ExposureState, RiskEngine
-from betdash.tennis.markets import canonical_tennis_market
+logger = logging.getLogger(__name__)
+
+from betdash.analytics import prediction_outcomes  # noqa: E402
+from betdash.analytics.forecast_quality import forecast_quality_report  # noqa: E402
+from betdash.analytics.settled_metrics import settled_prediction_report  # noqa: E402
+from betdash.config import Settings  # noqa: E402
+from betdash.db.repository import Repository  # noqa: E402
+from betdash.ingest.collector import Collector  # noqa: E402
+from betdash.live import fetch_live_events_cached  # noqa: E402
+from betdash.models.trainer import Trainer  # noqa: E402
+from betdash.normalize import EntityRegistry  # noqa: E402
+from betdash.risk.engine import ExposureState, RiskEngine  # noqa: E402
+from betdash.tennis.markets import canonical_tennis_market  # noqa: E402
 
 TENNIS_ONLY_SPORT = "tennis"
 

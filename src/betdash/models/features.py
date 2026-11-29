@@ -14,11 +14,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
-
 from betdash.db.repository import Repository
 from betdash.normalize.models import CanonicalEvent
 from betdash.normalize.registry import normalize_name
+
+logger = logging.getLogger(__name__)
 
 
 def _to_dt(value: str | datetime | None) -> datetime | None:

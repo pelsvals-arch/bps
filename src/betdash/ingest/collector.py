@@ -12,8 +12,6 @@ from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-logger = logging.getLogger(__name__)
-
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository, Snapshot
 from betdash.normalize import (
@@ -25,6 +23,8 @@ from betdash.normalize import (
     normalize_event,
 )
 from betdash.normalize.models import RawOdd
+
+logger = logging.getLogger(__name__)
 
 
 class Collector:
