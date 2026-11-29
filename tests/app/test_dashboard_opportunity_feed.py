@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from betdash.app import dashboard
 
 
@@ -18,6 +20,8 @@ class _Column:
 class _St:
     def __init__(self):
         self.infos = []
+        self.dataframes = []
+        self.charts = []
 
     def header(self, *args, **kwargs):
         pass
@@ -37,11 +41,11 @@ class _St:
     def checkbox(self, *args, **kwargs):
         return False
 
-    def dataframe(self, *args, **kwargs):
-        pass
+    def dataframe(self, df, *args, **kwargs):
+        self.dataframes.append(df)
 
-    def plotly_chart(self, *args, **kwargs):
-        pass
+    def plotly_chart(self, fig, *args, **kwargs):
+        self.charts.append(fig)
 
 
 def test_filtered_empty_state_explains_unfiltered_fallback(monkeypatch):
@@ -59,3 +63,56 @@ def test_filtered_empty_state_explains_unfiltered_fallback(monkeypatch):
     message = st.infos[0]
     assert "Фильтры не оставили ни одного рынка" in message
     assert "ниже показан пример без фильтров" in message
+
+
+def test_offer_label_describes_concrete_bookmaker_offer():
+    event = SimpleNamespace(participant_ids=("name:иван иванов", "name:пётр петров"))
+
+    assert dashboard.StreamlitRuntime._offer_label(event, "match_winner", None, "p1") == "Победа Иван Иванов"
+    assert dashboard.StreamlitRuntime._offer_label(event, "total_games", 22.5, "over") == "Тотал игр больше 22.5"
+    assert dashboard.StreamlitRuntime._offer_label(event, "game_handicap", -2.5, "p1") == "Фора Иван Иванов -2.5"
+    assert dashboard.StreamlitRuntime._offer_label(event, "future_market", 1.5, "side") == "future_market 1.5 side"
+
+
+class _Fig:
+    def update_layout(self, *args, **kwargs):
+        return self
+
+
+class _Px:
+    def __init__(self):
+        self.calls = []
+
+    def bar(self, df, **kwargs):
+        self.calls.append((df, kwargs))
+        return _Fig()
+
+
+def test_render_uses_concrete_offer_in_table_and_chart(monkeypatch):
+    rt = object.__new__(dashboard.StreamlitRuntime)
+    monkeypatch.setattr(
+        rt,
+        "opportunity_feed",
+        lambda: [{
+            "sport": "tennis",
+            "event": "Иван Иванов — Пётр Петров",
+            "market": "total_games",
+            "line": 22.5,
+            "offer": "Тотал игр больше 22.5",
+            "pick_outcome": "over",
+            "pick_prob_%": 61.0,
+            "pick_best_odds": 2.0,
+            "coverage_books": 2,
+            "edge_%": 5.0,
+            "signal": "value",
+        }],
+    )
+    st = _St()
+    px = _Px()
+
+    rt._render_opportunity_feed(st, px)
+
+    assert "offer" in st.dataframes[0].columns
+    assert st.charts
+    labels = list(px.calls[0][0]["label"])
+    assert labels == ["Иван Иванов — Пётр Петров / Тотал игр больше 22.5"]

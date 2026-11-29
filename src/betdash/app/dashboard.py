@@ -329,6 +329,30 @@ class StreamlitRuntime:
     def _event_labels(self, events: list[Any]) -> dict[str, str]:
         return {e.event_uid: self._event_label(e) for e in events}
 
+    @staticmethod
+    def _offer_label(event: Any, market: str, line: float | None, outcome: str) -> str:
+        label = StreamlitRuntime._event_label(event).split(" (", 1)[0]
+        names = [part.strip() for part in label.split("—") if part.strip()]
+        side = 0 if outcome in {"p1", "p1_over", "p1_under"} else 1 if outcome in {"p2", "p2_over", "p2_under"} else -1
+        player = names[side] if 0 <= side < len(names) else label
+        market_key = str(market)
+        line_text = f"{line:g}" if line is not None else ""
+        totals = {
+            "total_games": "Тотал игр",
+            "total_points": "Тотал очков",
+            "total_sets": "Тотал сетов",
+            "set_total": "Тотал сетов",
+        }
+        if market_key in totals:
+            direction = "больше" if outcome in {"over", "p1_over", "p2_over"} else "меньше"
+            return f"{totals[market_key]} {direction} {line_text}".strip()
+        if market_key == "match_winner":
+            return f"Победа {player}".strip()
+        if market_key in {"spread", "game_handicap", "set_handicap"}:
+            prefix = "Фора по сетам" if market_key == "set_handicap" else "Фора"
+            return f"{prefix} {player} {line_text}".strip()
+        return f"{market_key} {line_text} {outcome}".strip()
+
     def opportunity_feed(self) -> list[dict[str, Any]]:
         repo = self.repository
         if repo is None:
@@ -440,6 +464,7 @@ class StreamlitRuntime:
                         "start_at": event.start_at.isoformat() if event.start_at else None,
                         "market": market,
                         "line": line,
+                        "offer": self._offer_label(event, str(market), line, str(pick["outcome"])),
                         "pick_outcome": pick["outcome"],
                         "pick_prob_%": round(pick["consensus_prob"] * 100, 1) if pick["consensus_prob"] > 0 else None,
                         "pick_best_odds": pick["best_odds"],
@@ -766,7 +791,7 @@ class StreamlitRuntime:
             view = df.head(60)
 
         show_cols = [c for c in [
-            "event", "league", "start_at_msk", "market", "line", "pick_outcome", "pick_prob_%", "pick_best_odds",
+            "event", "offer", "league", "start_at_msk", "market", "line", "pick_outcome", "pick_prob_%", "pick_best_odds",
             "pick_bookmaker", "edge_%", "signal", "coverage_books", "probabilities", "best_odds_by_outcome"
         ] if c in view.columns]
         st.dataframe(view[show_cols] if show_cols else view, width="stretch")
@@ -774,7 +799,10 @@ class StreamlitRuntime:
         if not view.empty and {"edge_%", "event"}.issubset(view.columns):
             chart_df = view.dropna(subset=["edge_%"]).copy()
             if not chart_df.empty:
-                chart_df["label"] = chart_df["event"].astype(str) + " / " + chart_df["market"].astype(str) + " " + chart_df["line"].fillna("").astype(str) + " / " + chart_df["pick_outcome"].astype(str)
+                if "offer" in chart_df.columns:
+                    chart_df["label"] = chart_df["event"].astype(str) + " / " + chart_df["offer"].fillna(chart_df["market"].astype(str))
+                else:
+                    chart_df["label"] = chart_df["event"].astype(str) + " / " + chart_df["market"].astype(str) + " " + chart_df["line"].fillna("").astype(str) + " / " + chart_df["pick_outcome"].astype(str)
                 fig = px.bar(
                     chart_df.head(25),
                     x="label",
