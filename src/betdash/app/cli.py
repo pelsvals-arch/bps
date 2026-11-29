@@ -50,10 +50,16 @@ def doctor_cmd() -> None:
         checks["db"] = status
         checks["autostart"] = autostart_status()
         checks["service"] = service_status()
+        warnings = checks.get("warnings", [])
+        if not isinstance(warnings, list):
+            warnings = []
         if int(status.get("degraded_adapters") or 0) > 0:
-            checks["warnings"] = checks.get("warnings", [])
-            if isinstance(checks["warnings"], list):
-                checks["warnings"].append(f"degraded_adapters={status['degraded_adapters']}")
+            warnings.append(f"degraded_adapters={status['degraded_adapters']}")
+        age = status.get("snapshot_age_minutes")
+        if isinstance(age, (int, float)) and age > 180:
+            warnings.append(f"stale_snapshots_minutes={age}")
+        if warnings:
+            checks["warnings"] = warnings
     except Exception as exc:  # pragma: no cover - defensive
         checks["ok"] = False
         checks["db_error"] = f"{type(exc).__name__}: {exc}"

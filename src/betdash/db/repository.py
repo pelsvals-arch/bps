@@ -306,6 +306,24 @@ class Repository:
                         payload["ok"] = False
                         payload["db_readable"] = False
                         payload["error"] = f"{type(exc).__name__}: {exc}"
+                try:
+                    row = conn.execute("SELECT MAX(observed_at) m FROM odds_snapshots").fetchone()
+                    last = row[0] if row else None
+                    payload["last_snapshot_at"] = last
+                    if last:
+                        from datetime import datetime, timezone
+
+                        try:
+                            dt = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+                            if dt.tzinfo is None:
+                                dt = dt.replace(tzinfo=timezone.utc)
+                            age = (datetime.now(timezone.utc) - dt).total_seconds() / 60
+                            payload["snapshot_age_minutes"] = round(age, 2)
+                        except Exception:
+                            payload["snapshot_age_minutes"] = None
+                except sqlite3.Error:
+                    payload["last_snapshot_at"] = None
+                    payload["snapshot_age_minutes"] = None
         except sqlite3.Error as exc:
             payload["ok"] = False
             payload["db_readable"] = False
