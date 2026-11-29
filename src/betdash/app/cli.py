@@ -40,6 +40,34 @@ def check_cmd() -> None:
     typer.echo(json.dumps(status, default=str))
 
 
+@app.command("doctor")
+def doctor_cmd() -> None:
+    """Run non-mutating diagnostics: check + import/config smoke."""
+    settings = Settings()
+    checks: dict[str, object] = {"ok": True}
+    try:
+        status = Repository(settings.db_path, init=False).status()
+        checks["db"] = status
+        checks["autostart"] = autostart_status()
+        checks["service"] = service_status()
+    except Exception as exc:  # pragma: no cover - defensive
+        checks["ok"] = False
+        checks["db_error"] = f"{type(exc).__name__}: {exc}"
+
+    imports: dict[str, str] = {}
+    for mod in ("betdash.adapters", "betdash.models.trainer", "betdash.ingest.collector", "betdash.app.dashboard"):
+        try:
+            __import__(mod)
+            imports[mod] = "ok"
+        except Exception as exc:
+            imports[mod] = f"{type(exc).__name__}: {exc}"
+            checks["ok"] = False
+    checks["imports"] = imports
+    checks["python"] = sys.version.split()[0]
+    checks["db_path"] = settings.db_path
+    typer.echo(json.dumps(checks, default=str, indent=2))
+
+
 @app.command("tray")
 def tray_cmd(
     no_autostart_dashboard: bool = typer.Option(False, "--no-autostart-dashboard"),
@@ -151,6 +179,7 @@ def set_bankroll_cmd(amount: float) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--doctor", action="store_true")
     parser.add_argument("--tray", action="store_true")
     parser.add_argument("--install-autostart", action="store_true")
     parser.add_argument("--remove-autostart", action="store_true")
@@ -167,6 +196,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check:
         check_cmd()
+        return 0
+    if args.doctor:
+        doctor_cmd()
         return 0
     if args.tray:
         tray_cmd(no_autostart_dashboard=args.no_autostart_dashboard)

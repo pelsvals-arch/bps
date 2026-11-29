@@ -71,3 +71,20 @@ def test_invalid_arg_parity_subprocess(tmp_path):
     assert results[0].returncode != 0
     assert results[1].returncode != 0
     assert results[0].returncode == results[1].returncode
+
+
+def test_doctor_parity_and_non_mutating(tmp_path):
+    env = {**os.environ, "PYTHONPATH": "src", "DB_PATH": str(tmp_path / "missing.sqlite")}
+    cmds = [
+        [sys.executable, "-m", "betdash.app", "--doctor"],
+        [sys.executable, "-m", "betdash.cli", "--doctor"],
+    ]
+    outputs = []
+    for cmd in cmds:
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=str(Path.cwd()))
+        assert r.returncode == 0, r.stderr + r.stdout
+        outputs.append(json.loads(r.stdout))
+    assert outputs[0]["ok"] == outputs[1]["ok"] is True
+    assert outputs[0]["imports"] == outputs[1]["imports"]
+    assert outputs[0]["db"]["db_exists"] is False
+    assert not (tmp_path / "missing.sqlite").exists()
