@@ -34,25 +34,34 @@ def _as_int(value: Any) -> int:
 
 
 def _score_state(event: dict[str, Any]) -> dict[str, Any]:
-    home = event.get("homeScore") or {}
-    away = event.get("awayScore") or {}
+    raw_home = event.get("homeScore")
+    raw_away = event.get("awayScore")
+    home = raw_home if isinstance(raw_home, dict) else {}
+    away = raw_away if isinstance(raw_away, dict) else {}
+    keys = set(home) | set(away)
     periods = {
         int(match.group(1)): (
             _as_int(home.get(f"period{match.group(1)}")),
             _as_int(away.get(f"period{match.group(1)}")),
         )
-        for key in home
+        for key in keys
         if (match := re.fullmatch(r"period(\d+)", str(key)))
     }
-    status = str((event.get("status") or {}).get("description") or "")
-    status_match = re.search(r"(\d+)", status)
-    current_set = int(status_match.group(1)) if status_match else max(periods, default=1)
-    games_home, games_away = periods.get(current_set, (0, 0))
+    status_raw = event.get("status")
+    status_obj = status_raw if isinstance(status_raw, dict) else {}
+    status = str(status_obj.get("description") or "")
     sets_home, sets_away = _as_int(home.get("current")), _as_int(away.get("current"))
+    set_match = re.search(r"(\d+)\s*(?:st|nd|rd|th)?\s*(?:set|сет)", status, re.IGNORECASE)
+    if set_match:
+        current_set = int(set_match.group(1))
+    else:
+        extra = 0 if any(word in status.casefold() for word in ("finished", "заверш", "final")) else 1
+        current_set = max(1, sets_home + sets_away + extra)
+    games_home, games_away = periods.get(current_set, (0, 0))
     completed = [
-        {"set": index, "score": f"{h}:{a}", "winner": "home" if h > a else "away" if a > h else None}
+        {"set": index, "score": f"{h}:{a}", "winner": "home" if h > a else "away"}
         for index, (h, a) in sorted(periods.items())
-        if index < current_set
+        if index < current_set and h != a
     ]
     total_games = sum(h + a for h, a in periods.values())
     return {

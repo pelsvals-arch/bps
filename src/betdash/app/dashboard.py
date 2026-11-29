@@ -758,19 +758,28 @@ class StreamlitRuntime:
                 f"сет {value.get('current_set', 1)}"
             )
 
-        def market_summary(value: Any) -> str:
+        def market_summary(value: Any, home_name: str = "", away_name: str = "") -> str:
             if not isinstance(value, list):
                 return ""
-            return " | ".join(
-                f"{item.get('label', item.get('market', ''))}: {item.get('state', '')}"
-                for item in value
-                if isinstance(item, dict)
-            )
+            pieces = []
+            for item in value:
+                if not isinstance(item, dict):
+                    continue
+                text = str(item.get("state", ""))
+                leader = item.get("leader")
+                leader_name = home_name if leader == "home" else away_name if leader == "away" else ""
+                if leader_name:
+                    text = f"{leader_name} ведёт {text}"
+                pieces.append(f"{item.get('label', item.get('market', ''))}: {text}")
+            return " | ".join(pieces)
 
         if "score" in df.columns:
             df["score_summary"] = df["score"].map(score_summary)
         if "market_states" in df.columns:
-            df["market_states"] = df["market_states"].map(market_summary)
+            df["market_states"] = [
+                market_summary(value, str(row.get("home") or ""), str(row.get("away") or ""))
+                for value, row in zip(df["market_states"], df.to_dict("records"))
+            ]
         cols = [c for c in [
             "start_at_msk", "tournament", "home", "away", "score_summary", "market_states", "status", "url"
         ] if c in df.columns]

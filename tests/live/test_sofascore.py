@@ -111,6 +111,31 @@ def test_live_score_handles_missing_score_fields():
     }
 
 
+def test_digitless_status_keeps_set_and_completed_sets_honest():
+    event = _event(5, "A", "B")
+    event["status"] = {"description": "Break"}
+    event["homeScore"] = {"current": 1, "period1": 6}
+    event["awayScore"] = {"current": 0, "period1": 4}
+
+    row = fetch_live_events("tennis", opener=_opener({"events": [event]}))[0]
+
+    assert row["score"]["current_set"] == 2
+    assert row["score"]["completed_sets"] == [
+        {"set": 1, "score": "6:4", "winner": "home"}
+    ]
+
+
+def test_period_present_only_in_away_score_is_counted():
+    event = _event(6, "A", "B")
+    event["homeScore"] = {"current": 1, "period1": 6}
+    event["awayScore"] = {"current": 0, "period1": 4, "period2": 3}
+
+    row = fetch_live_events("tennis", opener=_opener({"events": [event]}))[0]
+
+    assert row["score"]["games"] == {"home": 0, "away": 3}
+    assert row["market_states"][2]["state"] == "сыграно 13"
+
+
 def test_live_events_returns_empty_on_http_error():
     def broken(url, timeout=None):
         raise OSError("offline")

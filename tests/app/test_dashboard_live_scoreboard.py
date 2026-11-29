@@ -40,8 +40,8 @@ def _row():
             "completed_sets": [],
         },
         "market_states": [
-            {"market": "match_winner", "label": "Победа в матче", "state": "1:0 по сетам"},
-            {"market": "set_winner", "label": "Победа в 2-м сете", "state": "6:4"},
+            {"market": "match_winner", "label": "Победа в матче", "state": "1:0 по сетам", "leader": "home"},
+            {"market": "set_winner", "label": "Победа в 2-м сете", "state": "6:4", "leader": "home"},
             {"market": "total_games", "label": "Тотал игр", "state": "сыграно 10"},
             {"market": "game_handicap", "label": "Фора по играм", "state": "+2"},
         ],
@@ -66,3 +66,4 @@ def test_live_scoreboard_shows_tennis_market_states(monkeypatch):
     assert "away_score" not in frame.columns
     assert "1:0" in frame.iloc[0]["score_summary"]
     assert "Победа в матче" in frame.iloc[0]["market_states"]
+    assert "Дэйн Суини ведёт" in frame.iloc[0]["market_states"]
