@@ -50,6 +50,10 @@ def doctor_cmd() -> None:
         checks["db"] = status
         checks["autostart"] = autostart_status()
         checks["service"] = service_status()
+        if int(status.get("degraded_adapters") or 0) > 0:
+            checks["warnings"] = checks.get("warnings", [])
+            if isinstance(checks["warnings"], list):
+                checks["warnings"].append(f"degraded_adapters={status['degraded_adapters']}")
     except Exception as exc:  # pragma: no cover - defensive
         checks["ok"] = False
         checks["db_error"] = f"{type(exc).__name__}: {exc}"

@@ -40,6 +40,8 @@ def test_check_uses_read_only_uri_and_does_not_create_sidecars(tmp_path):
     payload = json.loads(r.stdout)
     assert payload["db_exists"] is True
     assert payload["db_readable"] is True
+    assert payload.get("degraded_adapters") == 0
+    assert payload.get("adapter_errors") == 0
     assert not Path(str(db_path) + "-wal").exists()
     assert not Path(str(db_path) + "-shm").exists()
     assert not Path(str(db_path) + "-journal").exists()
