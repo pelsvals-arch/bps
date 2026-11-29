@@ -12,7 +12,6 @@ from typing import Any
 
 from betdash.backtest.engine import BacktestReport, PredictionRecord
 
-
 MIN_EDGE_SAMPLES = 30
 
 
@@ -24,7 +23,7 @@ def brier(predictions: list[PredictionRecord]) -> float:
     rows = [p for p in predictions if p.actual is not None]
     if not rows:
         return 0.0
-    return sum((p.model_prob - p.actual) ** 2 for p in rows) / len(rows)
+    return sum((p.model_prob - float(p.actual or 0)) ** 2 for p in rows) / len(rows)
 
 
 def log_loss(predictions: list[PredictionRecord]) -> float:
@@ -34,7 +33,7 @@ def log_loss(predictions: list[PredictionRecord]) -> float:
     total = 0.0
     for p in rows:
         prob = _safe_prob(p.model_prob)
-        y = int(p.actual)
+        y = int(p.actual or 0)
         total += -(y * log(prob) + (1 - y) * log(1 - prob))
     return total / len(rows)
 
@@ -45,6 +44,8 @@ def roi(predictions: list[PredictionRecord]) -> float:
         return 0.0
     profit = 0.0
     for p in rows:
+        if p.odds_decimal is None:
+            continue
         profit += (p.odds_decimal - 1.0) if p.actual == 1 else -1.0
     return profit / len(rows)
 
@@ -60,7 +61,7 @@ def clv(predictions: list[PredictionRecord]) -> float:
     rows = [p for p in predictions if p.clv is not None]
     if not rows:
         return 0.0
-    return sum(float(p.clv) for p in rows) / len(rows)
+    return sum(float(p.clv or 0.0) for p in rows) / len(rows)
 
 
 def max_drawdown(predictions: list[PredictionRecord]) -> float:
@@ -69,13 +70,17 @@ def max_drawdown(predictions: list[PredictionRecord]) -> float:
     peak = 0.0
     worst = 0.0
     for p in rows:
+        if p.odds_decimal is None:
+            continue
         equity += (p.odds_decimal - 1.0) if p.actual == 1 else -1.0
         peak = max(peak, equity)
         worst = min(worst, equity - peak)
     return abs(worst)
 
 
-def calibration_bins(predictions: list[PredictionRecord], bins: int = 10) -> list[dict[str, float | int]]:
+def calibration_bins(
+    predictions: list[PredictionRecord], bins: int = 10
+) -> list[dict[str, float | int]]:
     rows = [p for p in predictions if p.actual is not None]
     out: list[dict[str, float | int]] = []
     if not rows:
@@ -83,7 +88,9 @@ def calibration_bins(predictions: list[PredictionRecord], bins: int = 10) -> lis
     for i in range(bins):
         lo = i / bins
         hi = (i + 1) / bins
-        bucket = [p for p in rows if (lo <= p.model_prob < hi) or (i == bins - 1 and p.model_prob == 1.0)]
+        bucket = [
+            p for p in rows if (lo <= p.model_prob < hi) or (i == bins - 1 and p.model_prob == 1.0)
+        ]
         if not bucket:
             continue
         out.append(
@@ -92,7 +99,7 @@ def calibration_bins(predictions: list[PredictionRecord], bins: int = 10) -> lis
                 "bin_hi": hi,
                 "count": len(bucket),
                 "avg_pred": sum(p.model_prob for p in bucket) / len(bucket),
-                "avg_actual": sum(int(p.actual) for p in bucket) / len(bucket),
+                "avg_actual": sum(int(p.actual or 0) for p in bucket) / len(bucket),
             }
         )
     return out
@@ -102,6 +109,8 @@ def profit_by_market(predictions: list[PredictionRecord]) -> dict[str, float]:
     groups: dict[str, float] = defaultdict(float)
     for p in predictions:
         if p.actual is None:
+            continue
+        if p.odds_decimal is None:
             continue
         groups[p.market] += (p.odds_decimal - 1.0) if p.actual == 1 else -1.0
     return dict(groups)
@@ -113,6 +122,8 @@ def profit_by_league(predictions: list[PredictionRecord]) -> dict[str, float]:
         if p.actual is None:
             continue
         key = p.league or "unknown"
+        if p.odds_decimal is None:
+            continue
         groups[key] += (p.odds_decimal - 1.0) if p.actual == 1 else -1.0
     return dict(groups)
 
@@ -137,5 +148,7 @@ def all(report: BacktestReport) -> dict[str, Any]:
         "min_edge_samples": MIN_EDGE_SAMPLES,
     }
     if not edge_ok:
-        summary["edge_warning"] = f"minimum sample guard: need >= {MIN_EDGE_SAMPLES} resolved signals"
+        summary["edge_warning"] = (
+            f"minimum sample guard: need >= {MIN_EDGE_SAMPLES} resolved signals"
+        )
     return summary

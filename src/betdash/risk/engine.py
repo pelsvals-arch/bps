@@ -90,15 +90,27 @@ class RiskEngine:
         self.settings = settings or Settings()
         base = limits or RiskLimits()
         self.limits = RiskLimits(
-            max_stake_per_signal=_get(self.settings, "max_stake_per_signal", base.max_stake_per_signal),
-            max_exposure_per_event=_get(self.settings, "max_exposure_per_event", base.max_exposure_per_event),
-            max_exposure_per_league=_get(self.settings, "max_exposure_per_league", base.max_exposure_per_league),
-            max_exposure_per_sport=_get(self.settings, "max_exposure_per_sport", base.max_exposure_per_sport),
+            max_stake_per_signal=_get(
+                self.settings, "max_stake_per_signal", base.max_stake_per_signal
+            ),
+            max_exposure_per_event=_get(
+                self.settings, "max_exposure_per_event", base.max_exposure_per_event
+            ),
+            max_exposure_per_league=_get(
+                self.settings, "max_exposure_per_league", base.max_exposure_per_league
+            ),
+            max_exposure_per_sport=_get(
+                self.settings, "max_exposure_per_sport", base.max_exposure_per_sport
+            ),
             max_daily_loss=_get(self.settings, "max_daily_loss", base.max_daily_loss),
-            max_correlated_exposure=_get(self.settings, "max_correlated_exposure", base.max_correlated_exposure),
+            max_correlated_exposure=_get(
+                self.settings, "max_correlated_exposure", base.max_correlated_exposure
+            ),
             min_adapter_health=_get(self.settings, "min_adapter_health", base.min_adapter_health),
             anomalous_odds_low=_get(self.settings, "anomalous_odds_low", base.anomalous_odds_low),
-            anomalous_odds_high=_get(self.settings, "anomalous_odds_high", base.anomalous_odds_high),
+            anomalous_odds_high=_get(
+                self.settings, "anomalous_odds_high", base.anomalous_odds_high
+            ),
         )
 
     def evaluate(
@@ -112,7 +124,9 @@ class RiskEngine:
         reasons: list[str] = []
         stake = _stake(signal)
         exposure = state or self._state_from_report(report)
-        health_rows = adapter_health if adapter_health is not None else _get(report, "adapter_health", None)
+        health_rows = (
+            adapter_health if adapter_health is not None else _get(report, "adapter_health", None)
+        )
 
         # Kill switch checks. Missing/empty adapter health is fail-closed:
         # we cannot prove the data plane is healthy, so do not allow signals.
@@ -127,7 +141,8 @@ class RiskEngine:
         except (TypeError, ValueError):
             odds_f = None
         if odds_f is not None and (
-            odds_f < float(self.limits.anomalous_odds_low) or odds_f > float(self.limits.anomalous_odds_high)
+            odds_f < float(self.limits.anomalous_odds_low)
+            or odds_f > float(self.limits.anomalous_odds_high)
         ):
             reasons.append("kill_switch_anomalous_odds")
         if reasons:
@@ -140,7 +155,9 @@ class RiskEngine:
         event_uid = str(_get(signal, "event_uid", ""))
         league = str(_get(signal, "league", _get(signal, "competition", "")) or "")
         sport = str(_get(signal, "sport", "") or "")
-        correlation_key = str(_get(signal, "correlation_key", f"{event_uid}:{_get(signal, 'market', '')}") or "")
+        correlation_key = str(
+            _get(signal, "correlation_key", f"{event_uid}:{_get(signal, 'market', '')}") or ""
+        )
 
         if event_uid:
             projected = exposure.event_exposure.get(event_uid, 0.0) + stake
@@ -160,7 +177,9 @@ class RiskEngine:
         # a stale/zero state must not bypass a higher report loss. When state is
         # passed, take max(state.daily_loss, report.loss); otherwise use report loss.
         report_loss = float(_get(report, "loss", 0.0) or 0.0)
-        daily_loss = max(float(exposure.daily_loss), report_loss) if state is not None else report_loss
+        daily_loss = (
+            max(float(exposure.daily_loss), report_loss) if state is not None else report_loss
+        )
         if daily_loss > float(self.limits.max_daily_loss):
             reasons.append("max_daily_loss")
 

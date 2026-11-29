@@ -46,9 +46,7 @@ def _sackmann_player_counts(repo: Repository) -> list[tuple[str, int]]:
     return [(str(name).strip(), int(count)) for name, count in rows]
 
 
-def generate_sackmann_aliases(
-    repo: Repository, limit: int | None = None
-) -> dict[str, list[str]]:
+def generate_sackmann_aliases(repo: Repository, limit: int | None = None) -> dict[str, list[str]]:
     """Build canonical Sackmann name -> sorted alias list."""
     counts = _sackmann_player_counts(repo)
     if limit is not None:
@@ -81,9 +79,7 @@ def write_sackmann_aliases(
             continue
         aliases[canonical] = sorted(set(aliases[canonical]) | set(manual))
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        json.dumps(aliases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    target.write_text(json.dumps(aliases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     # Imported lazily: both modules import this one during startup.
     from betdash.analytics.prediction_links import clear_alias_cache
     from betdash.models.features import clear_sackmann_alias_cache

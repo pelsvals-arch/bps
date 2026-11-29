@@ -3,6 +3,7 @@
 All functions accept already out-of-sample (probability, outcome) pairs.
 The caller is responsible for avoiding training leakage before calling them.
 """
+
 from __future__ import annotations
 
 import math
@@ -38,7 +39,10 @@ def fit_isotonic(pairs: Iterable[Pair]) -> list[tuple[float, float, float]]:
             if left[2] / left[3] <= right[2] / right[3]:
                 break
             merged = [
-                left[0], right[1], left[2] + right[2], left[3] + right[3],
+                left[0],
+                right[1],
+                left[2] + right[2],
+                left[3] + right[3],
             ]
             blocks[-2:] = [merged]
     return [(b[0], b[1], b[2] / b[3]) for b in blocks]
@@ -70,9 +74,7 @@ def _scores(pairs: Sequence[Pair]) -> dict[str, float | None]:
     if not pairs:
         return {"brier": None, "log_loss": None}
     brier = sum((p - a) ** 2 for p, a in pairs) / len(pairs)
-    log_loss = -sum(
-        a * math.log(p) + (1 - a) * math.log(1 - p) for p, a in pairs
-    ) / len(pairs)
+    log_loss = -sum(a * math.log(p) + (1 - a) * math.log(1 - p) for p, a in pairs) / len(pairs)
     return {"brier": brier, "log_loss": log_loss}
 
 
@@ -83,19 +85,21 @@ def calibration_report(pairs: Iterable[Pair], bins: int = 10) -> dict[str, objec
     bin_count = max(1, int(bins))
     for i in range(bin_count):
         lo, hi = i / bin_count, (i + 1) / bin_count
-        bucket = [
-            (p, a) for p, a in data
-            if (lo <= p < hi) or (i == bin_count - 1 and p <= hi)
-        ]
+        bucket = [(p, a) for p, a in data if (lo <= p < hi) or (i == bin_count - 1 and p <= hi)]
         if not bucket:
             continue
         avg_pred = sum(p for p, _ in bucket) / len(bucket)
         avg_actual = sum(a for _, a in bucket) / len(bucket)
-        buckets.append({
-            "bin_lo": lo, "bin_hi": hi, "count": float(len(bucket)),
-            "avg_pred": avg_pred, "avg_actual": avg_actual,
-            "gap": avg_pred - avg_actual,
-        })
+        buckets.append(
+            {
+                "bin_lo": lo,
+                "bin_hi": hi,
+                "count": float(len(bucket)),
+                "avg_pred": avg_pred,
+                "avg_actual": avg_actual,
+                "gap": avg_pred - avg_actual,
+            }
+        )
     return {
         "n": len(data),
         "brier": scores["brier"],
@@ -120,8 +124,7 @@ def fit_blend_alpha(pairs: Iterable[tuple[float, float, int]]) -> float:
     for step in range(0, 11):
         alpha = step / 10.0
         score = sum(
-            (apply_blend(mp, kp, alpha) - int(actual)) ** 2
-            for mp, kp, actual in rows
+            (apply_blend(mp, kp, alpha) - int(actual)) ** 2 for mp, kp, actual in rows
         ) / len(rows)
         if score < best_score:
             best_alpha, best_score = alpha, score
@@ -152,7 +155,8 @@ def market_comparison(rows: Iterable[tuple[float, float, int]]) -> dict[str, flo
         market.append(cleaned[1])
     ms, ks = _scores(model), _scores(market)
     delta = (
-        None if ms["log_loss"] is None or ks["log_loss"] is None
+        None
+        if ms["log_loss"] is None or ks["log_loss"] is None
         else float(ms["log_loss"]) - float(ks["log_loss"])
     )
     return {

@@ -8,7 +8,8 @@ from math import isfinite
 from typing import Any
 
 from betdash.backtest.engine import BacktestReport, PredictionRecord
-from betdash.backtest.metrics import MIN_EDGE_SAMPLES, all as metrics_all
+from betdash.backtest.metrics import MIN_EDGE_SAMPLES
+from betdash.backtest.metrics import all as metrics_all
 
 _QUERY = """
 SELECT po.prediction_id, po.event_uid, po.market, po.outcome, po.model_prob,
@@ -77,13 +78,15 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
             clv = None
         if clv is not None:
             clv_sample_count += 1
-        odds = row["odds_decimal"]
-        priced = odds is not None and isfinite(float(odds))
+        odds_raw = row["odds_decimal"]
+        odds = float(odds_raw) if odds_raw is not None else None
+        priced = odds is not None and isfinite(odds)
+        odds_decimal = odds if priced else None
         record = PredictionRecord(
             event_uid=row["event_uid"],
             market=row["market"],
             outcome=row["outcome"],
-            odds_decimal=float(odds) if priced else None,
+            odds_decimal=odds_decimal,
             model_prob=float(row["model_prob"]),
             observed_at=observed_at,
             event_start_at=event_start_at,
@@ -92,7 +95,7 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
             league=row["league"] or "unknown",
         )
         records.append(record)
-        if priced:
+        if odds_decimal is not None:
             priced_records.append(record)
 
     report = BacktestReport(

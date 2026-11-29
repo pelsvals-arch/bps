@@ -105,9 +105,11 @@ class JsonFamilyAdapter:
                 grouped.setdefault((market, line), {})[outcome] = odds
 
             for (market, line), outcomes in grouped.items():
-                required = {
-                    "p1", "p2"
-                } if market in {"match_winner", "spread", "game_handicap", "set_handicap"} else {"over", "under"}
+                required = (
+                    {"p1", "p2"}
+                    if market in {"match_winner", "spread", "game_handicap", "set_handicap"}
+                    else {"over", "under"}
+                )
                 if not required.issubset(outcomes.keys()):
                     continue
                 for outcome in sorted(required):
@@ -165,9 +167,7 @@ class JsonFamilyAdapter:
 
         return self._health
 
-    def _fetch_from_endpoint(
-        self, client: httpx.Client, endpoint: str
-    ) -> list[RawOdd] | None:
+    def _fetch_from_endpoint(self, client: httpx.Client, endpoint: str) -> list[RawOdd] | None:
         endpoint = endpoint.rstrip("/")
         version = self._packet_versions.get(endpoint, 0)
         try:
@@ -525,7 +525,15 @@ def _merge_delta_payload(base: dict, delta: dict) -> dict:
 
     merged = dict(base)
     for key, value in delta.items():
-        if key in {"events", "customFactors", "sports", "tournamentInfos", "eventBlocks", "eventMiscs", "liveEventInfos"} and isinstance(value, list):
+        if key in {
+            "events",
+            "customFactors",
+            "sports",
+            "tournamentInfos",
+            "eventBlocks",
+            "eventMiscs",
+            "liveEventInfos",
+        } and isinstance(value, list):
             merged[key] = _merge_rows_by_id(base.get(key), value, key=key)
         elif key == "deleted" and isinstance(value, dict):
             merged = _apply_deletions(merged, value)
@@ -545,11 +553,19 @@ def _apply_deletions(payload: dict, deleted: dict) -> dict:
         if table == "customFactors":
             rows = out.get("customFactors")
             if isinstance(rows, list):
-                out["customFactors"] = [r for r in rows if _identifier(_first(r, ("e", "eventId", "event_id", "id"))) not in idset]
+                out["customFactors"] = [
+                    r
+                    for r in rows
+                    if _identifier(_first(r, ("e", "eventId", "event_id", "id"))) not in idset
+                ]
             continue
         rows = out.get(table)
         if isinstance(rows, list):
-            out[table] = [r for r in rows if _identifier(_first(r, ("id", "eventId", "event_id"))) not in idset]
+            out[table] = [
+                r
+                for r in rows
+                if _identifier(_first(r, ("id", "eventId", "event_id"))) not in idset
+            ]
     return out
 
 

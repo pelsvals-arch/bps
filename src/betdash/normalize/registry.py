@@ -116,16 +116,11 @@ _BOOKMARKER_MARKET_LABELS: dict[str, dict[str, str]] = {
     "bettery": {},
 }
 
-_BASE_MARKETS = {
-    normalize_name(label): market for label, market in _BASE_MARKET_LABELS.items()
-}
+_BASE_MARKETS = {normalize_name(label): market for label, market in _BASE_MARKET_LABELS.items()}
 _MARKETS_BY_BOOKMAKER = {
     bookmaker: {
         **_BASE_MARKETS,
-        **{
-            normalize_name(label): market
-            for label, market in labels.items()
-        },
+        **{normalize_name(label): market for label, market in labels.items()},
     }
     for bookmaker, labels in _BOOKMARKER_MARKET_LABELS.items()
 }
@@ -147,8 +142,7 @@ class EntityRegistry:
             for target in _canonical_targets(alias, targets):
                 resolved.setdefault(key, set()).add(target)
         self._aliases: dict[str, tuple[str, ...]] = {
-            key: tuple(sorted(canonical_ids))
-            for key, canonical_ids in resolved.items()
+            key: tuple(sorted(canonical_ids)) for key, canonical_ids in resolved.items()
         }
 
     @classmethod
@@ -174,9 +168,7 @@ def _canonical_targets(alias: str, value: object) -> tuple[str, ...]:
     else:
         raise ValueError(f"alias {alias!r} must map to a string or a list of strings")
 
-    if not targets or not all(
-        isinstance(target, str) and target.strip() for target in targets
-    ):
+    if not targets or not all(isinstance(target, str) and target.strip() for target in targets):
         raise ValueError(f"alias {alias!r} must map to at least one non-empty string")
     return tuple(target.strip() for target in targets)
 
@@ -205,11 +197,7 @@ def normalize_event(raw: RawOdd, registry: EntityRegistry) -> CanonicalEvent:
             ambiguous = True
 
     ids = tuple(participant_ids)
-    fully_resolved = (
-        bool(ids)
-        and resolved_count == len(ids)
-        and len(set(ids)) == len(ids)
-    )
+    fully_resolved = bool(ids) and resolved_count == len(ids) and len(set(ids)) == len(ids)
     if fully_resolved:
         confidence = _RESOLVED_CONFIDENCE
     elif len(ids) >= 2 and not ambiguous and len(set(ids)) == len(ids):

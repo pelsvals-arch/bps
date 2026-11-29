@@ -1,4 +1,5 @@
 """Tennis score parsing for the score-distribution engine."""
+
 from __future__ import annotations
 
 import re
@@ -14,9 +15,7 @@ def tennis_winner_side(score: str, comment: str = "") -> str | None:
     return parsed.winner_side if parsed is not None else None
 
 
-def winner_side_with_source_fallback(
-    score: str, comment: str = "", source: str = ""
-) -> str | None:
+def winner_side_with_source_fallback(score: str, comment: str = "", source: str = "") -> str | None:
     """Parse a winner side, using winner-first source rows when available."""
     side = tennis_winner_side(score, comment)
     if side is not None:
@@ -25,13 +24,21 @@ def winner_side_with_source_fallback(
     if name in {"sackmann", "tennis-data", "tennis_data"}:
         return "left"
     return None
+
+
 _WALKOVER_PATTERNS = tuple(
-    re.compile(pattern, re.IGNORECASE)
-    for pattern in (r"\bwalkover\b", r"\bw\.?\s*/?\s*o\.?\b")
+    re.compile(pattern, re.IGNORECASE) for pattern in (r"\bwalkover\b", r"\bw\.?\s*/?\s*o\.?\b")
 )
 _RETIREMENT_PATTERNS = tuple(
     re.compile(pattern, re.IGNORECASE)
-    for pattern in (r"\bret\b", r"\bretired\b", r"\bretirement\b", r"\babandoned\b", r"\bdefault\b", r"\bdef\b")
+    for pattern in (
+        r"\bret\b",
+        r"\bretired\b",
+        r"\bretirement\b",
+        r"\babandoned\b",
+        r"\bdefault\b",
+        r"\bdef\b",
+    )
 )
 
 

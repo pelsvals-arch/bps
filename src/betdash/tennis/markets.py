@@ -1,4 +1,5 @@
 """Resolve tennis markets from a distribution of set-score atoms."""
+
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
@@ -68,7 +69,13 @@ def _canonical_score(score: TennisScore, participant_side: str) -> TennisScore:
         return score
     if side in {"p2", "right", "2"}:
         swapped = tuple((b, a) for a, b in score.sets)
-        winner = "left" if score.winner_side == "right" else "right" if score.winner_side == "left" else None
+        winner = (
+            "left"
+            if score.winner_side == "right"
+            else "right"
+            if score.winner_side == "left"
+            else None
+        )
         return replace(
             score,
             sets=swapped,

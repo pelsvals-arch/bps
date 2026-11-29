@@ -1,4 +1,5 @@
 """Personal bet journal: records, settles, and reports real money bets."""
+
 from __future__ import annotations
 
 import logging
@@ -23,13 +24,20 @@ class BetJournal:
             row = conn.execute("SELECT amount FROM bankroll WHERE id = 1").fetchone()
         return float(row["amount"]) if row else 0.0
 
-    def _set_bankroll(self, amount: float) -> None:
+    def set_bankroll(self, amount: float) -> None:
+        """Set bankroll to an explicit amount (for initialization/correction)."""
+        if amount < 0:
+            raise ValueError("bankroll must be >= 0")
         with self.repo.connection() as conn:
             conn.execute(
                 "UPDATE bankroll SET amount = ?, updated_at = ? WHERE id = 1",
                 (float(amount), self._now()),
             )
             conn.commit()
+
+    def _set_bankroll(self, amount: float) -> None:
+        # Backward-compatible alias for internal callers.
+        self.set_bankroll(amount)
 
     def open_positions(self) -> list[dict[str, Any]]:
         with self.repo.connection() as conn:
@@ -65,9 +73,7 @@ class BetJournal:
 
         bankroll_before = self.current_bankroll()
         if stake > bankroll_before:
-            raise ValueError(
-                f"stake {stake} exceeds bankroll {bankroll_before}"
-            )
+            raise ValueError(f"stake {stake} exceeds bankroll {bankroll_before}")
         bankroll_after = bankroll_before - stake
 
         bet = {
@@ -97,10 +103,19 @@ class BetJournal:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
                 """,
                 (
-                    bet["bet_id"], bet["prediction_id"], bet["event_uid"], bet["market"],
-                    bet["line"], bet["outcome"], bet["stake"], bet["odds_taken"],
-                    bet["bookmaker"], bet["placed_at"], bet["bankroll_before"],
-                    bet["bankroll_after"], bet["notes"],
+                    bet["bet_id"],
+                    bet["prediction_id"],
+                    bet["event_uid"],
+                    bet["market"],
+                    bet["line"],
+                    bet["outcome"],
+                    bet["stake"],
+                    bet["odds_taken"],
+                    bet["bookmaker"],
+                    bet["placed_at"],
+                    bet["bankroll_before"],
+                    bet["bankroll_after"],
+                    bet["notes"],
                 ),
             )
             conn.commit()
@@ -133,8 +148,13 @@ class BetJournal:
             )
             conn.commit()
         self._set_bankroll(bankroll_after)
-        return {**dict(row), "settled_at": settled_at, "result": 1 if won else 0,
-                "pnl": pnl, "bankroll_after": bankroll_after}
+        return {
+            **dict(row),
+            "settled_at": settled_at,
+            "result": 1 if won else 0,
+            "pnl": pnl,
+            "bankroll_after": bankroll_after,
+        }
 
     def report(self) -> dict[str, Any]:
         with self.repo.connection() as conn:

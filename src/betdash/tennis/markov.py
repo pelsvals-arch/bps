@@ -30,11 +30,11 @@ def game_probability_from_point(point: float) -> float:
     """Probability of holding serve/game given one-point win probability."""
     p = min(max(float(point), 1e-9), 1.0 - 1e-9)
     q = 1.0 - p
-    early = p ** 4 * (1.0 + 4.0 * q + 10.0 * q * q)
+    early = p**4 * (1.0 + 4.0 * q + 10.0 * q * q)
     deuce_denominator = 1.0 - 2.0 * p * q
     if deuce_denominator <= 0:
         return 0.5
-    return early + (20.0 * p ** 5 * q ** 3) / deuce_denominator
+    return early + (20.0 * p**5 * q**3) / deuce_denominator
 
 
 def point_probability_from_hold(hold: float) -> float:
@@ -56,7 +56,9 @@ def _point_prob(p1_hold: float, p2_hold: float, server: int) -> float:
     return 1.0 - p2_hold
 
 
-def _simulate_game(rng: random.Random, p1_hold: float, p2_hold: float, server: int) -> tuple[int, int]:
+def _simulate_game(
+    rng: random.Random, p1_hold: float, p2_hold: float, server: int
+) -> tuple[int, int]:
     a = b = 0
     for _ in range(1000):
         if (a >= 4 or b >= 4) and abs(a - b) >= 2:

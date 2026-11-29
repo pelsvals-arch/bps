@@ -171,10 +171,12 @@ class MarathonAdapter:
                 for market in (event.get("markets") or {}).values():
                     if not isinstance(market, dict):
                         continue
-                    canonical = _JSON_MARKET_MODELS.get(_text(market.get("model") or market.get("modelKey")).upper())
+                    canonical = _JSON_MARKET_MODELS.get(
+                        _text(market.get("model") or market.get("modelKey")).upper()
+                    )
                     if not canonical:
                         continue
-                    sel_rows=[]
+                    sel_rows = []
                     for sel in (market.get("selections") or {}).values():
                         if not isinstance(sel, dict):
                             continue
@@ -185,32 +187,40 @@ class MarathonAdapter:
                         if odds is None:
                             continue
                         line = _selection_line(canonical, sel.get("name"))
-                        sel_rows.append((outcome,line,odds))
+                        sel_rows.append((outcome, line, odds))
                     # Keep complete pairs by line. Handicap sides carry opposite
                     # signed lines; group them by magnitude and store one p1-side line.
-                    if canonical in {"spread","game_handicap","set_handicap","total_points","total_games"}:
+                    if canonical in {
+                        "spread",
+                        "game_handicap",
+                        "set_handicap",
+                        "total_points",
+                        "total_games",
+                    }:
                         handicap = canonical in {"spread", "game_handicap", "set_handicap"}
-                        by_line: dict[float|None,list[tuple[str,float|None,float]]] = {}
-                        for outcome,line,odds in sel_rows:
+                        by_line: dict[float | None, list[tuple[str, float | None, float]]] = {}
+                        for outcome, line, odds in sel_rows:
                             key = abs(line) if handicap and line is not None else line
-                            by_line.setdefault(key,[]).append((outcome,line,odds))
-                        sel_rows=[]
-                        for line,grp in by_line.items():
-                            outcomes={o for o,_,_ in grp}
-                            need={"p1","p2"} if handicap else {"over","under"}
+                            by_line.setdefault(key, []).append((outcome, line, odds))
+                        sel_rows = []
+                        for line, grp in by_line.items():
+                            outcomes = {o for o, _, _ in grp}
+                            need = {"p1", "p2"} if handicap else {"over", "under"}
                             if not need.issubset(outcomes):
                                 continue
-                            p1_lines = [ln for outcome,ln,_ in grp if outcome == "p1" and ln is not None]
+                            p1_lines = [
+                                ln for outcome, ln, _ in grp if outcome == "p1" and ln is not None
+                            ]
                             if handicap and p1_lines:
                                 stored_line = p1_lines[0]
                             elif handicap and grp[0][1] is not None:
                                 stored_line = -grp[0][1]
                             else:
                                 stored_line = line
-                            for outcome,_,odds in grp:
+                            for outcome, _, odds in grp:
                                 if outcome in need:
                                     sel_rows.append((outcome, stored_line, odds))
-                    for outcome,line,odds in sel_rows:
+                    for outcome, line, odds in sel_rows:
                         key = (source_event_id, canonical, outcome, line, odds)
                         if key in seen:
                             continue
@@ -360,7 +370,9 @@ def _extract_prices(node: lxml_html.HtmlElement, event_id: str) -> list[tuple[st
         odds = _parse_odds(sel.get("data-selection-price"))
         if odds is None:
             continue
-        key = _text(sel.get("data-selection-key") or sel.get("data-selection-id") or sel.get("data-key"))
+        key = _text(
+            sel.get("data-selection-key") or sel.get("data-selection-id") or sel.get("data-key")
+        )
         outcome = _outcome_from_key(key, event_id)
         if outcome is None:
             outcome = _outcome_from_text(sel)
@@ -526,8 +538,18 @@ def _json_participants(event: dict[str, Any]) -> tuple[str, ...]:
             ordered.append((order, name))
         if ordered:
             return tuple(name for _, name in sorted(ordered))
-    home = _text(((event.get("homeTeam") or {}).get("members") or [{}])[0].get("name") if isinstance(event.get("homeTeam"), dict) else "")
-    away = _text(((event.get("awayTeam") or {}).get("members") or [{}])[0].get("name") if isinstance(event.get("awayTeam"), dict) else "")
+    home_team_raw = event.get("homeTeam")
+    away_team_raw = event.get("awayTeam")
+    home_team: dict[str, Any] = home_team_raw if isinstance(home_team_raw, dict) else {}
+    away_team: dict[str, Any] = away_team_raw if isinstance(away_team_raw, dict) else {}
+    home_members_raw = home_team.get("members")
+    away_members_raw = away_team.get("members")
+    home_members: list[Any] = home_members_raw if isinstance(home_members_raw, list) else [{}]
+    away_members: list[Any] = away_members_raw if isinstance(away_members_raw, list) else [{}]
+    home_m = home_members[0] if home_members and isinstance(home_members[0], dict) else {}
+    away_m = away_members[0] if away_members and isinstance(away_members[0], dict) else {}
+    home = _text(home_m.get("name"))
+    away = _text(away_m.get("name"))
     if home or away:
         return tuple(x for x in (home, away) if x)
     name = _text(event.get("name"))
@@ -540,8 +562,10 @@ def _json_participants(event: dict[str, Any]) -> tuple[str, ...]:
 
 
 def _json_league(event: dict[str, Any]) -> str:
-    seo = event.get("seo") if isinstance(event.get("seo"), dict) else {}
-    tournament = seo.get("tournament") if isinstance(seo.get("tournament"), dict) else {}
+    seo_raw = event.get("seo")
+    seo: dict[str, Any] = seo_raw if isinstance(seo_raw, dict) else {}
+    tournament_raw = seo.get("tournament")
+    tournament: dict[str, Any] = tournament_raw if isinstance(tournament_raw, dict) else {}
     name = _text(tournament.get("name"))
     if name:
         return name
@@ -556,6 +580,8 @@ def _price_to_decimal(price: Any) -> float | None:
         return _parse_odds(price)
     n = price.get("n")
     d = price.get("d")
+    if n is None or d is None:
+        return None
     try:
         n_f = float(n)
         d_f = float(d)
@@ -567,7 +593,7 @@ def _price_to_decimal(price: Any) -> float | None:
 
 
 def _selection_line(market: str, name: object) -> float | None:
-    if market not in {"spread", "game_handicap", "total_points", "set_handicap",  "total_games"}:
+    if market not in {"spread", "game_handicap", "total_points", "set_handicap", "total_games"}:
         return None
     text = _text(name)
     m = re.search(r"\(([+-]?\d+(?:[.,]\d+)?)\)", text)

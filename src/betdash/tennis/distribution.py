@@ -1,4 +1,5 @@
 """Empirical score distributions for tennis markets."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -98,7 +99,9 @@ def empirical_score_distribution(
     for row in history:
         if not _same_context(row, target) or not _before_target(row, target):
             continue
-        score = parse_tennis_score(str(row.get("score_p1_first") or ""), str(row.get("comment") or ""))
+        score = parse_tennis_score(
+            str(row.get("score_p1_first") or ""), str(row.get("comment") or "")
+        )
         if score is None or not score.sets:
             continue
         if row.get("is_retirement") or score.retirement or score.walkover:

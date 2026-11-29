@@ -35,7 +35,7 @@ class PredictionRecord:
     event_uid: str
     market: str
     outcome: str
-    odds_decimal: float
+    odds_decimal: float | None
     model_prob: float
     observed_at: datetime
     event_start_at: datetime
@@ -75,7 +75,16 @@ def _normalize_dt(value: datetime) -> datetime:
 
 
 class BacktestEngine:
-    def __init__(self, repo: Repository, model: Any, *, train_window: timedelta = timedelta(days=30), test_window: timedelta = timedelta(days=7), embargo: timedelta = timedelta(minutes=5), min_train_samples: int = 1):
+    def __init__(
+        self,
+        repo: Repository,
+        model: Any,
+        *,
+        train_window: timedelta = timedelta(days=30),
+        test_window: timedelta = timedelta(days=7),
+        embargo: timedelta = timedelta(minutes=5),
+        min_train_samples: int = 1,
+    ):
         self.repo = repo
         self.model = model
         self.train_window = train_window
@@ -86,7 +95,9 @@ class BacktestEngine:
     def run(self, start: datetime, end: datetime) -> BacktestReport:
         return self._run(start, end, duplicated=False)
 
-    def run_with_duplicates(self, start: datetime, end: datetime, duplicated: bool) -> BacktestReport:
+    def run_with_duplicates(
+        self, start: datetime, end: datetime, duplicated: bool
+    ) -> BacktestReport:
         # duplicated flag is accepted for interface compatibility; storage dedupe
         # and CLV sampling are always duplicate-safe.
         return self._run(start, end, duplicated=duplicated)
@@ -109,15 +120,20 @@ class BacktestEngine:
             test_start = cursor
             test_end = min(end, cursor + self.test_window)
 
-            train_rows = self._candidate_rows(events, snapshots, results, train_start, train_end, include_actual=True)
+            train_rows = self._candidate_rows(
+                events, snapshots, results, train_start, train_end, include_actual=True
+            )
             train_rows = [
-                r for r in train_rows
+                r
+                for r in train_rows
                 if r["actual"] is not None and r["event_start_at"] <= train_end - self.embargo
             ]
             if len(train_rows) >= self.min_train_samples and hasattr(self.model, "fit"):
                 self.model.fit(train_rows)
 
-            test_rows = self._candidate_rows(events, snapshots, results, test_start, test_end, include_actual=True)
+            test_rows = self._candidate_rows(
+                events, snapshots, results, test_start, test_end, include_actual=True
+            )
             for row in test_rows:
                 model_prob = float(self.model.predict_prob(row))
                 model_prob = min(max(model_prob, 1e-6), 1 - 1e-6)
@@ -156,7 +172,9 @@ class BacktestEngine:
         # Leakage guard required by brief: no prediction may use info at/after event start.
         for p in predictions:
             assert p.observed_at < p.event_start_at
-        return BacktestReport(predictions=predictions, clv_sample_count=clv_sample_count, signals=signals)
+        return BacktestReport(
+            predictions=predictions, clv_sample_count=clv_sample_count, signals=signals
+        )
 
     def _events(self, sport: str) -> dict[str, dict[str, Any]]:
         events = {}
@@ -190,6 +208,9 @@ class BacktestEngine:
             ).fetchall()
         snaps: list[Snapshot] = []
         for row in rows:
+            observed_at = _to_dt(row["observed_at"])
+            if observed_at is None:
+                continue
             snaps.append(
                 Snapshot(
                     event_uid=row["event_uid"],
@@ -197,7 +218,7 @@ class BacktestEngine:
                     market=row["market"],
                     outcome=row["outcome"],
                     odds_decimal=row["odds_decimal"],
-                    observed_at=_to_dt(row["observed_at"]),
+                    observed_at=observed_at,
                     source_event_id=row["source_event_id"] or "",
                     adapter_version=row["adapter_version"],
                     is_live=bool(row["is_live"]),
@@ -213,7 +234,16 @@ class BacktestEngine:
             out[row["event_uid"]] = row
         return out
 
-    def _candidate_rows(self, events: dict[str, dict[str, Any]], snapshots: list[Snapshot], results: dict[str, dict[str, Any]], window_start: datetime, window_end: datetime, *, include_actual: bool) -> list[dict[str, Any]]:
+    def _candidate_rows(
+        self,
+        events: dict[str, dict[str, Any]],
+        snapshots: list[Snapshot],
+        results: dict[str, dict[str, Any]],
+        window_start: datetime,
+        window_end: datetime,
+        *,
+        include_actual: bool,
+    ) -> list[dict[str, Any]]:
         # Group snapshots by event/market/outcome and decision time candidates.
         by_event: dict[str, list[Snapshot]] = {}
         for s in snapshots:
@@ -228,7 +258,9 @@ class BacktestEngine:
                 continue
             start_at = event["start_at"]
             # decision times are observed_at values before start and before embargo
-            decision_times = sorted({s.observed_at for s in event_snaps if s.observed_at < start_at - self.embargo})
+            decision_times = sorted(
+                {s.observed_at for s in event_snaps if s.observed_at < start_at - self.embargo}
+            )
             for observed_at in decision_times:
                 if not (window_start <= observed_at < window_end):
                     continue
@@ -236,12 +268,18 @@ class BacktestEngine:
                 # Consider each outcome present at decision time.
                 outcomes = sorted({s.outcome for s in available if s.observed_at == observed_at})
                 for outcome in outcomes:
-                    market = next(s.market for s in available if s.outcome == outcome and s.observed_at == observed_at)
+                    market = next(
+                        s.market
+                        for s in available
+                        if s.outcome == outcome and s.observed_at == observed_at
+                    )
                     market_snaps = [s for s in available if s.market == market]
                     consensus, coverage = consensus_prob(market_snaps, outcome)
                     if coverage < 2:
                         continue
-                    price = best_price([s for s in market_snaps if s.observed_at == observed_at], outcome)
+                    price = best_price(
+                        [s for s in market_snaps if s.observed_at == observed_at], outcome
+                    )
                     if price is None:
                         continue
                     row = {
@@ -258,7 +296,11 @@ class BacktestEngine:
                         "market_close_at": event.get("market_close_at"),
                         "participant_ids": event.get("participant_ids") or (),
                     }
-                    actual = self._actual_for_row(row, results.get(event_uid)) if include_actual else None
+                    actual = (
+                        self._actual_for_row(row, results.get(event_uid))
+                        if include_actual
+                        else None
+                    )
                     if include_actual and actual is None:
                         continue
                     row["actual"] = actual
@@ -285,10 +327,11 @@ class BacktestEngine:
 
         def _norm_pid(v: str) -> str:
             from betdash.normalize.registry import normalize_name
+
             text = str(v or "")
             for prefix in ("name:", "unresolved:", "ambiguous:", "resolved:"):
                 if text.startswith(prefix):
-                    text = text[len(prefix):]
+                    text = text[len(prefix) :]
                     break
             return normalize_name(text)
 
@@ -317,7 +360,6 @@ class BacktestEngine:
     def winner_side_from_score(score: str) -> str | None:
         """Return 'left' or 'right' winner side from a numeric score string."""
         # Parse full numeric score tokens; supports "101-110", "2:0", "2-1 (6-4,4-6,6-3)".
-        import re
 
         nums = [int(n) for n in re.findall(r"\d+", score)]
         if len(nums) < 2 or len(nums) % 2 != 0:
@@ -327,12 +369,12 @@ class BacktestEngine:
         left_wins = 0
         right_wins = 0
         for i in range(0, len(nums), 2):
-            l, r = nums[i], nums[i + 1]
-            left_total += l
-            right_total += r
-            if l > r:
+            left, right = nums[i], nums[i + 1]
+            left_total += left
+            right_total += right
+            if left > right:
                 left_wins += 1
-            elif r > l:
+            elif right > left:
                 right_wins += 1
         if left_wins == right_wins:
             if left_total == right_total:
@@ -354,7 +396,11 @@ class BacktestEngine:
         market = row["market"]
         outcome = row["outcome"]
         # Use snapshots observed at or before market_close_at, preferring latest at close.
-        close_snaps = [s for s in snapshots if s.event_uid == event_uid and s.market == market and s.observed_at <= close_at]
+        close_snaps = [
+            s
+            for s in snapshots
+            if s.event_uid == event_uid and s.market == market and s.observed_at <= close_at
+        ]
         if not close_snaps:
             return None
         # Require an actual close snapshot at market_close_at for this event/market.

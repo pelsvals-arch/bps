@@ -41,7 +41,7 @@ def _canonical_key(value: Any) -> str:
     text = str(value or "")
     for prefix in _PREFIXES:
         if text.startswith(prefix):
-            text = text[len(prefix):]
+            text = text[len(prefix) :]
             break
     normalized = normalize_name(text)
     return _alias_reverse().get(normalized, normalized)
@@ -82,7 +82,8 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
             day = _day(row["event_date"])
             if day is None:
                 continue
-            pair = tuple(sorted((_canonical_key(row["participant_a"]), _canonical_key(row["participant_b"]))))
+            pair = (_canonical_key(row["participant_a"]), _canonical_key(row["participant_b"]))
+            pair = (min(pair), max(pair))
             by_key.setdefault((pair, day), []).append(str(row["event_uid"]))
         for row in prediction_rows:
             try:
@@ -90,10 +91,11 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
             except (TypeError, ValueError):
                 participants = []
             day = _day(row["start_at"])
-            if len(participants) != 2 or day is None:
+            if not isinstance(participants, list) or len(participants) != 2 or day is None:
                 report["skipped"] += 1
                 continue
-            pair = tuple(sorted((_canonical_key(participants[0]), _canonical_key(participants[1]))))
+            pair = (_canonical_key(participants[0]), _canonical_key(participants[1]))
+            pair = (min(pair), max(pair))
             candidates = by_key.get((pair, day), [])
             if len(candidates) != 1:
                 report["skipped"] += 1

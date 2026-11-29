@@ -1,4 +1,5 @@
 """Shared candidate-signal selection for both BetDash CLI entry points."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -7,9 +8,7 @@ if TYPE_CHECKING:
     from betdash.db.repository import Repository
 
 
-def list_signals(
-    repo: Repository, limit: int = 20, min_edge: float = 0.03
-) -> list[dict[str, Any]]:
+def list_signals(repo: Repository, limit: int = 20, min_edge: float = 0.03) -> list[dict[str, Any]]:
     """Return deduplicated model-vs-market edges, newest market observation first."""
     with repo.connection() as conn:
         rows = conn.execute(

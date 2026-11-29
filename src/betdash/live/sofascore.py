@@ -55,7 +55,9 @@ def _score_state(event: dict[str, Any]) -> dict[str, Any]:
     if set_match:
         current_set = int(set_match.group(1))
     else:
-        extra = 0 if any(word in status.casefold() for word in ("finished", "заверш", "final")) else 1
+        extra = (
+            0 if any(word in status.casefold() for word in ("finished", "заверш", "final")) else 1
+        )
         current_set = max(1, sets_home + sets_away + extra)
     games_home, games_away = periods.get(current_set, (0, 0))
     completed = [
@@ -68,7 +70,10 @@ def _score_state(event: dict[str, Any]) -> dict[str, Any]:
         "score": {
             "sets": {"home": sets_home, "away": sets_away},
             "games": {"home": games_home, "away": games_away},
-            "points": {"home": str(home.get("point") or "0"), "away": str(away.get("point") or "0")},
+            "points": {
+                "home": str(home.get("point") or "0"),
+                "away": str(away.get("point") or "0"),
+            },
             "current_set": current_set,
             "completed_sets": completed,
         },
@@ -77,15 +82,28 @@ def _score_state(event: dict[str, Any]) -> dict[str, Any]:
                 "market": "match_winner",
                 "label": "Победа в матче",
                 "state": f"{sets_home}:{sets_away} по сетам",
-                "leader": "home" if sets_home > sets_away else "away" if sets_away > sets_home else None,
+                "leader": "home"
+                if sets_home > sets_away
+                else "away"
+                if sets_away > sets_home
+                else None,
             },
             {
                 "market": "set_winner",
                 "label": f"Победа в {current_set}-м сете",
                 "state": f"{games_home}:{games_away}",
-                "leader": "home" if games_home > games_away else "away" if games_away > games_home else None,
+                "leader": "home"
+                if games_home > games_away
+                else "away"
+                if games_away > games_home
+                else None,
             },
-            {"market": "total_games", "label": "Тотал игр", "state": f"сыграно {total_games}", "leader": None},
+            {
+                "market": "total_games",
+                "label": "Тотал игр",
+                "state": f"сыграно {total_games}",
+                "leader": None,
+            },
             {
                 "market": "game_handicap",
                 "label": "Фора по играм",
@@ -99,11 +117,11 @@ def _score_state(event: dict[str, Any]) -> dict[str, Any]:
 def _row(event: dict[str, Any]) -> dict[str, Any]:
     event_id = event.get("id")
     start = event.get("startTimestamp")
-    start_at = (
-        datetime.fromtimestamp(int(start), timezone.utc).isoformat()
-        if isinstance(start, (int, float)) or str(start or "").isdigit()
-        else ""
-    )
+    start_at = ""
+    if isinstance(start, (int, float)):
+        start_at = datetime.fromtimestamp(int(start), timezone.utc).isoformat()
+    elif isinstance(start, str) and start.strip().isdigit():
+        start_at = datetime.fromtimestamp(int(start.strip()), timezone.utc).isoformat()
     score_state = _score_state(event)
     return {
         "event_id": event_id,
@@ -188,8 +206,22 @@ def _now_value(now: Any) -> float:
     if now is None:
         return time.monotonic()
     if callable(now):
-        return float(now())
-    return float(now)
+        try:
+            value: Any = now()
+        except Exception:
+            return time.monotonic()
+        if isinstance(value, (int, float, str)):
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return time.monotonic()
+        return time.monotonic()
+    if isinstance(now, (int, float, str)):
+        try:
+            return float(now)
+        except (TypeError, ValueError):
+            return time.monotonic()
+    return time.monotonic()
 
 
 def _cached_rows(rows: list[dict[str, Any]], stale: bool) -> list[dict[str, Any]]:

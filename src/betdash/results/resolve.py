@@ -55,14 +55,15 @@ def resolve_result(
         return None
 
     resolved_ids: set[str] | None = None
-    if registry is not None and hasattr(registry, "resolve"):
+    resolve = getattr(registry, "resolve", None) if registry is not None else None
+    if callable(resolve):
         ids: list[str] = []
         for n in raw_names:
-            candidates = registry.resolve(n)
-            if len(candidates) != 1:
+            candidates = resolve(n)
+            if not isinstance(candidates, (list, tuple)) or len(candidates) != 1:
                 ids = []
                 break
-            ids.append(candidates[0])
+            ids.append(str(candidates[0]))
         if len(ids) == 2:
             resolved_ids = set(ids)
 
@@ -78,7 +79,9 @@ def resolve_result(
             matches.append(event.event_uid)
             continue
         # Fallback: compare normalized result names to canonical-id tail tokens.
-        event_tail_names = {normalize_name(p.split(":", 1)[-1].replace("_", " ")) for p in event.participant_ids}
+        event_tail_names = {
+            normalize_name(p.split(":", 1)[-1].replace("_", " ")) for p in event.participant_ids
+        }
         if event_tail_names == norm_names:
             matches.append(event.event_uid)
     if len(matches) == 1:

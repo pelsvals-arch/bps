@@ -1,4 +1,5 @@
 """Blend empirical and Markov score distributions by OOF log loss."""
+
 from __future__ import annotations
 
 import math
@@ -131,7 +132,9 @@ def fit_blend_weight_from_repository(repo: Any) -> tuple[float, dict[str, float]
     return fit_blend_weight(pairs)
 
 
-def _actual_from_result(result: Mapping[str, Any], event: Any) -> tuple[tuple[int, int], ...] | None:
+def _actual_from_result(
+    result: Mapping[str, Any], event: Any
+) -> tuple[tuple[int, int], ...] | None:
     score = parse_tennis_score(str(result.get("score") or ""))
     if score is None or not score.sets:
         return None

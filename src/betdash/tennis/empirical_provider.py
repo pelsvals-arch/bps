@@ -1,4 +1,5 @@
 """Empirical score distribution provider backed by Sackmann history."""
+
 from __future__ import annotations
 
 import re

@@ -30,10 +30,12 @@ def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
     for outcomes in by_event.values():
         if set(outcomes) != {"p1", "p2"}:
             continue
-        odds = {side: _finite_odds(outcomes[side].get("odds_decimal")) for side in ("p1", "p2")}
-        if any(value is None for value in odds.values()):
+        raw_odds = {side: _finite_odds(outcomes[side].get("odds_decimal")) for side in ("p1", "p2")}
+        if raw_odds["p1"] is None or raw_odds["p2"] is None:
             continue
-        inverse = {side: 1.0 / float(odds[side]) for side in ("p1", "p2")}
+        odds_p1 = float(raw_odds["p1"])
+        odds_p2 = float(raw_odds["p2"])
+        inverse = {"p1": 1.0 / odds_p1, "p2": 1.0 / odds_p2}
         total = inverse["p1"] + inverse["p2"]
         if total <= 0.0:
             continue
@@ -54,9 +56,7 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
     links = link_prediction_results(repo)
     settlement = backfill_prediction_outcomes(repo)
     rows = prediction_outcomes(repo)
-    calibration = calibration_report(
-        [(row["model_prob"], row["actual"]) for row in rows]
-    )
+    calibration = calibration_report([(row["model_prob"], row["actual"]) for row in rows])
     comparison = market_comparison(_market_pairs(rows))
     return {
         "links": links,

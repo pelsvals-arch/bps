@@ -10,6 +10,7 @@ Why max and not last:
     last-at-close would produce a positive bias by construction. Using max
     on both sides makes CLV apples-to-apples.
 """
+
 from __future__ import annotations
 
 import logging
@@ -82,7 +83,11 @@ def refresh_closing_lines(
             continue
         key = (uid, str(row["market"]), row["line"], str(row["outcome"]))
         book_key = (*key, str(row["bookmaker"]))
-        payload = {"odds_closing": odds, "bookmaker": row["bookmaker"], "captured_at": observed.isoformat()}
+        payload = {
+            "odds_closing": odds,
+            "bookmaker": row["bookmaker"],
+            "captured_at": observed.isoformat(),
+        }
         in_primary = observed >= start_at - close_delta
         in_fallback = observed >= start_at - fallback_delta
         if in_primary:
@@ -106,8 +111,10 @@ def refresh_closing_lines(
             INSERT INTO closing_lines(event_uid, market, line, outcome, odds_closing, bookmaker, captured_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            [(uid, market, line, outcome, v["odds_closing"], v["bookmaker"], v["captured_at"])
-             for (uid, market, line, outcome), v in closing.items()],
+            [
+                (uid, market, line, outcome, v["odds_closing"], v["bookmaker"], v["captured_at"])
+                for (uid, market, line, outcome), v in closing.items()
+            ],
         )
         conn.execute("DELETE FROM closing_lines_book")
         conn.executemany(
@@ -115,12 +122,17 @@ def refresh_closing_lines(
             INSERT INTO closing_lines_book(event_uid, market, line, outcome, bookmaker, odds_closing, captured_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            [(uid, market, line, outcome, v["bookmaker"], v["odds_closing"], v["captured_at"])
-             for (uid, market, line, outcome, _book), v in per_book.items()],
+            [
+                (uid, market, line, outcome, v["bookmaker"], v["odds_closing"], v["captured_at"])
+                for (uid, market, line, outcome, _book), v in per_book.items()
+            ],
         )
         conn.commit()
     logger.info(
         "Refreshed %d closing lines (%d primary, %d fallback-only, %d per-book)",
-        len(closing), len(primary), len(closing) - len(primary), len(per_book),
+        len(closing),
+        len(primary),
+        len(closing) - len(primary),
+        len(per_book),
     )
     return len(closing)

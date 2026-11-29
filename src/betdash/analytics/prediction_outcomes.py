@@ -34,9 +34,7 @@ def _outcome(participants: list[str], result: sqlite3.Row) -> str | None:
         source = str(result["source"] or "")
     except (IndexError, KeyError):
         source = ""
-    winner_side = winner_side_with_source_fallback(
-        str(result["score"] or ""), comment, source
-    )
+    winner_side = winner_side_with_source_fallback(str(result["score"] or ""), comment, source)
     if winner_side not in {"left", "right"}:
         return None
     winner_pid = raw_a if winner_side == "left" else raw_b
@@ -121,5 +119,7 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, int]:
 
 def prediction_outcomes(repo: Any) -> list[dict[str, Any]]:
     with repo.connection() as connection:
-        rows = connection.execute("SELECT * FROM prediction_outcomes ORDER BY event_uid, prediction_id").fetchall()
+        rows = connection.execute(
+            "SELECT * FROM prediction_outcomes ORDER BY event_uid, prediction_id"
+        ).fetchall()
     return [dict(row) for row in rows]

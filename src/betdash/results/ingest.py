@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import csv
 import re
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -134,9 +134,11 @@ def _xlsx_rows(path: str | Path) -> list[dict[str, str]]:
                     continue
                 if v is not None:
                     val = v.text or ""
-                else:
+                elif is_elem is not None:
                     texts = [tn.text or "" for tn in is_elem.findall(".//m:t", _XL_NS)]
                     val = "".join(texts)
+                else:
+                    continue
                 if t == "s":
                     try:
                         val = shared[int(val)]
@@ -207,7 +209,11 @@ def _iter_result_files(path: str | Path) -> list[Path]:
 
 
 def ingest_tennis_results_report(
-    path: str | Path, repo: Repository, registry: object | None = None, *, create_missing_events: bool = False
+    path: str | Path,
+    repo: Repository,
+    registry: object | None = None,
+    *,
+    create_missing_events: bool = False,
 ) -> IngestReport:
     """Parse, resolve, and store accepted tennis results. Returns detailed report.
 
@@ -215,17 +221,20 @@ def ingest_tennis_results_report(
     canonical event (sport=tennis, name-based participants) so historical
     results can train Elo/Glicko baseline even when odds snapshots are absent.
     """
-    from datetime import datetime, timezone
-    from betdash.normalize.registry import normalize_name
-    from betdash.normalize.models import CanonicalEvent
     import hashlib
+    from datetime import datetime, timezone
+
+    from betdash.normalize.models import CanonicalEvent
+    from betdash.normalize.registry import normalize_name
 
     report = IngestReport()
     files = _iter_result_files(path)
     report.files = [str(f) for f in files]
     events = repo.events_for_resolution()
     if not events and not create_missing_events:
-        report.errors.append("no_canonical_events: ingest cannot resolve results without canonical events")
+        report.errors.append(
+            "no_canonical_events: ingest cannot resolve results without canonical events"
+        )
         # still parse to give feedback
     for file_path in files:
         try:
@@ -257,12 +266,14 @@ def ingest_tennis_results_report(
                     dt = None
                     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y"):
                         try:
-                            dt = datetime.strptime(str(result.date).strip(), fmt).replace(tzinfo=timezone.utc)
+                            dt = datetime.strptime(str(result.date).strip(), fmt).replace(
+                                tzinfo=timezone.utc
+                            )
                             break
                         except Exception:
                             pass
                     if dt is None:
-                        dt = datetime.fromisoformat(str(result.date).strip().replace("Z","+00:00"))
+                        dt = datetime.fromisoformat(str(result.date).strip().replace("Z", "+00:00"))
                         if dt.tzinfo is None:
                             dt = dt.replace(tzinfo=timezone.utc)
                     p1 = normalize_name(result.participant_a)
@@ -302,4 +313,3 @@ def ingest_tennis_results(
 ) -> int:
     """Parse, resolve, and store accepted tennis results. Returns stored count."""
     return int(ingest_tennis_results_report(path, repo, registry=registry))
-

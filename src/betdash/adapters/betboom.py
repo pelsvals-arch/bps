@@ -63,9 +63,7 @@ class BetBoomAdapter:
         seen: set[tuple[str, str, float]] = set()
 
         for event in _iter_events(payload):
-            source_event_id = _identifier(
-                _first(event, ("id", "eventId", "event_id", "ID", "Id"))
-            )
+            source_event_id = _identifier(_first(event, ("id", "eventId", "event_id", "ID", "Id")))
             if not source_event_id:
                 continue
 
@@ -106,7 +104,9 @@ class BetBoomAdapter:
         client = self._client or httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True)
         owns_client = self._client is None
         try:
-            host = self.settings.bookmaker_hosts.get(self.bookmaker, "https://betboom.ru").rstrip("/")
+            host = self.settings.bookmaker_hosts.get(self.bookmaker, "https://betboom.ru").rstrip(
+                "/"
+            )
             path = self.settings.betboom_line_path
             if not path.startswith("/"):
                 path = "/" + path
@@ -187,7 +187,9 @@ def _iter_events(payload: object) -> list[dict]:
 
 
 def _looks_like_event(value: dict) -> bool:
-    return any(k in value for k in ("markets", "outcomes", "sportName", "sportId", "team1", "team2"))
+    return any(
+        k in value for k in ("markets", "outcomes", "sportName", "sportId", "team1", "team2")
+    )
 
 
 def _is_error_envelope(payload: dict) -> bool:
@@ -198,7 +200,9 @@ def _is_error_envelope(payload: dict) -> bool:
     status = str(payload.get("status", "")).upper()
     err = payload.get("error")
     has_error_code = isinstance(code, int) and code >= 400
-    has_error_status = status in {"NOT_FOUND", "ERROR", "FORBIDDEN", "UNAUTHORIZED"} or "NOT_FOUND" in status
+    has_error_status = (
+        status in {"NOT_FOUND", "ERROR", "FORBIDDEN", "UNAUTHORIZED"} or "NOT_FOUND" in status
+    )
     has_error_obj = isinstance(err, dict) and bool(err.get("message") or err.get("code"))
     # Positive line containers mean it's a real line payload even if odd fields exist.
     if _has_line_markers(payload):
@@ -235,7 +239,14 @@ def _event_sport(event: dict) -> object:
 
 
 def _event_league(event: dict) -> str:
-    for key in ("tournamentName", "tournament_name", "league", "leagueName", "competition", "categoryName"):
+    for key in (
+        "tournamentName",
+        "tournament_name",
+        "league",
+        "leagueName",
+        "competition",
+        "categoryName",
+    ):
         value = event.get(key)
         if isinstance(value, dict):
             text = _text(_first(value, ("name", "title", "caption")))
