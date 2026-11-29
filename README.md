@@ -44,8 +44,11 @@ Python 3.12+ is supported (`>=3.12,<3.15`); 3.12 and 3.14 are CI-tested.
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest -q
+.venv/bin/pre-commit install
+make test  # or: PYTHONPATH=src .venv/bin/python -m pytest -q
 ```
+
+Useful commands: `make lint`, `make format`, `make typecheck`, `make audit`, `make doctor`, `make check`, `make run-tray`.
 
 ## Running the dashboard
 
@@ -94,6 +97,14 @@ PYTHONPATH=src .venv/bin/python -m streamlit run src/betdash/app/dashboard_page.
 ```
 
 CLI entrypoints are unified: `betdash.app.__main__` and `betdash.cli` delegate to the same canonical command implementation in `betdash.app.cli`.
+
+Create a consistent SQLite backup:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m betdash.app backup
+# or to explicit path:
+PYTHONPATH=src .venv/bin/python -m betdash.app backup /tmp/betdash-backup.sqlite
+```
 
 Tray menu: Start/Stop dashboard, Open in browser, Show status, Quit tray (stops dashboard). Dashboard subprocess is controlled by tray; workers (collector + trainer) live inside dashboard process to avoid duplicates.
 

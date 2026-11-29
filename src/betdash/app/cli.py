@@ -129,6 +129,18 @@ def service_status_cmd() -> None:
     typer.echo(json.dumps(service_status(), default=str))
 
 
+@app.command("backup")
+def backup_cmd(
+    output: Optional[str] = typer.Argument(None, help="Backup file path. Defaults to data/backups/<db>-<ts>.sqlite"),
+) -> None:
+    """Create a consistent SQLite backup (non-destructive)."""
+    from betdash.db.backup import backup_sqlite
+
+    settings = Settings()
+    res = backup_sqlite(settings.db_path, output)
+    typer.echo(json.dumps(res, default=str, indent=2))
+
+
 @app.command("refresh-closing")
 def refresh_closing_cmd() -> None:
     n = refresh_closing_lines(_repo())
@@ -202,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install-service", action="store_true")
     parser.add_argument("--remove-service", action="store_true")
     parser.add_argument("--service-status", action="store_true")
+    parser.add_argument("--backup", nargs="?", const="__default__", default=None)
     parser.add_argument("--no-start-now", action="store_true")
     parser.add_argument("--no-enable-now", action="store_true")
     parser.add_argument("--no-autostart-dashboard", action="store_true")
@@ -235,6 +248,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.service_status:
         service_status_cmd()
+        return 0
+    if args.backup is not None:
+        backup_cmd(None if args.backup == "__default__" else args.backup)
         return 0
     if args.ingest_tennis:
         from betdash.results.ingest import ingest_tennis_results_report

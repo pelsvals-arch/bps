@@ -13,3 +13,9 @@ betdash-project-code-for-review.txt
 src/*.egg-info/
 .firecrawl/
 /pre-1.0.bundle
+
+# local env / coverage
+.env
+coverage.xml
+htmlcov/
+.coverage
