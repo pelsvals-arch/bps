@@ -335,11 +335,16 @@ class StreamlitRuntime:
         names = [part.strip() for part in label.split("—") if part.strip()]
         side = 0 if outcome in {"p1", "p1_over", "p1_under"} else 1 if outcome in {"p2", "p2_over", "p2_under"} else -1
         player = names[side] if 0 <= side < len(names) else label
-        market_key = str(market)
-        line_text = f"{line:g}" if line is not None else ""
+        market_key = canonical_tennis_market(str(market))
+        shown_line = -line if (line is not None and side == 1 and market_key in {"game_handicap", "set_handicap"}) else line
+        if shown_line is None:
+            line_text = ""
+        elif shown_line >= 0 and side == 1 and market_key in {"game_handicap", "set_handicap"}:
+            line_text = f"+{shown_line:g}"
+        else:
+            line_text = f"{shown_line:g}"
         totals = {
             "total_games": "Тотал игр",
-            "total_points": "Тотал очков",
             "total_sets": "Тотал сетов",
             "set_total": "Тотал сетов",
         }
@@ -348,7 +353,7 @@ class StreamlitRuntime:
             return f"{totals[market_key]} {direction} {line_text}".strip()
         if market_key == "match_winner":
             return f"Победа {player}".strip()
-        if market_key in {"spread", "game_handicap", "set_handicap"}:
+        if market_key in {"game_handicap", "set_handicap"}:
             prefix = "Фора по сетам" if market_key == "set_handicap" else "Фора"
             return f"{prefix} {player} {line_text}".strip()
         return f"{market_key} {line_text} {outcome}".strip()

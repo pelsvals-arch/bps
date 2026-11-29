@@ -71,6 +71,8 @@ def test_offer_label_describes_concrete_bookmaker_offer():
     assert dashboard.StreamlitRuntime._offer_label(event, "match_winner", None, "p1") == "Победа Иван Иванов"
     assert dashboard.StreamlitRuntime._offer_label(event, "total_games", 22.5, "over") == "Тотал игр больше 22.5"
     assert dashboard.StreamlitRuntime._offer_label(event, "game_handicap", -2.5, "p1") == "Фора Иван Иванов -2.5"
+    assert dashboard.StreamlitRuntime._offer_label(event, "total_points", 22.5, "over") == "Тотал игр больше 22.5"
+    assert dashboard.StreamlitRuntime._offer_label(event, "game_handicap", -2.5, "p2") == "Фора Пётр Петров +2.5"
     assert dashboard.StreamlitRuntime._offer_label(event, "future_market", 1.5, "side") == "future_market 1.5 side"
 
 
