@@ -51,23 +51,26 @@ def _create_legacy_database(path) -> None:
 
 def test_prediction_provenance_roundtrip(tmp_path):
     repo = Repository(str(tmp_path / "p.sqlite"))
-    assert repo.save_predictions(
-        [
-            {
-                "model_run_id": "r1",
-                "event_uid": "e1",
-                "market": "match_winner",
-                "outcome": "p1",
-                "model_prob": 0.58,
-                "raw_model_prob": 0.62,
-                "market_prob": 0.56,
-                "market_coverage": 2,
-                "market_observed_at": "2026-01-01T10:00:00+00:00",
-                "odds_decimal": 2.0,
-                "observed_at": "2026-01-01T11:00:00+00:00",
-            }
-        ]
-    ) == 1
+    assert (
+        repo.save_predictions(
+            [
+                {
+                    "model_run_id": "r1",
+                    "event_uid": "e1",
+                    "market": "match_winner",
+                    "outcome": "p1",
+                    "model_prob": 0.58,
+                    "raw_model_prob": 0.62,
+                    "market_prob": 0.56,
+                    "market_coverage": 2,
+                    "market_observed_at": "2026-01-01T10:00:00+00:00",
+                    "odds_decimal": 2.0,
+                    "observed_at": "2026-01-01T11:00:00+00:00",
+                }
+            ]
+        )
+        == 1
+    )
     with repo.connection() as conn:
         row = conn.execute(
             "SELECT raw_model_prob, market_prob, market_coverage, market_observed_at "

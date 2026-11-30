@@ -44,7 +44,10 @@ from betdash.app.dashboard_helpers import (  # noqa: E402,F401
     snapshot_state_badges as snapshot_state_badges,
 )
 from betdash.app.dashboard_helpers import tennis_only as tennis_only  # noqa: E402,F401
-from betdash.tennis.evaluation import segment_calibration_report  # noqa: E402
+from betdash.tennis.evaluation import (  # noqa: E402
+    line_market_report,
+    segment_calibration_report,
+)
 
 
 def _utcnow() -> datetime:
@@ -654,6 +657,8 @@ class StreamlitRuntime:
                 evaluation_pairs.append(
                     {
                         "league": getattr(pred, "league", "unknown"),
+                        "market": getattr(pred, "market", "match_winner"),
+                        "line": getattr(pred, "line", None),
                         "distribution": {"p1": float(getattr(pred, "model_prob", 0.5))},
                         "actual": int(getattr(pred, "actual", 0)),
                         "observed_at": getattr(pred, "observed_at", None).isoformat()
@@ -1339,6 +1344,34 @@ class StreamlitRuntime:
                 for name, values in segments.items()
             ]
             st.subheader("Калибровка по сегментам")
+            st.dataframe(pd.DataFrame(rows), width="stretch")
+
+        try:
+            line_markets = line_market_report(
+                diag.get("evaluation_pairs", []),
+                data_version=m.get("data_version"),
+                model_version=m.get("model_version"),
+            )
+        except Exception:
+            logger.debug("dashboard: line market report failed", exc_info=True)
+            line_markets = {}
+        if line_markets:
+            rows = []
+            for name, values in line_markets.items():
+                row: dict[str, Any] = {"market:line": name}
+                for key in (
+                    "denominator",
+                    "result_brier",
+                    "result_log_loss",
+                    "market_brier",
+                    "delta_log_loss",
+                    "data_version",
+                    "model_version",
+                ):
+                    value = values.get(key)
+                    row[key] = value if value is not None else "n/a"
+                rows.append(row)
+            st.subheader("Качество линий (по рынку и линии)")
             st.dataframe(pd.DataFrame(rows), width="stretch")
 
         if m.get("edge_warning"):

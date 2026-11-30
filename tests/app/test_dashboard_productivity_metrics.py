@@ -84,9 +84,25 @@ def test_model_diagnostics_render_holdout_and_segments(monkeypatch):
             "ATP": {"denominator": 1, "result_brier": 0.16, "result_log_loss": 0.51}
         },
     )
+    monkeypatch.setattr(
+        dashboard,
+        "line_market_report",
+        lambda pairs, **kwargs: {
+            "total_games:22.5": {
+                "denominator": 2,
+                "result_brier": 0.2,
+                "result_log_loss": 0.5,
+                "market_brier": 0.25,
+                "delta_log_loss": 0.1,
+                "data_version": "data-1",
+                "model_version": "model-1",
+            }
+        },
+    )
     st = _St()
 
     rt._render_model_diagnostics(st, object())
 
     assert any("holdout" in label.lower() for label in st.labels)
     assert any("ATP" in str(df.to_dict()) for df in st.dataframes)
+    assert any("total_games:22.5" in str(df.to_dict()) for df in st.dataframes)

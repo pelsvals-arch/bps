@@ -117,3 +117,43 @@ def segment_calibration_report(
         )
         report[segment] = metrics
     return report
+
+
+def line_market_report(
+    pairs: Sequence[EvaluationPair],
+    data_version: str | None = None,
+    model_version: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Report model quality per market and line with an explicit denominator."""
+    grouped: dict[str, list[EvaluationPair]] = {}
+    for pair in pairs:
+        key = f"{pair.get('market', 'match_winner')}:{pair.get('line')}"
+        grouped.setdefault(key, []).append(pair)
+
+    report: dict[str, dict[str, Any]] = {}
+    for key, group in grouped.items():
+        metrics = evaluation_report(group)
+        market_briers: list[float] = []
+        market_losses: list[float] = []
+        for pair in group:
+            market_p = _finite_float(pair.get("market_probability"))
+            actual_value = _finite_float(pair.get("actual"))
+            if market_p is None or actual_value is None:
+                continue
+            actual = 1 if actual_value >= 0.5 else 0
+            clamped = _clamp(market_p)
+            market_briers.append((clamped - actual) ** 2)
+            market_losses.append(_log_loss(clamped, actual))
+        market_brier = sum(market_briers) / len(market_briers) if market_briers else None
+        market_ll = sum(market_losses) / len(market_losses) if market_losses else None
+        model_ll = metrics.get("result_log_loss")
+        delta = market_ll - model_ll if market_ll is not None and model_ll is not None else None
+        metrics.update(
+            denominator=len(group),
+            market_brier=market_brier,
+            delta_log_loss=delta,
+            data_version=data_version,
+            model_version=model_version,
+        )
+        report[key] = metrics
+    return report
