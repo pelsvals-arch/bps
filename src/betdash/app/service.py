@@ -73,6 +73,7 @@ def render_worker_unit() -> str:
     src = root / "src"
     py = _python_exec()
     log_dir = logs_dir()
+    db_path = os.environ.get("DB_PATH", str(root / "data/betdash.sqlite"))
     return f"""[Unit]
 Description=BetDash background worker (collector + trainer)
 After=network-online.target
@@ -82,6 +83,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory={root}
 Environment="PYTHONPATH={src}"
+Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
 ExecStart="{py}" -m betdash.app --worker
 Restart=always

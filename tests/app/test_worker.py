@@ -46,9 +46,7 @@ def test_worker_starts_and_stops_owned_components():
     collector = FakeCollector()
     trainer = FakeTrainer()
     scheduler = FakeScheduler()
-    worker = worker_module.Worker(
-        Settings(), object(), collector, trainer, scheduler
-    )
+    worker = worker_module.Worker(Settings(), object(), collector, trainer, scheduler)
     worker.start()
     worker.stop()
     assert collector.calls == ["start", "stop"]
