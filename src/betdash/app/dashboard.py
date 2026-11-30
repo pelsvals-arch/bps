@@ -39,7 +39,9 @@ from betdash.app.dashboard_helpers import (  # noqa: E402,F401
     _distribution_time_key as _distribution_time_key,
 )
 from betdash.app.dashboard_helpers import score_market_rows as score_market_rows  # noqa: E402,F401
-from betdash.app.dashboard_helpers import snapshot_state_badges as snapshot_state_badges  # noqa: E402,F401
+from betdash.app.dashboard_helpers import (  # noqa: E402,F401
+    snapshot_state_badges as snapshot_state_badges,
+)
 from betdash.app.dashboard_helpers import tennis_only as tennis_only  # noqa: E402,F401
 
 

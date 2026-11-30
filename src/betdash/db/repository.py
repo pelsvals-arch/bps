@@ -559,9 +559,7 @@ class Repository:
             ("run_id", "TEXT"),
         ):
             if name not in cols:
-                connection.execute(
-                    f"ALTER TABLE odds_snapshots ADD COLUMN {name} {column_type}"
-                )
+                connection.execute(f"ALTER TABLE odds_snapshots ADD COLUMN {name} {column_type}")
 
     def save_snapshots(self, rows: list[Snapshot]) -> int:
         """Insert snapshots, skipping keys that already exist.

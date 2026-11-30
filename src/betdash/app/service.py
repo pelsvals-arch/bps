@@ -49,7 +49,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory={root}
-Environment=PYTHONPATH={src}
+Environment="PYTHONPATH={src}"
 Environment=PYTHONUNBUFFERED=1
 ExecStart="{py}" -m streamlit run "{dashboard_page}" --server.headless true --server.address 127.0.0.1 --server.port 8501
 Restart=always

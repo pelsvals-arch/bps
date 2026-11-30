@@ -151,9 +151,7 @@ class Collector:
 
             payload_hash = self._payload_hash(raw_odds)
             try:
-                normalized, canonicals, stats = self._normalize_fetched(
-                    adapter, raw_odds, run_id
-                )
+                normalized, canonicals, stats = self._normalize_fetched(adapter, raw_odds, run_id)
             except Exception as exc:
                 logger.exception("Adapter %s normalization failed", bookmaker)
                 self._mark_degraded(

@@ -20,11 +20,7 @@ def replay_report(
     ids = {int(row["id"]) for row in rows}
     id_to_payload = {int(row["id"]): row["payload_hash"] for row in rows}
     corrections = [row for row in rows if row["supersedes"] is not None]
-    unmatched = [
-        int(row["id"])
-        for row in corrections
-        if int(row["supersedes"]) not in ids
-    ]
+    unmatched = [int(row["id"]) for row in corrections if int(row["supersedes"]) not in ids]
     conflicts = [
         int(row["id"])
         for row in corrections

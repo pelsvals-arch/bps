@@ -32,10 +32,7 @@ def test_walk_forward_windows_respect_embargo():
 
 
 def test_walk_forward_windows_skips_empty_train_folds():
-    rows = [
-        {"event_start_at": T + timedelta(minutes=minute), "y": minute}
-        for minute in range(3)
-    ]
+    rows = [{"event_start_at": T + timedelta(minutes=minute), "y": minute} for minute in range(3)]
     windows = list(
         trainer_helpers.walk_forward_windows(
             rows,
