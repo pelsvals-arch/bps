@@ -12,6 +12,7 @@ import gzip
 import logging
 import math
 import struct
+import time
 from datetime import datetime, timezone
 
 from betdash.config import Settings
@@ -42,6 +43,7 @@ class WinlineAdapter:
             error_count=0,
             adapter_version=ADAPTER_VERSION,
         )
+        self.snapshot_generation = 0
 
     def parse_frame(self, data: bytes) -> list[RawOdd]:
         """Decode one binary Winline frame into canonical match-winner quotes.
@@ -116,52 +118,66 @@ class WinlineAdapter:
     def fetch_snapshot(self) -> list[RawOdd]:
         """Connect to the public feed, read frames, and return parsed quotes.
 
-        Network/protocol failures degrade health and return an empty list rather
-        than raising into the collector.
+        A single bounded retry reconnects from scratch: each fresh connection is
+        an authoritative snapshot, so no delta replay is attempted. Failures
+        degrade health and return an empty list rather than raising into the
+        collector.
         """
 
-        client = None
-        try:
-            host = self.settings.bookmaker_hosts.get(self.bookmaker, "https://winline.ru")
-            ws_url = _ws_url(host)
-            client = _connect_ws(ws_url, open_timeout=10, close_timeout=5, max_size=2**20)
-            for msg in INIT_MESSAGES:
-                client.send(msg)
-            rows: list[RawOdd] = []
-            seen: set[tuple[str, str, float, bool]] = set()
-            received_data = False
-            # Read a bounded number of frames; callers control polling cadence.
-            for _ in range(32):
-                try:
-                    message = client.recv(timeout=10)
-                except TimeoutError:
-                    break
-                if not isinstance(message, (bytes, bytearray)):
-                    continue
-                parsed = self.parse_frame(bytes(message))
-                if parsed:
-                    received_data = True
-                for row in parsed:
-                    key = (row.source_event_id, row.outcome, row.odds_decimal, row.is_live)
-                    if key in seen:
+        for attempt in range(2):
+            client = None
+            try:
+                host = self.settings.bookmaker_hosts.get(self.bookmaker, "https://winline.ru")
+                ws_url = _ws_url(host)
+                client = _connect_ws(ws_url, open_timeout=10, close_timeout=5, max_size=2**20)
+                for msg in INIT_MESSAGES:
+                    client.send(msg)
+                rows: list[RawOdd] = []
+                seen: set[tuple[str, str, float, bool]] = set()
+                received_data = False
+                # Read a bounded number of frames; callers control polling cadence.
+                for _ in range(32):
+                    try:
+                        message = client.recv(timeout=10)
+                    except TimeoutError:
+                        break
+                    if not isinstance(message, (bytes, bytearray)):
                         continue
-                    seen.add(key)
-                    rows.append(row)
-            if not received_data:
+                    parsed = self.parse_frame(bytes(message))
+                    if parsed:
+                        received_data = True
+                    for row in parsed:
+                        key = (row.source_event_id, row.outcome, row.odds_decimal, row.is_live)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        rows.append(row)
+                if not received_data:
+                    # A clean run with no market frames is a degraded snapshot,
+                    # not a broken connection: retrying would only send the init
+                    # sequence twice without adding information.
+                    self._mark_failure()
+                    return []
+                self._mark_success()
+                self.snapshot_generation += 1
+                return rows
+            except Exception:
+                logger.warning("winline: fetch_snapshot failed", exc_info=True)
+                delay = min(5.0, reconnect_delay(self._health.error_count))
+                logger.info("winline: retry %d/1 in %.1fs", attempt + 1, delay)
+                if attempt == 0:
+                    time.sleep(delay)
+                    continue
+                # One failed poll counts once, even though it makes two attempts.
                 self._mark_failure()
                 return []
-            self._mark_success()
-            return rows
-        except Exception:
-            logger.warning("winline: fetch_snapshot failed", exc_info=True)
-            self._mark_failure()
-            return []
-        finally:
-            if client is not None:
-                try:
-                    client.close()
-                except Exception:
-                    logger.debug("winline: failed to close ws client", exc_info=True)
+            finally:
+                if client is not None:
+                    try:
+                        client.close()
+                    except Exception:
+                        logger.debug("winline: failed to close ws client", exc_info=True)
+        return []
 
     def health(self) -> AdapterHealth:
         return self._health
@@ -183,6 +199,12 @@ class WinlineAdapter:
             error_count=self._health.error_count + 1,
             adapter_version=ADAPTER_VERSION,
         )
+
+
+def reconnect_delay(error_count: int, base: float = 1.0, cap: float = 60.0) -> float:
+    """Exponential backoff used before the single Winline reconnect attempt."""
+
+    return min(cap, base * 2 ** max(0, error_count - 1))
 
 
 def _connect_ws(url: str, **kwargs):
