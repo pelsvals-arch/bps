@@ -283,6 +283,29 @@ class Repository:
         except OSError:
             return None
 
+    def model_runs(self, limit: int = 1) -> list[dict[str, Any]]:
+        """Recent model runs with decoded metrics; read-only, never mutates DB."""
+        with self.connection(ensure_schema=False, read_only=True) as connection:
+            rows = connection.execute(
+                "SELECT run_id, created_at, metrics_json FROM model_runs "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (max(0, int(limit)),),
+            ).fetchall()
+        runs: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                metrics = json.loads(row["metrics_json"] or "{}")
+            except (TypeError, ValueError):
+                metrics = {}
+            runs.append(
+                {
+                    "run_id": row["run_id"],
+                    "created_at": row["created_at"],
+                    "metrics": metrics if isinstance(metrics, dict) else {},
+                }
+            )
+        return runs
+
     def status(self) -> dict[str, Any]:
         """Read-only status snapshot. Never creates or mutates DB files."""
         path = Path(self.path)

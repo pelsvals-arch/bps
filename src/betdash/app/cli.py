@@ -43,6 +43,31 @@ def check_cmd() -> None:
     typer.echo(json.dumps(status, default=str))
 
 
+@app.command("benchmark-backends")
+def benchmark_backends(limit: int = 1) -> None:
+    """Print the latest backend comparison JSON without mutating the DB."""
+    settings = Settings()
+    runs = Repository(settings.db_path, init=False).model_runs(limit=limit)
+    if not runs:
+        typer.echo(json.dumps({"backend_comparison": {}}, default=str))
+        return
+    run = runs[0]
+    metrics = run.get("metrics")
+    if metrics is None:
+        try:
+            metrics = json.loads(run.get("metrics_json") or "{}")
+        except (TypeError, ValueError):
+            metrics = {}
+    if not isinstance(metrics, dict):
+        metrics = {}
+    payload = {
+        "run_id": run.get("run_id"),
+        "created_at": run.get("created_at"),
+        "backend_comparison": metrics.get("backend_comparison", {}),
+    }
+    typer.echo(json.dumps(payload, default=str))
+
+
 @app.command("doctor")
 def doctor_cmd() -> None:
     """Run non-mutating diagnostics: check + import/config smoke."""
