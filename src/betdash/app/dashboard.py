@@ -1059,10 +1059,11 @@ class StreamlitRuntime:
 
             pdf = pd.DataFrame(preds)
             if {"event_uid", "market", "model_prob_%"}.issubset(pdf.columns):
+                start_series = pdf["event_start_at"] if "event_start_at" in pdf.columns else pd.Series(dtype=object)
                 pdf["event_start_at_dt"] = pd.to_datetime(
-                    pdf.get("event_start_at"),
+                    start_series,
                     utc=True,
-                    errors="coerce",  # type: ignore[arg-type]
+                    errors="coerce",
                 )
                 now = pd.Timestamp(datetime.now(timezone.utc))
                 minutes = (pdf["event_start_at_dt"] - now).dt.total_seconds() / 60  # type: ignore[operator]
