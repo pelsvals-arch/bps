@@ -32,6 +32,7 @@ from betdash.tennis.markets import canonical_tennis_market  # noqa: E402
 TENNIS_ONLY_SPORT = "tennis"
 
 
+from betdash.analytics.edge import prediction_edge_lookup  # noqa: E402
 from betdash.app.dashboard_helpers import (  # noqa: E402
     SCORE_MARKET_MAX_AGE_HOURS as SCORE_MARKET_MAX_AGE_HOURS,
 )
@@ -319,6 +320,12 @@ class StreamlitRuntime:
             logger.debug("dashboard: failed to import consensus_prob", exc_info=True)
             consensus_prob = None  # type: ignore[assignment]
 
+        try:
+            edge_lookup = prediction_edge_lookup(repo)
+        except Exception:
+            logger.debug("dashboard: prediction edge lookup failed", exc_info=True)
+            edge_lookup = {}
+
         events = tennis_only(repo.events_for_resolution())
         labels = self._event_labels(events)
         feed: list[dict[str, Any]] = []
@@ -356,6 +363,7 @@ class StreamlitRuntime:
                             logger.debug("dashboard: consensus_prob failed", exc_info=True)
                             c_prob, coverage = (0.0, 0)
                     edge = (best * c_prob - 1.0) if (best is not None and c_prob > 0) else None
+                    edge_result = edge_lookup.get((event.event_uid, str(market), line, outcome))
                     outcomes_data.append(
                         {
                             "outcome": outcome,
@@ -364,6 +372,10 @@ class StreamlitRuntime:
                             "best_odds": best,
                             "best_bookmaker": best_bk,
                             "edge": edge,
+                            "model_prob": edge_result.model_prob if edge_result else None,
+                            "model_edge": edge_result.model_edge if edge_result else None,
+                            "edge_status": edge_result.status if edge_result else "no_model",
+                            "freshness_sec": edge_result.freshness_sec if edge_result else None,
                         }
                     )
                 market_margin = (
@@ -459,6 +471,12 @@ class StreamlitRuntime:
                         "edge_%": round(pick["edge"] * 100, 2)
                         if pick["edge"] is not None
                         else None,
+                        "model_prob": pick.get("model_prob"),
+                        "model_edge_%": round(pick["model_edge"] * 100, 2)
+                        if pick.get("model_edge") is not None
+                        else None,
+                        "edge_status": pick.get("edge_status", "no_model"),
+                        "model_freshness_sec": pick.get("freshness_sec"),
                         "market_margin_%": round(market_margin * 100, 2)
                         if market_margin is not None
                         else None,

@@ -1,5 +1,7 @@
 import json
+from datetime import datetime, timezone
 
+import pytest
 from typer.testing import CliRunner
 
 from betdash.app.__main__ import app as app_module_app
@@ -89,3 +91,42 @@ def test_both_cli_entry_points_return_the_same_signals(tmp_path, monkeypatch):
     expected = list_signals(Repository(db_path))
     assert json.loads(from_module.output) == expected
     assert json.loads(from_console.output) == expected
+
+
+def _repo_with_provenance(tmp_path):
+    repo = Repository(str(tmp_path / "edge.sqlite"))
+    now = datetime.now(timezone.utc).isoformat()
+    with repo.connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO predictions (
+                prediction_id, model_run_id, event_uid, market, outcome,
+                model_prob, odds_decimal, observed_at, created_at,
+                raw_model_prob, market_prob, market_coverage, market_observed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "edge-1",
+                "r1",
+                "e-edge",
+                "match_winner",
+                "p1",
+                0.58,
+                2.0,
+                now,
+                now,
+                0.62,
+                0.56,
+                2,
+                now,
+            ),
+        )
+    return repo
+
+
+def test_signals_use_raw_model_probability(tmp_path):
+    signals = list_signals(_repo_with_provenance(tmp_path))
+
+    assert signals[0]["edge_pct"] == pytest.approx(6.0)
+    assert signals[0]["edge_status"] == "ok"
+    assert signals[0]["market_prob"] == pytest.approx(0.56)

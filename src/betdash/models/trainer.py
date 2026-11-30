@@ -1018,6 +1018,7 @@ class Trainer:
                 key = (market, abs(line) if handicap and line is not None else line)
                 grouped.setdefault(key, []).append((snap, line))
             by_market: dict[tuple[str, float | None], dict[str, tuple[float, str | None]]] = {}
+            market_snaps_by_key: dict[tuple[str, float | None], list[Any]] = {}
             for (market, _), entries in grouped.items():
                 handicap = market in {"game_handicap", "set_handicap", "set_game_handicap"}
                 lines = [line for _, line in entries if line is not None]
@@ -1038,12 +1039,24 @@ class Trainer:
                     if cur is None or snap.odds_decimal > cur[0]:
                         slot[snap.outcome] = (snap.odds_decimal, snap.bookmaker)
                 by_market[(market, line)] = slot
+                market_snaps_by_key[(market, line)] = [snap for snap, _ in entries]
             urgency = 1.0 / (1.0 + max(seconds_to_start, 0) / 3600)
             tennis_bonus = 0.2 if sport == "tennis" else 0.0
             by_market.setdefault(("match_winner", None), by_market.get(("match_winner", None), {}))
             for (market, line), outcomes in by_market.items():
                 if market in LINE_MARKETS and line is None:
                     continue
+                raw_probs = self._market_probs(
+                    market,
+                    line,
+                    outcomes,
+                    p1_prob,
+                    model,
+                    alpha=0.0,
+                    market_p1=market_p1,
+                    coverage_books=market_coverage,
+                    score_distribution=score_distribution,
+                )
                 market_probs = self._market_probs(
                     market,
                     line,
@@ -1059,8 +1072,19 @@ class Trainer:
                     continue
                 conf = max(abs(p - 0.5) * 2 for p in market_probs.values())
                 priority = urgency + tennis_bonus + conf * 0.1
+                market_snaps = market_snaps_by_key.get((market, line), [])
                 for outcome, prob in market_probs.items():
                     odds, bk = outcomes.get(outcome, (None, None))
+                    market_p, market_cov = (0.0, 0)
+                    try:
+                        market_p, market_cov = consensus_prob(market_snaps, outcome)
+                    except Exception:
+                        logger.debug(
+                            "trainer: consensus_prob failed for %s/%s",
+                            event.event_uid,
+                            outcome,
+                            exc_info=True,
+                        )
                     preds.append(
                         {
                             "model_run_id": run_id,
@@ -1069,6 +1093,10 @@ class Trainer:
                             "line": line,
                             "outcome": outcome,
                             "model_prob": min(max(float(prob), 1e-6), 1 - 1e-6),
+                            "raw_model_prob": raw_probs.get(outcome),
+                            "market_prob": market_p if market_cov >= 2 else None,
+                            "market_coverage": int(market_cov),
+                            "market_observed_at": decision_at,
                             "odds_decimal": odds,
                             "bookmaker": bk,
                             "observed_at": decision_at,

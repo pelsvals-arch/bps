@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from betdash.db.repository import Repository
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,3 +77,53 @@ def model_edge(
         coverage=coverage,
         freshness_sec=freshness_sec,
     )
+
+
+def _parse_dt(value: object) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed
+
+
+def prediction_edge_lookup(
+    repo: Repository,
+) -> dict[tuple[str, str, float | None, str], EdgeResult]:
+    """Build the newest trustworthy edge per prediction market key."""
+    with repo.connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT event_uid, market, line, outcome, raw_model_prob, market_prob,
+                   market_coverage, market_observed_at, odds_decimal
+            FROM predictions
+            WHERE raw_model_prob IS NOT NULL
+            ORDER BY observed_at DESC, created_at DESC
+            """
+        ).fetchall()
+    now = datetime.now(timezone.utc)
+    out: dict[tuple[str, str, float | None, str], EdgeResult] = {}
+    for r in rows:
+        key = (r["event_uid"], r["market"], r["line"], r["outcome"])
+        if key in out:
+            continue
+        odds = r["odds_decimal"]
+        implied: float | None = None
+        if odds is not None:
+            try:
+                value = float(odds)
+            except (TypeError, ValueError):
+                value = 0.0
+            if math.isfinite(value) and value > 0:
+                implied = 1.0 / value
+        out[key] = model_edge(
+            r["raw_model_prob"],
+            implied,
+            r["market_prob"],
+            int(r["market_coverage"] or 0),
+            _parse_dt(r["market_observed_at"]),
+            now=now,
+        )
+    return out
