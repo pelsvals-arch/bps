@@ -17,6 +17,30 @@ def test_fit_predict_hist_gb_returns_probability():
     assert 0.0 < predict_backend(model, [3.0]) <= 1.0
 
 
+def test_available_backends_includes_lightgbm_when_installed(monkeypatch):
+    import betdash.models.estimators as estimators
+
+    monkeypatch.setattr(estimators.importlib.util, "find_spec", lambda name: object())
+    assert "lightgbm" in estimators.available_backends()
+
+
+def test_lightgbm_uses_conservative_small_data_params():
+    from betdash.models.estimators import fit_backend
+
+    model = fit_backend("lightgbm", [[0.0], [1.0]], [0, 1])
+    assert model.get_params()["n_estimators"] == 50
+    assert model.get_params()["num_leaves"] == 7
+    assert model.get_params()["min_child_samples"] == 20
+    assert model.get_params()["verbose"] == -1
+
+
+def test_xgboost_disables_verbosity_without_unused_params():
+    model = fit_backend("xgboost", [[0.0], [1.0]], [0, 1])
+    params = model.get_params()
+    assert params["verbosity"] == 0
+    assert "suppress_warnings" not in params
+
+
 def test_compare_backends_reports_n_and_log_loss():
     rows = [
         {

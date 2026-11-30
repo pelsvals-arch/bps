@@ -14,7 +14,7 @@ from betdash.models.trainer_helpers import walk_forward_windows
 
 logger = logging.getLogger(__name__)
 
-BackendName = Literal["logreg", "hist_gb", "catboost", "xgboost"]
+BackendName = Literal["logreg", "hist_gb", "catboost", "xgboost", "lightgbm"]
 _EPS = 1e-12
 
 
@@ -29,6 +29,11 @@ def available_backends() -> list[BackendName]:
     try:
         if importlib.util.find_spec("xgboost") is not None:
             names.append("xgboost")
+    except (ImportError, ValueError):
+        pass
+    try:
+        if importlib.util.find_spec("lightgbm") is not None:
+            names.append("lightgbm")
     except (ImportError, ValueError):
         pass
     return names
@@ -74,7 +79,20 @@ def fit_backend(name: BackendName, X: list[list[float]], y: list[int]) -> Any:
             n_estimators=5,
             max_depth=3,
             eval_metric="logloss",
-            suppress_warnings=True,
+            verbosity=0,
+        ).fit(X, targets)
+    if name == "lightgbm":
+        if "lightgbm" not in available_backends():
+            raise RuntimeError("lightgbm is not installed")
+        from lightgbm import LGBMClassifier
+
+        return LGBMClassifier(
+            n_estimators=50,
+            num_leaves=7,
+            min_child_samples=20,
+            learning_rate=0.05,
+            verbose=-1,
+            n_jobs=1,
         ).fit(X, targets)
     raise ValueError(f"unknown backend: {name}")
 
