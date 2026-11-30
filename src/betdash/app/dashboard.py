@@ -39,6 +39,7 @@ from betdash.app.dashboard_helpers import (  # noqa: E402,F401
     _distribution_time_key as _distribution_time_key,
 )
 from betdash.app.dashboard_helpers import score_market_rows as score_market_rows  # noqa: E402,F401
+from betdash.app.dashboard_helpers import snapshot_state_badges as snapshot_state_badges  # noqa: E402,F401
 from betdash.app.dashboard_helpers import tennis_only as tennis_only  # noqa: E402,F401
 
 
@@ -1387,7 +1388,16 @@ class StreamlitRuntime:
     def _render_data_health(self, st: Any, px: Any) -> None:
         st.header("Data health")
         repo = self.repository
-        rows = self.adapter_status()
+        rows = [dict(row) for row in self.adapter_status()]
+        for row in rows:
+            row["state_badges"] = ", ".join(
+                snapshot_state_badges(
+                    row.get("freshness_sec"),
+                    row.get("adapter_version"),
+                    int(row.get("correction_count") or 0),
+                    row.get("model_version"),
+                )
+            )
         from pathlib import Path
 
         import pandas as pd
@@ -1416,6 +1426,7 @@ class StreamlitRuntime:
                     "last_error",
                     "adapter_version",
                     "payload_hash",
+                    "state_badges",
                 ]
                 if c in df.columns
             ]

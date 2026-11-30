@@ -9,6 +9,28 @@ from betdash.markets.consensus import consensus_prob
 from betdash.tennis.markets import canonical_tennis_market, market_probabilities
 
 SCORE_MARKET_MAX_AGE_HOURS = 6
+ADAPTER_FRESHNESS_LIMIT_SEC = 900
+
+
+def snapshot_state_badges(
+    freshness_sec: float | None,
+    version: str | None = None,
+    correction_count: int = 0,
+    model_version: str | None = None,
+) -> list[str]:
+    """Human-readable state markers for snapshot freshness and provenance."""
+    if freshness_sec is None:
+        badges = ["нет данных"]
+    elif freshness_sec > ADAPTER_FRESHNESS_LIMIT_SEC:
+        badges = ["устарело"]
+    else:
+        badges = ["актуально"]
+    badges.append(f"версия {version}" if version else "версия неизвестна")
+    if correction_count:
+        badges.append(f"правок: {correction_count}")
+    if model_version:
+        badges.append(f"модель {model_version}")
+    return badges
 
 
 def _distribution_time_key(row: dict[str, Any]) -> tuple[int, Any]:
