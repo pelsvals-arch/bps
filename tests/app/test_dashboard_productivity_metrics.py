@@ -104,5 +104,9 @@ def test_model_diagnostics_render_holdout_and_segments(monkeypatch):
     rt._render_model_diagnostics(st, object())
 
     assert any("holdout" in label.lower() for label in st.labels)
+    assert any(label.startswith("OOF ROI") for label in st.labels)
+    assert any("Δlogloss" in label for label in st.labels)
+    assert any("data-1" in label for label in st.labels)
+    assert any("model-1" in label for label in st.labels)
     assert any("ATP" in str(df.to_dict()) for df in st.dataframes)
     assert any("total_games:22.5" in str(df.to_dict()) for df in st.dataframes)

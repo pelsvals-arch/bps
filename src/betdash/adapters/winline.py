@@ -34,6 +34,8 @@ _OUTCOMES = {1: "p1", 2: "p2"}
 class WinlineAdapter:
     """Fetch and parse Winline's public binary pre-match feed."""
 
+    handles_own_retry = True
+
     def __init__(self, settings: Settings) -> None:
         self.bookmaker = "winline"
         self.settings = settings

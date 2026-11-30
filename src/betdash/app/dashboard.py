@@ -1286,7 +1286,6 @@ class StreamlitRuntime:
         )
         oof_hit = m.get("oof_hit_rate")
         blend_alpha = m.get("blend_alpha")
-        roi_val = m.get("roi")
         c4.metric(
             "OOF hit rate",
             f"{float(oof_hit) * 100:.2f}%" if oof_hit is not None else "n/a",
@@ -1295,11 +1294,29 @@ class StreamlitRuntime:
             "Alpha (blend)",
             f"{float(blend_alpha):.2f}" if blend_alpha is not None else "n/a",
         )
-        c6.metric("ROI (sim)", f"{float(roi_val) * 100:.2f}%" if roi_val is not None else "n/a")
+        c6.metric("OOF n", m.get("oof_denominator", 0))
+
+        def _pct(value: Any) -> str:
+            return f"{float(value) * 100:.2f}%" if value is not None else "n/a"
+
+        oof_n = m.get("oof_denominator")
+        suffix = f" (n={oof_n})" if oof_n is not None else ""
+        delta_oof = m.get("oof_delta_log_loss")
+        r1, r2, r3, r4 = st.columns(4)
+        r1.metric(f"OOF ROI{suffix}", _pct(m.get("oof_roi")))
+        r2.metric(f"OOF CLV{suffix}", _pct(m.get("oof_clv")))
+        r3.metric(f"OOF max DD{suffix}", _pct(m.get("oof_max_drawdown")))
+        r4.metric(
+            f"OOF Δlogloss{suffix}",
+            f"{float(delta_oof):.4f}" if delta_oof is not None else "n/a",
+        )
         st.caption(
-            "Качество модели показывается только на out-of-fold выборке. in_sample_* остаются в JSON "
-            "как диагностика и не используются как качество. ROI/CLV — симуляция; при малой выборке "
-            "edge нестабилен."
+            "Основные показатели — out-of-fold; знаменатель показан рядом. "
+            f"data_version={m.get('data_version') or 'n/a'}, "
+            f"model_version={m.get('model_version') or 'n/a'}, "
+            f"backend={m.get('model_backend') or 'n/a'}. "
+            "Строки run выше содержат legacy roi/clv/max_drawdown как симуляцию; "
+            "in_sample_* остаются только в JSON как диагностика."
         )
 
         st.subheader("Holdout (хронологический)")
