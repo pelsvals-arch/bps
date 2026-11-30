@@ -93,3 +93,27 @@ def evaluation_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]:
         "first_observed_at": observed[0] if observed else None,
         "last_observed_at": observed[-1] if observed else None,
     }
+
+
+def segment_calibration_report(
+    pairs: Sequence[EvaluationPair],
+    segment_key: str,
+    data_version: str | None = None,
+    model_version: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Group OOF pairs by a segment and report quality with its denominator."""
+    grouped: dict[str, list[EvaluationPair]] = {}
+    for pair in pairs:
+        segment = str(pair.get(segment_key, "неизвестно"))
+        grouped.setdefault(segment, []).append(pair)
+
+    report: dict[str, dict[str, Any]] = {}
+    for segment, group in grouped.items():
+        metrics = evaluation_report(group)
+        metrics.update(
+            denominator=len(group),
+            data_version=data_version,
+            model_version=model_version,
+        )
+        report[segment] = metrics
+    return report
