@@ -65,8 +65,13 @@ INSERT INTO odds_snapshots (
     source_event_id,
     source_url,
     adapter_version,
-    is_live
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    is_live,
+    payload_hash,
+    market_version,
+    correction_type,
+    superseded_by,
+    run_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)
 DO NOTHING
 """
@@ -83,7 +88,12 @@ SELECT
     source_event_id,
     source_url,
     adapter_version,
-    is_live
+    is_live,
+    payload_hash,
+    market_version,
+    correction_type,
+    superseded_by,
+    run_id
 FROM (
     SELECT
         *,
@@ -170,6 +180,11 @@ class Snapshot:
     is_live: bool = False
     source_url: str | None = None
     line: float | None = None
+    payload_hash: str | None = None
+    market_version: str | None = None
+    correction_type: str | None = None
+    superseded_by: int | None = None
+    run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +249,11 @@ def _snapshot_from_row(row: sqlite3.Row) -> Snapshot:
         is_live=bool(row["is_live"]),
         source_url=row["source_url"],
         line=row["line"] if "line" in keys else None,
+        payload_hash=row["payload_hash"] if "payload_hash" in keys else None,
+        market_version=row["market_version"] if "market_version" in keys else None,
+        correction_type=row["correction_type"] if "correction_type" in keys else None,
+        superseded_by=row["superseded_by"] if "superseded_by" in keys else None,
+        run_id=row["run_id"] if "run_id" in keys else None,
     )
 
 
@@ -510,6 +530,17 @@ class Repository:
             connection.execute(
                 "UPDATE odds_snapshots SET line_key = COALESCE(line, -1e308) WHERE line_key IS NULL OR line_key = -1e308"
             )
+        for name, column_type in (
+            ("payload_hash", "TEXT"),
+            ("market_version", "TEXT"),
+            ("correction_type", "TEXT"),
+            ("superseded_by", "INTEGER"),
+            ("run_id", "TEXT"),
+        ):
+            if name not in cols:
+                connection.execute(
+                    f"ALTER TABLE odds_snapshots ADD COLUMN {name} {column_type}"
+                )
 
     def save_snapshots(self, rows: list[Snapshot]) -> int:
         """Insert snapshots, skipping keys that already exist.
@@ -535,6 +566,11 @@ class Repository:
                 row.source_url,
                 row.adapter_version,
                 int(row.is_live),
+                row.payload_hash,
+                row.market_version,
+                row.correction_type,
+                row.superseded_by,
+                row.run_id,
             )
             for row in rows
         ]
@@ -577,7 +613,8 @@ class Repository:
         params.append(max(1, min(int(limit), 2000)))
         sql = f"""
         SELECT event_uid, bookmaker, market, outcome, line, odds_decimal, observed_at,
-               source_event_id, source_url, adapter_version, is_live
+               source_event_id, source_url, adapter_version, is_live,
+               payload_hash, market_version, correction_type, superseded_by, run_id
         FROM odds_snapshots
         WHERE {" AND ".join(where)}
         ORDER BY observed_at ASC, id ASC

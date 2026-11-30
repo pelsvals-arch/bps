@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS odds_snapshots (
     adapter_version TEXT NOT NULL,
     is_live INTEGER NOT NULL DEFAULT 0 CHECK (is_live IN (0, 1)),
     line_key REAL NOT NULL DEFAULT -1e308,
+    payload_hash TEXT,
+    market_version TEXT,
+    correction_type TEXT,
+    superseded_by INTEGER,
+    run_id TEXT,
     UNIQUE (event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)
 );
 
