@@ -10,7 +10,7 @@ import os
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
 from uuid import uuid4
@@ -36,6 +36,7 @@ from betdash.models.trainer_helpers import (  # noqa: F401 - re-exported for com
     barnett_clarke_hold_rates,
     real_market_blend_pairs,
     stake_probability,
+    walk_forward_windows,
 )
 from betdash.tennis.blend import blend_score_distributions, fit_blend_weight_from_repository
 from betdash.tennis.empirical_provider import empirical_provider_distribution
@@ -164,9 +165,15 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
 class Trainer:
     """Incremental walk-forward trainer with atomic checkpoint resume."""
 
-    def __init__(self, repo: Repository, settings: Settings):
+    def __init__(
+        self,
+        repo: Repository,
+        settings: Settings,
+        embargo: timedelta = timedelta(minutes=5),
+    ):
         self.repo = repo
         self.settings = settings
+        self.embargo = embargo
         self.checkpoint_dir = Path(settings.checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.checkpoint_path = self.checkpoint_dir / "trainer_checkpoint.json"
@@ -704,11 +711,13 @@ class Trainer:
         if test_window < 1 or not rows:
             return []
         out: list[tuple[float, int, dict[str, Any]]] = []
-        for i in range(1, len(rows), test_window):
-            train_rows = rows[:i]
-            test_rows = rows[i : i + test_window]
-            if not test_rows:
-                break
+        windows = walk_forward_windows(
+            rows,
+            test_window,
+            self.embargo,
+            lambda row: _row_time(row)[0],
+        )
+        for train_rows, test_rows in windows:
             model = self._fit_model(train_rows)
             for row in test_rows:
                 p = self._predict_with_model(model, row.get("features") or {})

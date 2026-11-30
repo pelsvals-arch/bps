@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
 
@@ -65,3 +66,25 @@ def barnett_clarke_hold_rates(features: dict[str, Any]) -> tuple[float, float]:
         min(0.99, max(0.01, p1_hold)),
         min(0.99, max(0.01, p2_hold)),
     )
+
+
+def walk_forward_windows(
+    rows: Sequence[dict[str, Any]],
+    window: int,
+    embargo: timedelta,
+    row_time: Callable[[dict[str, Any]], datetime],
+) -> Iterator[tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
+    """Yield train/test splits whose train rows end before the embargo."""
+    if window < 1:
+        return
+    ordered = list(rows)
+    for i in range(1, len(ordered), window):
+        test_rows = ordered[i : i + window]
+        if not test_rows:
+            break
+        try:
+            cutoff = row_time(test_rows[0]) - embargo
+        except OverflowError:
+            cutoff = row_time(test_rows[0])
+        train_rows = [row for row in ordered[:i] if row_time(row) <= cutoff]
+        yield train_rows, test_rows
