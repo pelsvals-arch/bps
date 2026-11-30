@@ -38,3 +38,4 @@ class Settings(BaseSettings):
     max_daily_loss: float = float("inf")
     max_predictions: int = 2000
     tennis_prediction_horizon_hours: int = 72
+    dashboard_workers_enabled: bool = True
