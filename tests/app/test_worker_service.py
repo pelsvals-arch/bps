@@ -31,6 +31,20 @@ def test_worker_unit_pins_db_path_from_environment(monkeypatch, tmp_path):
     assert 'Environment="DB_PATH=/home/bfg/Real Project/data/betdash.sqlite"\n' in unit
 
 
+def test_dashboard_unit_pins_db_path_from_environment(monkeypatch, tmp_path):
+    root = tmp_path / "Project With Spaces"
+    (root / "src/betdash/app").mkdir(parents=True)
+    monkeypatch.setattr(service, "_project_root", lambda: root)
+    monkeypatch.setattr(service, "_python_exec", lambda: "/opt/py/bin/python")
+    monkeypatch.setattr(service, "logs_dir", lambda: root / "data/logs")
+    monkeypatch.setenv("DB_PATH", "/home/bfg/Real Project/data/betdash.sqlite")
+
+    assert (
+        'Environment="DB_PATH=/home/bfg/Real Project/data/betdash.sqlite"\n'
+        in service.render_unit()
+    )
+
+
 def test_dashboard_unit_disables_internal_workers(monkeypatch, tmp_path):
     root = tmp_path / "Project With Spaces"
     (root / "src/betdash/app").mkdir(parents=True)

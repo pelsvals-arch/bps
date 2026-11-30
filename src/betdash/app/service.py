@@ -38,11 +38,16 @@ def _python_exec() -> str:
     return sys.executable
 
 
+def _db_path() -> str:
+    return os.environ.get("DB_PATH", str(_project_root() / "data/betdash.sqlite"))
+
+
 def render_unit() -> str:
     root = _project_root()
     src = root / "src"
     py = _python_exec()
     log_dir = logs_dir()
+    db_path = _db_path()
     dashboard_page = root / "src/betdash/app/dashboard_page.py"
     # systemd: WorkingDirectory/StandardOutput append paths are not quoted;
     # ExecStart may quote arguments to handle spaces in project paths.
@@ -55,6 +60,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory={root}
 Environment="PYTHONPATH={src}"
+Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
 Environment=DASHBOARD_WORKERS_ENABLED=0
 ExecStart="{py}" -m streamlit run "{dashboard_page}" --server.headless true --server.address 127.0.0.1 --server.port 8501
@@ -73,7 +79,7 @@ def render_worker_unit() -> str:
     src = root / "src"
     py = _python_exec()
     log_dir = logs_dir()
-    db_path = os.environ.get("DB_PATH", str(root / "data/betdash.sqlite"))
+    db_path = _db_path()
     return f"""[Unit]
 Description=BetDash background worker (collector + trainer)
 After=network-online.target

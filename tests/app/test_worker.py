@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import signal
 import threading
+
+from apscheduler.schedulers.background import BackgroundScheduler
 
 from betdash.app import worker as worker_module
 from betdash.config import Settings
@@ -74,3 +77,69 @@ def test_run_worker_returns_after_stop_event(monkeypatch):
     assert collector.calls == ["start", "stop"]
     assert trainer.calls == ["start", "stop"]
     assert scheduler.calls[-1] == ("shutdown", False)
+
+
+def test_start_registers_backfill_job_once():
+    scheduler = FakeScheduler()
+    worker = worker_module.Worker(Settings(), object(), FakeCollector(), FakeTrainer(), scheduler)
+
+    worker.start()
+    worker.start()
+
+    assert [c for c in scheduler.calls if c[0] == "job"] == [("job", "interval", 450)]
+
+
+def test_stop_is_idempotent_with_unstarted_scheduler():
+    worker = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), BackgroundScheduler()
+    )
+
+    worker.stop()
+    worker.stop()
+
+
+def test_stop_sets_stop_event():
+    event = threading.Event()
+    worker = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler(), event
+    )
+
+    worker.stop()
+
+    assert event.is_set()
+
+
+def test_run_stops_components_when_start_fails():
+    class FailingCollector(FakeCollector):
+        def start(self):
+            raise RuntimeError("start failed")
+
+    collector = FailingCollector()
+    trainer = FakeTrainer()
+    scheduler = FakeScheduler()
+    worker = worker_module.Worker(
+        Settings(), object(), collector, trainer, scheduler, threading.Event()
+    )
+
+    try:
+        worker.run()
+    except RuntimeError:
+        pass
+
+    assert trainer.calls == ["stop"]
+    assert scheduler.calls[-1] == ("shutdown", False)
+
+
+def test_install_signal_handlers_requests_stop(monkeypatch):
+    event = threading.Event()
+    handlers = {}
+    monkeypatch.setattr(
+        worker_module.signal,
+        "signal",
+        lambda signum, handler: handlers.__setitem__(signum, handler),
+    )
+
+    worker_module._install_signal_handlers(event)
+    handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+    assert event.is_set()
