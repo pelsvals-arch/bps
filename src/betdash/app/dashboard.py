@@ -44,6 +44,7 @@ from betdash.app.dashboard_helpers import (  # noqa: E402,F401
     snapshot_state_badges as snapshot_state_badges,
 )
 from betdash.app.dashboard_helpers import tennis_only as tennis_only  # noqa: E402,F401
+from betdash.tennis.evaluation import segment_calibration_report  # noqa: E402
 
 
 def _utcnow() -> datetime:
@@ -646,10 +647,29 @@ class StreamlitRuntime:
                     "metrics": metrics,
                 }
             )
+        evaluation_pairs: list[dict[str, Any]] = []
+        try:
+            settled = self.backtest_lab().get("report")
+            for pred in settled.predictions if settled is not None else []:
+                evaluation_pairs.append(
+                    {
+                        "league": getattr(pred, "league", "unknown"),
+                        "distribution": {"p1": float(getattr(pred, "model_prob", 0.5))},
+                        "actual": int(getattr(pred, "actual", 0)),
+                        "observed_at": getattr(pred, "observed_at", None).isoformat()
+                        if getattr(pred, "observed_at", None)
+                        else None,
+                        "market_probability": getattr(pred, "market_prob", None),
+                        "market_odds": getattr(pred, "odds_decimal", None),
+                    }
+                )
+        except Exception:
+            logger.debug("dashboard: failed to build evaluation pairs", exc_info=True)
         return {
             "runs": runs,
             "training": self.training_status(),
             "predictions": self.model_predictions(limit=100),
+            "evaluation_pairs": evaluation_pairs,
         }
 
     def backtest_lab(self) -> dict[str, Any]:
@@ -1276,6 +1296,50 @@ class StreamlitRuntime:
             "как диагностика и не используются как качество. ROI/CLV — симуляция; при малой выборке "
             "edge нестабилен."
         )
+
+        st.subheader("Holdout (хронологический)")
+        c1, c2, c3 = st.columns(3)
+        holdout_ll = m.get("holdout_log_loss")
+        holdout_brier = m.get("holdout_brier")
+        holdout_n = m.get("holdout_denominator")
+        c1.metric(
+            "holdout log_loss ↓",
+            f"{float(holdout_ll):.4f}" if holdout_ll is not None else "n/a",
+        )
+        c2.metric(
+            "holdout Brier ↓",
+            f"{float(holdout_brier):.4f}" if holdout_brier is not None else "n/a",
+        )
+        c3.metric("holdout n", holdout_n if holdout_n is not None else 0)
+        st.caption(
+            "Alpha и изотоническая калибровка проверены на хронологическом holdout; "
+            "denominator показан рядом с метрикой."
+        )
+
+        try:
+            segments = segment_calibration_report(
+                diag.get("evaluation_pairs", []),
+                "league",
+                data_version=m.get("data_version"),
+                model_version=m.get("model_version"),
+            )
+        except Exception:
+            logger.debug("dashboard: segment calibration failed", exc_info=True)
+            segments = {}
+        if segments:
+            rows = [
+                {
+                    "segment": name,
+                    "denominator": values.get("denominator"),
+                    "brier": values.get("result_brier"),
+                    "log_loss": values.get("result_log_loss"),
+                    "data_version": values.get("data_version"),
+                    "model_version": values.get("model_version"),
+                }
+                for name, values in segments.items()
+            ]
+            st.subheader("Калибровка по сегментам")
+            st.dataframe(pd.DataFrame(rows), width="stretch")
 
         if m.get("edge_warning"):
             st.warning(str(m.get("edge_warning")))

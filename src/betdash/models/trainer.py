@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -25,6 +26,10 @@ from betdash.analytics.calibration import (
     kelly_fraction,
     market_comparison,
     predict_isotonic,
+)
+from betdash.analytics.oof_performance import (
+    calibration_holdout_metrics,
+    oof_performance_report,
 )
 from betdash.config import Settings
 from betdash.db.repository import Repository, Snapshot
@@ -804,6 +809,46 @@ class Trainer:
         if oof_rows is None:
             oof_rows = self._walk_forward_oof_rows(rows)
         oof = [(p, actual) for p, actual, _ in oof_rows]
+        perf_rows: list[dict[str, Any]] = []
+        version_keys: list[tuple[Any, ...]] = []
+        for p, actual, row in oof_rows:
+            source = row or {}
+            market = str(source.get("market") or "match_winner")
+            outcome = str(source.get("outcome") or "p1")
+            observed_at = source.get("observed_at")
+            odds = source.get("offered_odds")
+            if odds is None:
+                odds = source.get("odds_decimal")
+            perf_rows.append(
+                {
+                    "model_prob": p,
+                    "market_prob": source.get("market_p1"),
+                    "actual": actual,
+                    "odds": odds,
+                    "clv": source.get("clv"),
+                    "coverage": source.get("market_coverage") or 0,
+                    "event_uid": source.get("event_uid"),
+                    "market": market,
+                    "outcome": outcome,
+                    "line": source.get("line"),
+                    "observed_at": observed_at,
+                }
+            )
+            version_keys.append(
+                (
+                    str(source.get("event_uid") or ""),
+                    str(observed_at or ""),
+                    market,
+                    outcome,
+                    str(odds or ""),
+                )
+            )
+        data_version = hashlib.sha256(repr(sorted(version_keys)).encode("utf-8")).hexdigest()[:12]
+        model_backend = str(self._state.get("model_backend") or "logreg")
+        run_prefix = str(getattr(self, "last_run_id", None) or "run")[:8]
+        model_version = f"{FEATURES_VERSION}:{model_backend}:{run_prefix}"
+        perf = oof_performance_report(perf_rows, data_version, model_version)
+        holdout = calibration_holdout_metrics(perf_rows)
         oof_report = calibration_report(oof)
         oof_hit_rate = sum(1 for p, a in oof if (p >= 0.5) == bool(a)) / len(oof) if oof else None
         _bins = oof_report.get("bins")
@@ -876,6 +921,24 @@ class Trainer:
                 "рекомендация ставки."
             ),
         }
+        metrics.update(
+            {
+                "oof_roi": perf["roi"],
+                "oof_clv": perf["clv"],
+                "oof_max_drawdown": perf["max_drawdown"],
+                "oof_delta_log_loss": perf["delta_log_loss"],
+                "oof_denominator": perf["denominator"],
+                "oof_roi_denominator": perf["roi_denominator"],
+                "oof_clv_denominator": perf["clv_denominator"],
+                "holdout_log_loss": holdout["holdout_log_loss"],
+                "holdout_brier": holdout["holdout_brier"],
+                "holdout_blend_log_loss": holdout["holdout_blend_log_loss"],
+                "holdout_denominator": holdout["holdout_denominator"],
+                "data_version": data_version,
+                "model_version": model_version,
+                "model_backend": model_backend,
+            }
+        )
         if not edge_allowed:
             metrics["edge_warning"] = "minimum sample guard: need >= 30 resolved signals"
         return metrics
