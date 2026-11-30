@@ -50,6 +50,8 @@ make test  # or: PYTHONPATH=src .venv/bin/python -m pytest -q
 
 Useful commands: `make lint`, `make format`, `make typecheck`, `make audit`, `make doctor`, `make check`, `make run-tray`.
 
+Quality gates: CI runs ruff check/format, pyright, pytest+coverage, and pip-audit. See `CHANGELOG.md` and `docs/smoke/kde-tray-smoke.md`.
+
 ## Running the dashboard
 
 Smoke check (no long-running services, **non-mutating**: does not create DB/schema if missing):
@@ -105,6 +107,15 @@ PYTHONPATH=src .venv/bin/python -m betdash.app backup
 # or to explicit path:
 PYTHONPATH=src .venv/bin/python -m betdash.app backup /tmp/betdash-backup.sqlite
 ```
+
+Prune old odds snapshots (destructive; use `--dry-run` first):
+
+```bash
+PYTHONPATH=src .venv/bin/python -m betdash.app prune-snapshots --keep-days 90 --dry-run
+PYTHONPATH=src .venv/bin/python -m betdash.app prune-snapshots --keep-days 90
+```
+
+Log rotation example for 24/7 service logs: `docs/ops/logrotate-betdash.conf`.
 
 Tray menu: Start/Stop dashboard, Open in browser, Show status, Quit tray (stops dashboard). Dashboard subprocess is controlled by tray; workers (collector + trainer) live inside dashboard process to avoid duplicates.
 

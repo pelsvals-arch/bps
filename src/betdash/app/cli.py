@@ -152,6 +152,21 @@ def backup_cmd(
     typer.echo(json.dumps(res, default=str, indent=2))
 
 
+@app.command("prune-snapshots")
+def prune_snapshots_cmd(
+    keep_days: int = typer.Option(90, "--keep-days", min=1, help="Keep snapshots newer than N days."),
+    dry_run: bool = typer.Option(False, "--dry-run/--no-dry-run", help="Only report what would be deleted."),
+) -> None:
+    """Prune old odds snapshots (destructive unless --dry-run)."""
+    from betdash.db.maintenance import prune_old_snapshots
+
+    settings = Settings()
+    res = prune_old_snapshots(settings.db_path, keep_days=keep_days, dry_run=dry_run)
+    typer.echo(json.dumps(res, default=str, indent=2))
+    if not res.get("ok"):
+        raise typer.Exit(1)
+
+
 @app.command("refresh-closing")
 def refresh_closing_cmd() -> None:
     n = refresh_closing_lines(_repo())
@@ -226,6 +241,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--remove-service", action="store_true")
     parser.add_argument("--service-status", action="store_true")
     parser.add_argument("--backup", nargs="?", const="__default__", default=None)
+    parser.add_argument("--prune-snapshots", action="store_true")
+    parser.add_argument("--keep-days", type=int, default=90)
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-start-now", action="store_true")
     parser.add_argument("--no-enable-now", action="store_true")
     parser.add_argument("--no-autostart-dashboard", action="store_true")
@@ -262,6 +280,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.backup is not None:
         backup_cmd(None if args.backup == "__default__" else args.backup)
+        return 0
+    if args.prune_snapshots:
+        prune_snapshots_cmd(keep_days=args.keep_days, dry_run=args.dry_run)
         return 0
     if args.ingest_tennis:
         from betdash.results.ingest import ingest_tennis_results_report
