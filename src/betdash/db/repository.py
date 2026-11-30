@@ -429,6 +429,7 @@ class Repository:
                 self._ensure_result_columns(connection)
                 self._ensure_canonical_close_column(connection)
                 self._ensure_adapter_health_columns(connection)
+                self._ensure_bet_risk_columns(connection)
                 self._ensure_new_tables(connection)
                 self._mark_schema_ready()
             yield connection
@@ -956,6 +957,14 @@ class Repository:
         cols = {row["name"] for row in connection.execute("PRAGMA table_info(results)").fetchall()}
         if "comment" not in cols:
             connection.execute("ALTER TABLE results ADD COLUMN comment TEXT")
+
+    @staticmethod
+    def _ensure_bet_risk_columns(connection: sqlite3.Connection) -> None:
+        cols = {row["name"] for row in connection.execute("PRAGMA table_info(bets)").fetchall()}
+        if "risk_status" not in cols:
+            connection.execute("ALTER TABLE bets ADD COLUMN risk_status TEXT")
+        if "risk_reasons" not in cols:
+            connection.execute("ALTER TABLE bets ADD COLUMN risk_reasons TEXT")
 
     @staticmethod
     def _ensure_prediction_columns(connection: sqlite3.Connection) -> None:

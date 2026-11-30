@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+from betdash.bets.errors import RiskBlocked
 from betdash.db.repository import Repository
+from betdash.risk.engine import ExposureState, RiskEngine
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +50,61 @@ class BetJournal:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def _risk_state(self) -> ExposureState:
+        with self.repo.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT b.event_uid, b.market, b.stake, e.league, e.sport
+                FROM bets b
+                LEFT JOIN predictions p ON p.prediction_id = b.prediction_id
+                LEFT JOIN events e ON e.event_uid = b.event_uid
+                WHERE b.settled_at IS NULL
+                """
+            ).fetchall()
+            losses = conn.execute(
+                """
+                SELECT pnl FROM bets
+                WHERE settled_at IS NOT NULL AND date(settled_at) = date('now')
+                """
+            ).fetchall()
+
+        event_exposure: dict[str, float] = defaultdict(float)
+        league_exposure: dict[str, float] = defaultdict(float)
+        sport_exposure: dict[str, float] = defaultdict(float)
+        correlated_exposure: dict[str, float] = defaultdict(float)
+        for row in rows:
+            stake = float(row["stake"] or 0.0)
+            event_uid = str(row["event_uid"] or "")
+            market = str(row["market"] or "")
+            event_exposure[event_uid] += stake
+            league_exposure[str(row["league"] or "")] += stake
+            sport_exposure[str(row["sport"] or "")] += stake
+            correlated_exposure[f"{event_uid}:{market}"] += stake
+        daily_loss = -sum(
+            float(row["pnl"] or 0.0) for row in losses if float(row["pnl"] or 0.0) < 0
+        )
+        return ExposureState(
+            event_exposure=dict(event_exposure),
+            league_exposure=dict(league_exposure),
+            sport_exposure=dict(sport_exposure),
+            daily_loss=max(0.0, daily_loss),
+            correlated_exposure=dict(correlated_exposure),
+        )
+
+    def _risk_decision(self, pred: Any, stake: float, odds_taken: float) -> Any:
+        engine = RiskEngine()
+        signal = {
+            "stake": float(stake),
+            "odds_decimal": float(odds_taken),
+            "event_uid": pred["event_uid"],
+            "market": pred["market"],
+        }
+        return engine.evaluate(
+            signal,
+            state=self._risk_state(),
+            adapter_health=self.repo.list_adapter_health(),
+        )
+
     def place(
         self,
         prediction_id: str,
@@ -53,6 +112,7 @@ class BetJournal:
         odds_taken: float,
         bookmaker: str | None = None,
         notes: str | None = None,
+        risk_override: bool = False,
     ) -> dict[str, Any]:
         """Record a real bet. Stake is subtracted from bankroll immediately."""
         if stake <= 0:
@@ -70,6 +130,19 @@ class BetJournal:
             ).fetchone()
         if pred is None:
             raise ValueError(f"prediction_id {prediction_id} not found")
+
+        decision = self._risk_decision(pred, stake, odds_taken)
+        downgrade_unknown_health = decision.status == "kill_switch" and decision.reasons == (
+            "kill_switch_adapter_health_unknown",
+        )
+        if decision.status == "kill_switch" and (not downgrade_unknown_health or not risk_override):
+            raise RiskBlocked(decision)
+        if decision.status == "skipped" and not risk_override:
+            raise RiskBlocked(decision)
+        risk_status = "skipped" if decision.status != "allowed" else "allowed"
+        if risk_status == "skipped":
+            reason_note = "risk: " + ", ".join(decision.reasons)
+            notes = f"{notes} | {reason_note}" if notes else reason_note
 
         bankroll_before = self.current_bankroll()
         if stake > bankroll_before:
@@ -93,14 +166,16 @@ class BetJournal:
             "bankroll_before": bankroll_before,
             "bankroll_after": bankroll_after,
             "notes": notes,
+            "risk_status": risk_status,
+            "risk_reasons": decision.reasons,
         }
         with self.repo.connection() as conn:
             conn.execute(
                 """
                 INSERT INTO bets(bet_id, prediction_id, event_uid, market, line, outcome,
                                  stake, odds_taken, bookmaker, placed_at, settled_at, result,
-                                 pnl, bankroll_before, bankroll_after, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
+                                 pnl, bankroll_before, bankroll_after, notes, risk_status, risk_reasons)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)
                 """,
                 (
                     bet["bet_id"],
@@ -116,6 +191,8 @@ class BetJournal:
                     bet["bankroll_before"],
                     bet["bankroll_after"],
                     bet["notes"],
+                    bet["risk_status"],
+                    json.dumps(list(bet["risk_reasons"])),
                 ),
             )
             conn.commit()

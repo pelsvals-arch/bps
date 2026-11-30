@@ -223,7 +223,9 @@ CREATE TABLE IF NOT EXISTS bets (
     pnl REAL,
     bankroll_before REAL,
     bankroll_after REAL,
-    notes TEXT
+    notes TEXT,
+    risk_status TEXT,
+    risk_reasons TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_bets_event ON bets(event_uid);
 CREATE INDEX IF NOT EXISTS idx_bets_pending ON bets(settled_at) WHERE settled_at IS NULL;
