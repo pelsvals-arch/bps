@@ -17,7 +17,14 @@ from betdash.app.autostart import (
     remove_autostart,
     start_tray_now,
 )
-from betdash.app.service import install_service, remove_service, service_status
+from betdash.app.service import (
+    install_service,
+    install_worker,
+    remove_service,
+    remove_worker,
+    service_status,
+)
+from betdash.app.worker import run_worker
 from betdash.backtest.closing import refresh_closing_lines
 from betdash.backtest.clv import backfill_clv, clv_report
 from betdash.bets.journal import BetJournal
@@ -76,6 +83,22 @@ def benchmark_backends(limit: int = 1) -> None:
         "backend_comparison": metrics.get("backend_comparison", {}),
     }
     typer.echo(json.dumps(payload, default=str))
+
+
+@app.command("worker")
+def worker_cmd() -> None:
+    """Run the long-lived collection and training worker."""
+    run_worker()
+
+
+@app.command("install-worker")
+def install_worker_cmd() -> None:
+    typer.echo(json.dumps(install_worker(), default=str))
+
+
+@app.command("remove-worker")
+def remove_worker_cmd() -> None:
+    typer.echo(json.dumps(remove_worker(), default=str))
 
 
 @app.command("doctor")
@@ -288,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install-service", action="store_true")
     parser.add_argument("--remove-service", action="store_true")
     parser.add_argument("--service-status", action="store_true")
+    parser.add_argument("--worker", action="store_true")
+    parser.add_argument("--install-worker", action="store_true")
+    parser.add_argument("--remove-worker", action="store_true")
     parser.add_argument("--backup", nargs="?", const="__default__", default=None)
     parser.add_argument("--prune-snapshots", action="store_true")
     parser.add_argument("--keep-days", type=int, default=90)
@@ -325,6 +351,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.service_status:
         service_status_cmd()
+        return 0
+    if args.worker:
+        worker_cmd()
+        return 0
+    if args.install_worker:
+        install_worker_cmd()
+        return 0
+    if args.remove_worker:
+        remove_worker_cmd()
         return 0
     if args.backup is not None:
         backup_cmd(None if args.backup == "__default__" else args.backup)
