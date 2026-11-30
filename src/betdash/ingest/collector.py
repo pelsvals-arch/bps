@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
+from uuid import uuid4
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -48,10 +49,10 @@ class Collector:
         self._adapter_versions: dict[str, str] = {}
         self._seed_health_from_repository()
 
-    def poll_once(self) -> int:
+    def poll_once(self, run_id: str | None = None) -> int:
         """Poll all adapters once. Never raises to caller."""
         with self._lock:
-            return self._poll_once_locked()
+            return self._poll_once_locked(run_id or uuid4().hex)
 
     def _seed_health_from_repository(self) -> None:
         try:
@@ -101,7 +102,7 @@ class Collector:
             )
             self._adapter_versions.setdefault(bookmaker, "unknown")
 
-    def _poll_once_locked(self) -> int:
+    def _poll_once_locked(self, run_id: str | None = None) -> int:
         for adapter in self.adapters:
             self._ensure_bookmaker_state(adapter, self._bookmaker(adapter))
 
@@ -124,7 +125,9 @@ class Collector:
 
             payload_hash = self._payload_hash(raw_odds)
             try:
-                normalized, canonicals, had_persistable = self._normalize_fetched(adapter, raw_odds)
+                normalized, canonicals, had_persistable = self._normalize_fetched(
+                    adapter, raw_odds, run_id
+                )
             except Exception as exc:
                 logger.exception("Adapter %s normalization failed", bookmaker)
                 self._mark_degraded(
@@ -209,7 +212,7 @@ class Collector:
             return [future.result() for future in futures]
 
     def _normalize_fetched(
-        self, adapter: Any, raw_odds: list[RawOdd]
+        self, adapter: Any, raw_odds: list[RawOdd], run_id: str | None = None
     ) -> tuple[list[Snapshot], dict[str, Any], bool]:
         snapshots: list[Snapshot] = []
         events: dict[str, Any] = {}
@@ -243,6 +246,9 @@ class Collector:
                     adapter_version=self._adapter_version(adapter),
                     is_live=raw.is_live,
                     source_url=getattr(raw, "source_url", None),
+                    payload_hash=self._payload_hash([raw]),
+                    market_version=self._adapter_version(adapter),
+                    run_id=run_id,
                 )
                 snapshots.append(snapshot)
                 events[canonical.event_uid] = canonical
@@ -293,19 +299,19 @@ class Collector:
 
     @staticmethod
     def _dedupe_snapshots(snapshots: list[Snapshot]) -> list[Snapshot]:
-        def key(snapshot: Snapshot) -> tuple[str, ...]:
+        def key(snapshot: Snapshot) -> tuple[str, str, str, str, float, datetime, str, str]:
             return (
                 str(snapshot.event_uid),
                 str(snapshot.bookmaker),
                 str(snapshot.market),
                 str(snapshot.outcome),
-                str(snapshot.line),
-                str(snapshot.observed_at),
+                float(snapshot.line) if snapshot.line is not None else -1e308,
+                snapshot.observed_at,
                 str(snapshot.source_event_id),
                 str(snapshot.adapter_version),
             )
 
-        seen: set[tuple[str, ...]] = set()
+        seen: set[tuple[str, str, str, str, float, datetime, str, str]] = set()
         result: list[Snapshot] = []
         for snapshot in sorted(snapshots, key=key):
             identity = key(snapshot)
