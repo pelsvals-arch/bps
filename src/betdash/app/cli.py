@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from typing import Optional
 
@@ -22,6 +23,8 @@ from betdash.bets.journal import BetJournal
 from betdash.bets.signals import list_signals
 from betdash.config import Settings
 from betdash.db.repository import Repository
+
+logger = logging.getLogger(__name__)
 
 app = typer.Typer(help="betdash personal betting/research system")
 
@@ -61,6 +64,7 @@ def doctor_cmd() -> None:
         if warnings:
             checks["warnings"] = warnings
     except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("doctor: status check failed", exc_info=True)
         checks["ok"] = False
         checks["db_error"] = f"{type(exc).__name__}: {exc}"
 
@@ -75,6 +79,7 @@ def doctor_cmd() -> None:
             __import__(mod)
             imports[mod] = "ok"
         except Exception as exc:
+            logger.warning("doctor: import failed for %s", mod, exc_info=True)
             imports[mod] = f"{type(exc).__name__}: {exc}"
             checks["ok"] = False
     checks["imports"] = imports

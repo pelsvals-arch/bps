@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -236,6 +237,9 @@ def _snapshot_from_row(row: sqlite3.Row) -> Snapshot:
     )
 
 
+logger = logging.getLogger(__name__)
+
+
 class Repository:
     """Append-only access to the local SQLite database."""
 
@@ -320,6 +324,7 @@ class Repository:
                             age = (datetime.now(timezone.utc) - dt).total_seconds() / 60
                             payload["snapshot_age_minutes"] = round(age, 2)
                         except Exception:
+                            logger.debug("repository: failed to parse last_snapshot_at %r", last, exc_info=True)
                             payload["snapshot_age_minutes"] = None
                 except sqlite3.Error:
                     payload["last_snapshot_at"] = None
