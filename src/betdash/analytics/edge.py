@@ -1,0 +1,75 @@
+"""Honest model edge against a de-vigged market probability."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import datetime
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeResult:
+    status: str
+    model_prob: float | None
+    market_prob: float | None
+    model_edge: float | None
+    max_odds: float | None
+    coverage: int
+    freshness_sec: float | None
+
+
+def model_edge(
+    model_prob: float | None,
+    implied_prob: float | None,
+    market_prob: float | None,
+    coverage: int,
+    observed_at: datetime | None = None,
+    *,
+    now: datetime | None = None,
+    max_age_sec: float = 21600.0,
+    min_coverage: int = 2,
+) -> EdgeResult:
+    """Return model probability minus de-vigged market probability when trustworthy."""
+    max_odds: float | None = None
+    if implied_prob is not None:
+        try:
+            value = float(implied_prob)
+        except (TypeError, ValueError):
+            value = 0.0
+        if math.isfinite(value) and value > 0:
+            max_odds = 1.0 / value
+
+    freshness_sec: float | None = None
+    if observed_at is not None:
+        reference = now or datetime.now(tz=observed_at.tzinfo)
+        if reference.tzinfo is not None and observed_at.tzinfo is None:
+            observed_at = observed_at.replace(tzinfo=reference.tzinfo)
+        elif reference.tzinfo is None and observed_at.tzinfo is not None:
+            reference = reference.replace(tzinfo=observed_at.tzinfo)
+        freshness_sec = (reference - observed_at).total_seconds()
+
+    if model_prob is None or not math.isfinite(float(model_prob)):
+        status = "no_model"
+    elif market_prob is None or not math.isfinite(float(market_prob)):
+        status = "no_market"
+    elif coverage < min_coverage:
+        status = "low_coverage"
+    elif freshness_sec is None:
+        status = "ok"
+    elif freshness_sec >= max_age_sec:
+        status = "stale"
+    else:
+        status = "ok"
+
+    edge = None
+    if status == "ok":
+        edge = float(model_prob) - float(market_prob)
+    return EdgeResult(
+        status=status,
+        model_prob=float(model_prob) if model_prob is not None else None,
+        market_prob=float(market_prob) if market_prob is not None else None,
+        model_edge=edge,
+        max_odds=max_odds,
+        coverage=coverage,
+        freshness_sec=freshness_sec,
+    )
