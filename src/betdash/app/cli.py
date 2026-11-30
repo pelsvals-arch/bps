@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sqlite3
 import sys
 from typing import Optional
 
@@ -47,7 +48,16 @@ def check_cmd() -> None:
 def benchmark_backends(limit: int = 1) -> None:
     """Print the latest backend comparison JSON without mutating the DB."""
     settings = Settings()
-    runs = Repository(settings.db_path, init=False).model_runs(limit=limit)
+    try:
+        runs = Repository(settings.db_path, init=False).model_runs(limit=limit)
+    except (OSError, sqlite3.Error) as exc:
+        typer.echo(
+            json.dumps(
+                {"backend_comparison": {}, "error": str(exc)},
+                default=str,
+            )
+        )
+        return
     if not runs:
         typer.echo(json.dumps({"backend_comparison": {}}, default=str))
         return

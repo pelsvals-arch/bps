@@ -1,9 +1,27 @@
 import json
+import sqlite3
 
 from betdash.app import cli
 
 
-def test_benchmark_backends_opens_repository_read_only(tmp_path, monkeypatch, capsys):
+def test_benchmark_backends_reports_unavailable_database(monkeypatch, capsys):
+    class BrokenRepo:
+        def __init__(self, path, init=True):
+            pass
+
+        def model_runs(self, limit=1):
+            raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(cli, "Repository", BrokenRepo)
+
+    cli.benchmark_backends(limit=1)
+
+    output = json.loads(capsys.readouterr().out)
+    assert output["backend_comparison"] == {}
+    assert "unable to open database file" in output["error"]
+
+
+def test_benchmark_backends_opens_repository_read_only(monkeypatch, capsys):
     captured = {}
 
     class FakeRepo:

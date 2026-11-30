@@ -60,6 +60,10 @@ def test_auto_backend_breaks_log_loss_tie_with_brier(monkeypatch, tmp_path):
             "logreg": {"n": 30.0, "log_loss": 0.55, "brier": 0.24},
         },
     )
+    monkeypatch.setattr(
+        "betdash.models.trainer.fit_backend",
+        lambda name, X, y: {"type": name, "model": object()},
+    )
 
     fitted = trainer._fit_model(rows)
 
