@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from threading import Lock
@@ -15,6 +16,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository, Snapshot
+from betdash.ingest.backoff import reconnect_delay
 from betdash.normalize import (
     MVP_SPORTS,
     EntityRegistry,
@@ -26,6 +28,8 @@ from betdash.normalize import (
 from betdash.normalize.models import RawOdd
 
 logger = logging.getLogger(__name__)
+
+_sleep = time.sleep
 
 
 class Collector:
@@ -242,21 +246,42 @@ class Collector:
                 )
         return saved
 
+    def _fetch_with_retry(self, adapter: Any) -> tuple[Any, str, list[RawOdd] | None, str | None]:
+        """Fetch one adapter, retrying transient failures without double backoff."""
+        bookmaker = self._bookmaker(adapter)
+        handles_own_retry = bool(getattr(adapter, "handles_own_retry", False))
+        attempts = 1 if handles_own_retry else 3
+        rows: list[RawOdd] | None = None
+        error: str | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                rows = list(adapter.fetch_snapshot() or [])
+                error = None
+            except Exception as exc:
+                rows = None
+                error = f"{type(exc).__name__}: {exc}"
+                logger.warning(
+                    "collector: adapter fetch failed for %s (attempt %d/%d)",
+                    bookmaker,
+                    attempt,
+                    attempts,
+                    exc_info=True,
+                )
+            if not rows and error is None:
+                error = "retry_exhausted"
+            if rows or attempt == attempts:
+                break
+            error_count = self._error_counts.get(bookmaker, 0) or attempt
+            _sleep(min(5.0, reconnect_delay(error_count)))
+        return adapter, bookmaker, rows, error
+
     def _fetch_all_adapters(self) -> list[tuple[Any, str, list[RawOdd] | None, str | None]]:
         """Fetch all adapters concurrently, preserving submission order."""
         if not self.adapters:
             return []
 
-        def fetch(adapter: Any) -> tuple[Any, str, list[RawOdd] | None, str | None]:
-            bookmaker = self._bookmaker(adapter)
-            try:
-                return adapter, bookmaker, list(adapter.fetch_snapshot() or []), None
-            except Exception as exc:
-                logger.warning("collector: adapter fetch failed for %s", bookmaker, exc_info=True)
-                return adapter, bookmaker, None, f"{type(exc).__name__}: {exc}"
-
         with ThreadPoolExecutor(max_workers=min(4, len(self.adapters))) as pool:
-            futures = [pool.submit(fetch, adapter) for adapter in self.adapters]
+            futures = [pool.submit(self._fetch_with_retry, adapter) for adapter in self.adapters]
             return [future.result() for future in futures]
 
     def _normalize_fetched(

@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
+from betdash.ingest.backoff import reconnect_delay
 from betdash.normalize.models import RawOdd
 
 logger = logging.getLogger(__name__)
@@ -199,12 +200,6 @@ class WinlineAdapter:
             error_count=self._health.error_count + 1,
             adapter_version=ADAPTER_VERSION,
         )
-
-
-def reconnect_delay(error_count: int, base: float = 1.0, cap: float = 60.0) -> float:
-    """Exponential backoff used before the single Winline reconnect attempt."""
-
-    return min(cap, base * 2 ** max(0, error_count - 1))
 
 
 def _connect_ws(url: str, **kwargs):
