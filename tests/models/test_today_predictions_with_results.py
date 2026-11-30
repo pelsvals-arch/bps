@@ -18,7 +18,7 @@ def test_today_match_prediction_is_settled_after_result_ingest(tmp_path, monkeyp
         event_uid="today-match",
         sport="tennis",
         league="ATP",
-        participant_ids=("Djokovic N.", "Alcaraz C."),
+        participant_ids=("Alcaraz C.", "Djokovic N."),
         start_at=now + timedelta(hours=2),
         mapping_confidence=1.0,
     )
@@ -51,4 +51,5 @@ def test_today_match_prediction_is_settled_after_result_ingest(tmp_path, monkeyp
     assert settle["settled"] >= 1
     outcomes = [row for row in prediction_outcomes(repo) if row["event_uid"] == "today-match"]
     assert outcomes
-    assert outcomes[0]["actual"] == 1
+    winner = next(row for row in outcomes if row["outcome"] == "p2")
+    assert winner["actual"] == 1
