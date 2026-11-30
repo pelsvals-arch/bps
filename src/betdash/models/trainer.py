@@ -35,6 +35,12 @@ from betdash.config import Settings
 from betdash.db.repository import Repository, Snapshot
 from betdash.markets.consensus import consensus_prob
 from betdash.models.baseline import EloRating, GlickoRating, _welo_weight, score_margin
+from betdash.models.estimators import (
+    available_backends,
+    compare_backends,
+    fit_backend,
+    predict_backend,
+)
 from betdash.models.features import build_features
 from betdash.models.trainer_helpers import (  # noqa: F401 - re-exported for compatibility
     _numeric_features,
@@ -492,32 +498,43 @@ class Trainer:
         feature_names = sorted({k for row in numeric for k in row})
         X = [[row.get(k, 0.0) for k in feature_names] for row in numeric]
         y = [int(r["actual"]) for r in rows]
-        if self.settings.enable_catboost:
-            try:
-                from catboost import CatBoostClassifier
 
-                if len(set(y)) >= 2:
-                    model = CatBoostClassifier(
-                        iterations=50,
-                        depth=4,
-                        learning_rate=0.1,
-                        verbose=False,
-                        allow_writing_files=False,
-                    )
-                    model.fit(X, y)
-                    return {"type": "catboost", "model": model, "features": feature_names}
+        requested = str(getattr(self.settings, "model_backend", "auto") or "auto")
+        if self.settings.enable_catboost:
+            requested = "catboost"
+
+        comparison: dict[str, dict[str, float]] = {}
+        candidates: list[str] = []
+        if requested == "auto":
+            names = available_backends()
+            comparison = compare_backends(rows, names, window=5)
+            scored = [
+                (float(scores["log_loss"]), -int(scores.get("n") or 0), name)
+                for name, scores in comparison.items()
+                if math.isfinite(float(scores.get("log_loss", math.nan))) and scores.get("n")
+            ]
+            candidates = [name for _, _, name in sorted(scored)]
+            candidates.extend(name for name in ("hist_gb", "logreg") if name not in candidates)
+        else:
+            candidates = [requested, "logreg"]
+
+        for name in candidates:
+            try:
+                model = fit_backend(name, X, y)  # type: ignore[arg-type]
             except Exception:
-                logger.exception("CatBoost training failed; falling back to logreg")
-        try:
-            from sklearn.linear_model import LogisticRegression
-        except Exception:
-            logger.debug("trainer: sklearn unavailable, cannot train logreg", exc_info=True)
-            return None
-        if len(set(y)) < 2:
-            return {"type": "constant", "p": sum(y) / len(y), "features": feature_names}
-        model = LogisticRegression(max_iter=500)
-        model.fit(X, y)
-        return {"type": "logreg", "model": model, "features": feature_names}
+                logger.warning("Trainer backend %s failed; trying fallback", name, exc_info=True)
+                continue
+            backend_type = str(model.get("type")) if isinstance(model, dict) else name
+            self._state["model_backend"] = backend_type
+            self._state["backend_comparison"] = comparison
+            return {
+                "type": backend_type,
+                "model": model,
+                "features": feature_names,
+            }
+        self._state["model_backend"] = "logreg"
+        self._state["backend_comparison"] = comparison
+        return None
 
     @staticmethod
     def _predict_with_model(model: Any, features: dict[str, float]) -> float:
@@ -525,15 +542,20 @@ class Trainer:
             return 0.5
         if isinstance(model, dict) and model.get("type") == "constant":
             return float(model.get("p", 0.5))
-        if isinstance(model, dict) and model.get("type") in {"logreg", "catboost"}:
+        if isinstance(model, dict) and model.get("type") in {
+            "logreg",
+            "hist_gb",
+            "catboost",
+            "xgboost",
+        }:
             names = model["features"]
             clf = model["model"]
             numeric = _numeric_features(features)
-            X = [[numeric.get(k, 0.0) for k in names]]
+            vector = [numeric.get(k, 0.0) for k in names]
             try:
-                prob = float(clf.predict_proba(X)[0][1])
+                prob = predict_backend(clf, vector)
             except Exception:
-                logger.debug("trainer: predict_proba failed, using 0.5", exc_info=True)
+                logger.debug("predict_backend failed, using 0.5", exc_info=True)
                 prob = 0.5
             return min(max(prob, 1e-6), 1 - 1e-6)
         return 0.5
@@ -937,6 +959,7 @@ class Trainer:
                 "data_version": data_version,
                 "model_version": model_version,
                 "model_backend": model_backend,
+                "backend_comparison": dict(self._state.get("backend_comparison") or {}),
             }
         )
         if not edge_allowed:
