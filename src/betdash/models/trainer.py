@@ -480,6 +480,24 @@ class Trainer:
         feature_names = sorted({k for row in numeric for k in row})
         X = [[row.get(k, 0.0) for k in feature_names] for row in numeric]
         y = [int(r["actual"]) for r in rows]
+        if self.settings.enable_tabpfn_v2:
+            try:
+                from tabpfn import TabPFNClassifier
+                from tabpfn.constants import ModelVersion
+
+                if len(set(y)) >= 2:
+                    import torch
+
+                    classifier = TabPFNClassifier.create_default_for_version(
+                        ModelVersion.V2,
+                        model_path=self.settings.tabpfn_v2_model_path or "auto",
+                        device="cuda" if torch.cuda.is_available() else "cpu",
+                    )
+                    classifier.fit(X, y)
+                    return {"type": "tabpfn_v2", "model": classifier, "features": feature_names}
+            except Exception:
+                logger.exception("TabPFN v2 training failed; falling back to logreg")
+
         if self.settings.enable_catboost:
             try:
                 from catboost import CatBoostClassifier

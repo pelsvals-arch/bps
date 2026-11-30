@@ -111,6 +111,40 @@ def test_trainer_step_is_idempotent_no_new_data(tmp_path):
     assert json.loads(m1["metrics_json"])["samples"] == json.loads(m2["metrics_json"])["samples"]
 
 
+def test_trainer_fit_model_returns_tabpfn_v2_backend(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import tabpfn
+    import tabpfn.constants
+
+    class FakeTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, version, device=None, **kwargs):
+            cls.version = version
+            cls.device = device
+            cls.kwargs = kwargs
+            return cls()
+
+        def fit(self, X, y):
+            return self
+
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+    monkeypatch.setattr(tabpfn.constants, "ModelVersion", SimpleNamespace(V2=object()))
+
+    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True, tabpfn_v2_model_path="/tmp/model.ckpt"))
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
+        {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
+    ]
+
+    model = trainer._fit_model(rows)
+
+    assert model is not None
+    assert model["type"] == "tabpfn_v2"
+    assert model["model"] is not None
+    assert model["features"] == ["elo_p1", "elo_p2"]
+
+
 def test_trainer_walk_forward_metrics_recorded(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
     # two chronological events -> one walk-forward fold (train on first, test on second)
