@@ -69,6 +69,7 @@ TENNIS_ONLY_SPORT = "tennis"
 ELO_PER_RANK_UNIT = 15.0
 MARKET_PRIOR_MAX_AGE_HOURS = 6
 MIN_EDGE_FOR_STAKE = 0.015
+MIN_BACKEND_SAMPLES = 30
 TENNIS_MARKETS = frozenset(
     {
         "match_winner",
@@ -509,11 +510,17 @@ class Trainer:
             names = available_backends()
             comparison = compare_backends(rows, names, window=5)
             scored = [
-                (float(scores["log_loss"]), -int(scores.get("n") or 0), name)
+                (
+                    float(scores["log_loss"]),
+                    float(scores.get("brier", math.inf)),
+                    -int(scores.get("n") or 0),
+                    name,
+                )
                 for name, scores in comparison.items()
-                if math.isfinite(float(scores.get("log_loss", math.nan))) and scores.get("n")
+                if math.isfinite(float(scores.get("log_loss", math.nan)))
+                and int(scores.get("n") or 0) >= MIN_BACKEND_SAMPLES
             ]
-            candidates = [name for _, _, name in sorted(scored)]
+            candidates = [name for _, _, _, name in sorted(scored)]
             candidates.extend(name for name in ("hist_gb", "logreg") if name not in candidates)
         else:
             candidates = [requested, "logreg"]
@@ -547,6 +554,7 @@ class Trainer:
             "hist_gb",
             "catboost",
             "xgboost",
+            "lightgbm",
         }:
             names = model["features"]
             clf = model["model"]
