@@ -87,4 +87,6 @@ def walk_forward_windows(
         except OverflowError:
             cutoff = row_time(test_rows[0])
         train_rows = [row for row in ordered[:i] if row_time(row) <= cutoff]
+        if not train_rows:
+            continue
         yield train_rows, test_rows

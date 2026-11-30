@@ -28,6 +28,21 @@ def test_dedupe_uses_database_line_sentinel():
     assert Collector._dedupe_snapshots([a, b]) == [a]
 
 
+def test_dedupe_ignores_source_event_id():
+    a = Snapshot(
+        event_uid="e",
+        bookmaker="B",
+        market="m",
+        outcome="p1",
+        odds_decimal=2.0,
+        observed_at=NOW,
+        source_event_id="s1",
+        adapter_version="v1",
+    )
+    b = replace(a, source_event_id="s2")
+    assert Collector._dedupe_snapshots([a, b]) == [a]
+
+
 class FakeAdapter:
     bookmaker = "pari"
     adapter_version = "fake/1"

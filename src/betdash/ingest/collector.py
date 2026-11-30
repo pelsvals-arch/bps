@@ -299,7 +299,7 @@ class Collector:
 
     @staticmethod
     def _dedupe_snapshots(snapshots: list[Snapshot]) -> list[Snapshot]:
-        def key(snapshot: Snapshot) -> tuple[str, str, str, str, float, datetime, str, str]:
+        def key(snapshot: Snapshot) -> tuple[str, str, str, str, float, datetime, str]:
             return (
                 str(snapshot.event_uid),
                 str(snapshot.bookmaker),
@@ -307,11 +307,10 @@ class Collector:
                 str(snapshot.outcome),
                 float(snapshot.line) if snapshot.line is not None else -1e308,
                 snapshot.observed_at,
-                str(snapshot.source_event_id),
                 str(snapshot.adapter_version),
             )
 
-        seen: set[tuple[str, str, str, str, float, datetime, str, str]] = set()
+        seen: set[tuple[str, str, str, str, float, datetime, str]] = set()
         result: list[Snapshot] = []
         for snapshot in sorted(snapshots, key=key):
             identity = key(snapshot)

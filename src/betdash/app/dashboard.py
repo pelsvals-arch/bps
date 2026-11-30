@@ -193,6 +193,12 @@ class StreamlitRuntime:
             rows = repo.list_adapter_health()
         else:
             rows = repo.adapter_health()
+        correction_counts = (
+            repo.correction_counts_by_bookmaker()
+            if repo is not None and hasattr(repo, "correction_counts_by_bookmaker")
+            else {}
+        )
+        model_version = self.training_status()["features_version"]
         return [
             {
                 "bookmaker": r.bookmaker,
@@ -204,6 +210,8 @@ class StreamlitRuntime:
                 "rows_last_poll": getattr(r, "rows_last_poll", None),
                 "payload_hash": getattr(r, "payload_hash", None),
                 "freshness_sec": getattr(r, "freshness_sec", None),
+                "correction_count": int(correction_counts.get(r.bookmaker, 0)),
+                "model_version": model_version,
             }
             for r in list(rows or [])
         ]

@@ -9,7 +9,7 @@ NEW_COLUMNS = {
     "payload_hash",
     "market_version",
     "correction_type",
-    "superseded_by",
+    "supersedes",
     "run_id",
 }
 
@@ -58,7 +58,7 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
         columns = {row[1] for row in connection.execute("PRAGMA table_info(odds_snapshots)")}
         row = connection.execute(
             "SELECT event_uid, payload_hash, market_version, correction_type, "
-            "superseded_by, run_id FROM odds_snapshots"
+            "supersedes, run_id FROM odds_snapshots"
         ).fetchone()
 
     assert NEW_COLUMNS <= columns
@@ -81,7 +81,7 @@ def test_snapshot_traceability_fields_roundtrip(tmp_path):
         payload_hash="abc",
         market_version="v1",
         correction_type=None,
-        superseded_by=None,
+        supersedes=None,
         run_id="run-1",
     )
 
@@ -90,5 +90,5 @@ def test_snapshot_traceability_fields_roundtrip(tmp_path):
     assert loaded.payload_hash == "abc"
     assert loaded.market_version == "v1"
     assert loaded.correction_type is None
-    assert loaded.superseded_by is None
+    assert loaded.supersedes is None
     assert loaded.run_id == "run-1"

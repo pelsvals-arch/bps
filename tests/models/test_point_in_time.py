@@ -31,6 +31,22 @@ def test_walk_forward_windows_respect_embargo():
     assert second_test == [rows[2]]
 
 
+def test_walk_forward_windows_skips_empty_train_folds():
+    rows = [
+        {"event_start_at": T + timedelta(minutes=minute), "y": minute}
+        for minute in range(3)
+    ]
+    windows = list(
+        trainer_helpers.walk_forward_windows(
+            rows,
+            window=1,
+            embargo=timedelta(minutes=5),
+            row_time=lambda r: r["event_start_at"],
+        )
+    )
+    assert windows == []
+
+
 def test_build_features_ignores_result_after_as_of(tmp_path):
     repo = Repository(str(tmp_path / "point_in_time.sqlite"))
     event = CanonicalEvent(

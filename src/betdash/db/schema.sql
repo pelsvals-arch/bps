@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS odds_snapshots (
     payload_hash TEXT,
     market_version TEXT,
     correction_type TEXT,
-    superseded_by INTEGER,
+    supersedes INTEGER,
     run_id TEXT,
     UNIQUE (event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)
 );

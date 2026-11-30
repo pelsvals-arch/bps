@@ -8,7 +8,7 @@
 
 ## Сигнал обнаружения
 
-- `replay_report(repo)` вернул `corrections > 0`, `unmatched_superseded_by > 0` или `payload_hash_conflicts > 0`;
+- `replay_report(repo)` вернул `corrections > 0`, `unmatched_supersedes > 0` или `payload_hash_conflicts > 0`;
 - в дашборде выросло число бейджей «правок: N»;
 - старые и новые снимки одного события имеют разные `payload_hash`.
 
@@ -23,7 +23,7 @@
 ## Сверка восстановления
 
 - `replay_report` для затронутых событий показывает ожидаемое число `corrections`;
-- `unmatched_superseded_by == 0`;
+- `unmatched_supersedes == 0`;
 - `payload_hash_conflicts` объяснён или равен нулю;
 - число снимков до и после replay совпадает с ожидаемым.
 

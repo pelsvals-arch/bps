@@ -69,7 +69,7 @@ INSERT INTO odds_snapshots (
     payload_hash,
     market_version,
     correction_type,
-    superseded_by,
+    supersedes,
     run_id
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)
@@ -92,7 +92,7 @@ SELECT
     payload_hash,
     market_version,
     correction_type,
-    superseded_by,
+    supersedes,
     run_id
 FROM (
     SELECT
@@ -183,7 +183,7 @@ class Snapshot:
     payload_hash: str | None = None
     market_version: str | None = None
     correction_type: str | None = None
-    superseded_by: int | None = None
+    supersedes: int | None = None
     run_id: str | None = None
 
 
@@ -252,7 +252,7 @@ def _snapshot_from_row(row: sqlite3.Row) -> Snapshot:
         payload_hash=row["payload_hash"] if "payload_hash" in keys else None,
         market_version=row["market_version"] if "market_version" in keys else None,
         correction_type=row["correction_type"] if "correction_type" in keys else None,
-        superseded_by=row["superseded_by"] if "superseded_by" in keys else None,
+        supersedes=row["supersedes"] if "supersedes" in keys else None,
         run_id=row["run_id"] if "run_id" in keys else None,
     )
 
@@ -534,7 +534,7 @@ class Repository:
             ("payload_hash", "TEXT"),
             ("market_version", "TEXT"),
             ("correction_type", "TEXT"),
-            ("superseded_by", "INTEGER"),
+            ("supersedes", "INTEGER"),
             ("run_id", "TEXT"),
         ):
             if name not in cols:
@@ -569,7 +569,7 @@ class Repository:
                 row.payload_hash,
                 row.market_version,
                 row.correction_type,
-                row.superseded_by,
+                row.supersedes,
                 row.run_id,
             )
             for row in rows
@@ -603,7 +603,40 @@ class Repository:
         )
         with self._connect() as connection:
             cursor = connection.execute(_INSERT_SNAPSHOT, params)
-            return int(cursor.lastrowid or 0)
+            if cursor.rowcount:
+                return int(cursor.lastrowid or 0)
+            row = connection.execute(
+                """
+                SELECT id FROM odds_snapshots
+                WHERE event_uid = ? AND bookmaker = ? AND market = ?
+                  AND outcome = ? AND line_key = ? AND observed_at = ?
+                  AND adapter_version = ? AND supersedes = ?
+                """,
+                (
+                    snapshot.event_uid,
+                    snapshot.bookmaker,
+                    snapshot.market,
+                    snapshot.outcome,
+                    float(snapshot.line) if snapshot.line is not None else -1e308,
+                    _to_iso(snapshot.observed_at),
+                    f"{snapshot.adapter_version}#corr{int(supersedes_id)}",
+                    int(supersedes_id),
+                ),
+            ).fetchone()
+            return int(row["id"]) if row else 0
+
+    def correction_counts_by_bookmaker(self) -> dict[str, int]:
+        """Count appended correction rows per bookmaker."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT bookmaker, COUNT(*) AS count
+                FROM odds_snapshots
+                WHERE correction_type IS NOT NULL
+                GROUP BY bookmaker
+                """
+            ).fetchall()
+        return {str(row["bookmaker"]): int(row["count"]) for row in rows}
 
     def last_snapshots(self, event_uid: str) -> list[Snapshot]:
         """Return the latest stored price per bookmaker, market, outcome and line."""
@@ -639,7 +672,7 @@ class Repository:
         sql = f"""
         SELECT event_uid, bookmaker, market, outcome, line, odds_decimal, observed_at,
                source_event_id, source_url, adapter_version, is_live,
-               payload_hash, market_version, correction_type, superseded_by, run_id
+               payload_hash, market_version, correction_type, supersedes, run_id
         FROM odds_snapshots
         WHERE {" AND ".join(where)}
         ORDER BY observed_at ASC, id ASC

@@ -24,7 +24,7 @@
 
 - `freshness_sec` вернулся в рабочий диапазон (≤900 сек);
 - последний снимок имеет ожидаемый `adapter_version` и `payload_hash`;
-- `replay_report` не показывает `unmatched_superseded_by` или неожиданных `payload_hash_conflicts`;
+- `replay_report` не показывает `unmatched_supersedes` или неожиданных `payload_hash_conflicts`;
 - дашборд показывает бейдж «актуально» вместе с версией и числом правок.
 
 ## Критерии выхода
