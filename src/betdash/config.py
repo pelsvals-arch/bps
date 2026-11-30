@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     betboom_line_path: str = "/siteapi/line/line"
     checkpoint_dir: str = "data/checkpoints"
     enable_catboost: bool = False
+    enable_tabpfn_v2: bool = False
+    tabpfn_v2_model_path: str | None = None
     max_daily_loss: float = float("inf")
     max_predictions: int = 2000
     tennis_prediction_horizon_hours: int = 72
