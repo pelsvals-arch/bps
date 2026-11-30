@@ -1,0 +1,155 @@
+"""Pluggable model backends with dependency-free built-ins."""
+
+from __future__ import annotations
+
+import importlib.util
+import logging
+import math
+from datetime import datetime, timedelta, timezone
+from typing import Any, Literal
+
+from sklearn.linear_model import LogisticRegression
+
+from betdash.models.trainer_helpers import walk_forward_windows
+
+logger = logging.getLogger(__name__)
+
+BackendName = Literal["logreg", "hist_gb", "catboost", "xgboost"]
+_EPS = 1e-12
+
+
+def available_backends() -> list[BackendName]:
+    """Return backends whose dependencies are importable in this environment."""
+    names: list[BackendName] = ["logreg", "hist_gb"]
+    try:
+        if importlib.util.find_spec("catboost") is not None:
+            names.append("catboost")
+    except (ImportError, ValueError):
+        pass
+    try:
+        if importlib.util.find_spec("xgboost") is not None:
+            names.append("xgboost")
+    except (ImportError, ValueError):
+        pass
+    return names
+
+
+def _constant_model(y: list[int]) -> dict[str, float]:
+    return {"type": "constant", "p": sum(int(v) for v in y) / len(y)}
+
+
+def fit_backend(name: BackendName, X: list[list[float]], y: list[int]) -> Any:
+    """Fit a backend on a numeric matrix and binary targets."""
+    targets = [int(value) for value in y]
+    if not targets or len(set(targets)) < 2:
+        return _constant_model(targets or [0])
+    if name == "logreg":
+        return LogisticRegression(max_iter=500).fit(X, targets)
+    if name == "hist_gb":
+        from sklearn.ensemble import HistGradientBoostingClassifier
+
+        return HistGradientBoostingClassifier(
+            max_iter=30,
+            max_leaf_nodes=7,
+            learning_rate=0.1,
+        ).fit(X, targets)
+    if name == "catboost":
+        if "catboost" not in available_backends():
+            raise RuntimeError("catboost is not installed")
+        from catboost import CatBoostClassifier
+
+        return CatBoostClassifier(
+            iterations=5,
+            depth=3,
+            loss_function="Logloss",
+            verbose=False,
+            allow_writing_files=False,
+        ).fit(X, targets)
+    if name == "xgboost":
+        if "xgboost" not in available_backends():
+            raise RuntimeError("xgboost is not installed")
+        from xgboost import XGBClassifier
+
+        return XGBClassifier(
+            n_estimators=5,
+            max_depth=3,
+            eval_metric="logloss",
+            suppress_warnings=True,
+        ).fit(X, targets)
+    raise ValueError(f"unknown backend: {name}")
+
+
+def predict_backend(model: Any, vector: list[float]) -> float:
+    """Return P(class 1) for a fitted backend."""
+    if isinstance(model, dict) and model.get("type") == "constant":
+        return float(model["p"])
+    row = [vector]
+    probabilities = model.predict_proba(row)[0]
+    classes = list(getattr(model, "classes_", [0, 1]))
+    try:
+        index = classes.index(1)
+    except ValueError:
+        index = len(classes) - 1
+    return float(probabilities[index])
+
+
+def _row_time(row: dict[str, Any]) -> datetime:
+    raw = row.get("event_start_at") or row.get("observed_at")
+    text = str(raw or "").replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _vector(row: dict[str, Any]) -> list[float]:
+    features = row.get("features") or {}
+    values = features.values() if isinstance(features, dict) else features
+    out: list[float] = []
+    for value in values:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            number = 0.0
+        out.append(number if math.isfinite(number) else 0.0)
+    return out or [0.0]
+
+
+def _scores(pairs: list[tuple[float, int]]) -> dict[str, float]:
+    if not pairs:
+        return {"n": 0, "brier": math.nan, "log_loss": math.nan}
+    brier = 0.0
+    loss = 0.0
+    for raw_prob, actual in pairs:
+        p = min(1.0 - _EPS, max(_EPS, float(raw_prob)))
+        brier += (p - actual) ** 2
+        loss += -(math.log(p) if actual == 1 else math.log(1.0 - p))
+    n = len(pairs)
+    return {"n": n, "brier": brier / n, "log_loss": loss / n}
+
+
+def compare_backends(
+    rows: list[dict[str, Any]],
+    names: list[BackendName],
+    window: int = 5,
+) -> dict[str, dict[str, float]]:
+    """Compare backends on chronological walk-forward folds."""
+    usable = [name for name in names if name in available_backends()]
+    predictions: dict[str, list[tuple[float, int]]] = {name: [] for name in usable}
+    ordered = sorted(rows, key=_row_time)
+    for train_rows, test_rows in walk_forward_windows(ordered, window, timedelta(0), _row_time):
+        X_train = [_vector(row) for row in train_rows]
+        y_train = [int(row.get("actual") or 0) for row in train_rows]
+        for name in usable:
+            try:
+                model = fit_backend(name, X_train, y_train)
+            except Exception:
+                logger.debug("estimators: failed to fit %s", name, exc_info=True)
+                continue
+            for row in test_rows:
+                probability = predict_backend(model, _vector(row))
+                predictions[name].append((probability, int(row.get("actual") or 0)))
+    return {name: _scores(pairs) for name, pairs in predictions.items()}

@@ -1,0 +1,33 @@
+from betdash.models.estimators import (
+    available_backends,
+    compare_backends,
+    fit_backend,
+    predict_backend,
+)
+
+
+def test_available_backends_always_contains_builtin_backends():
+    names = available_backends()
+    assert "logreg" in names
+    assert "hist_gb" in names
+
+
+def test_fit_predict_hist_gb_returns_probability():
+    model = fit_backend("hist_gb", [[0.0], [1.0], [2.0], [3.0]], [0, 0, 1, 1])
+    assert 0.0 < predict_backend(model, [3.0]) <= 1.0
+
+
+def test_compare_backends_reports_n_and_log_loss():
+    rows = [
+        {
+            "features": {"x": float(i)},
+            "actual": i % 2,
+            "event_start_at": f"2026-01-0{i + 1}T10:00:00+00:00",
+        }
+        for i in range(7)
+    ]
+    report = compare_backends(rows, ["logreg", "hist_gb"], window=3)
+    for name in ("logreg", "hist_gb"):
+        assert "n" in report[name]
+        assert "log_loss" in report[name]
+        assert report[name]["n"] > 0
