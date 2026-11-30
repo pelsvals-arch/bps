@@ -580,6 +580,31 @@ class Repository:
             connection.executemany(_INSERT_SNAPSHOT, parameters)
             return connection.total_changes - before
 
+    def record_correction(self, snapshot: Snapshot, supersedes_id: int) -> int:
+        """Append a correction row pointing at an earlier snapshot id."""
+        params = (
+            snapshot.event_uid,
+            snapshot.bookmaker,
+            snapshot.market,
+            snapshot.outcome,
+            snapshot.line,
+            float(snapshot.line) if snapshot.line is not None else -1e308,
+            snapshot.odds_decimal,
+            _to_iso(snapshot.observed_at),
+            snapshot.source_event_id,
+            snapshot.source_url,
+            f"{snapshot.adapter_version}#corr{int(supersedes_id)}",
+            int(snapshot.is_live),
+            snapshot.payload_hash,
+            snapshot.market_version or snapshot.adapter_version,
+            snapshot.correction_type or "provider",
+            int(supersedes_id),
+            snapshot.run_id,
+        )
+        with self._connect() as connection:
+            cursor = connection.execute(_INSERT_SNAPSHOT, params)
+            return int(cursor.lastrowid or 0)
+
     def last_snapshots(self, event_uid: str) -> list[Snapshot]:
         """Return the latest stored price per bookmaker, market, outcome and line."""
 
