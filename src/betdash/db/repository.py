@@ -211,9 +211,11 @@ class AdapterHealth:
     parse_errors: int | None = None
 
 
-def _to_iso(value: datetime | None) -> str | None:
+def _to_iso(value: datetime | str | None) -> str | None:
     if value is None:
         return None
+    if isinstance(value, str):
+        return value
     if value.tzinfo is not None:
         value = value.astimezone(timezone.utc)
     return value.isoformat(timespec="microseconds")
@@ -969,6 +971,10 @@ class Repository:
             "clv": "ALTER TABLE predictions ADD COLUMN clv REAL",
             "actual_outcome": "ALTER TABLE predictions ADD COLUMN actual_outcome INTEGER",
             "settled_at": "ALTER TABLE predictions ADD COLUMN settled_at TEXT",
+            "raw_model_prob": "ALTER TABLE predictions ADD COLUMN raw_model_prob REAL",
+            "market_prob": "ALTER TABLE predictions ADD COLUMN market_prob REAL",
+            "market_coverage": "ALTER TABLE predictions ADD COLUMN market_coverage INTEGER",
+            "market_observed_at": "ALTER TABLE predictions ADD COLUMN market_observed_at TEXT",
         }.items():
             if name not in cols:
                 connection.execute(ddl)
@@ -1027,8 +1033,9 @@ class Repository:
                 """
                 INSERT INTO predictions (
                     prediction_id, model_run_id, event_uid, market, outcome, line, model_prob,
-                    odds_decimal, bookmaker, observed_at, decision_observed_at, event_start_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    odds_decimal, bookmaker, observed_at, decision_observed_at, event_start_at,
+                    raw_model_prob, market_prob, market_coverage, market_observed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -1044,6 +1051,10 @@ class Repository:
                         _to_iso(r.get("observed_at")) or _to_iso(datetime.now(timezone.utc)),
                         _to_iso(r.get("decision_observed_at") or r.get("observed_at")),
                         _to_iso(r.get("event_start_at")),
+                        float(r["raw_model_prob"]) if r.get("raw_model_prob") is not None else None,
+                        float(r["market_prob"]) if r.get("market_prob") is not None else None,
+                        int(r["market_coverage"]) if r.get("market_coverage") is not None else None,
+                        _to_iso(r.get("market_observed_at")),
                     )
                     for r in rows
                 ],

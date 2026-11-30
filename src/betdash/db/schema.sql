@@ -113,7 +113,11 @@ CREATE TABLE IF NOT EXISTS predictions (
     closing_odds REAL,
     clv REAL,
     actual_outcome INTEGER,
-    settled_at TEXT
+    settled_at TEXT,
+    raw_model_prob REAL,
+    market_prob REAL,
+    market_coverage INTEGER,
+    market_observed_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS prediction_outcomes (
