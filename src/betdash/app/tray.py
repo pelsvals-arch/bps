@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -81,9 +82,17 @@ class TrayController:
                 self._refresh_icon_locked()
                 return
             try:
+                env = os.environ.copy()
+                root = Path(__file__).resolve().parents[3]
+                src = root / "src"
+                env["PYTHONPATH"] = str(src) + (
+                    os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+                )
+                env.setdefault("PYSTRAY_BACKEND", "appindicator")
                 self._dashboard_process = subprocess.Popen(
                     list(self.dashboard_command),
-                    cwd=self.workdir,
+                    cwd=self.workdir or str(root),
+                    env=env,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     text=True,

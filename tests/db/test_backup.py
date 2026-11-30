@@ -37,7 +37,13 @@ def test_backup_cli_non_destructive(tmp_path):
     sqlite3.connect(db).close()
     env = {**os.environ, "PYTHONPATH": "src", "DB_PATH": str(db)}
     out = tmp_path / "out.sqlite"
-    r = subprocess.run([sys.executable, "-m", "betdash.app", "backup", str(out)], capture_output=True, text=True, env=env, cwd=str(Path.cwd()))
+    r = subprocess.run(
+        [sys.executable, "-m", "betdash.app", "backup", str(out)],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=str(Path.cwd()),
+    )
     assert r.returncode == 0, r.stderr + r.stdout
     payload = json.loads(r.stdout)
     assert payload["ok"] is True

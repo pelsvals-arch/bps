@@ -168,7 +168,10 @@ CREATE TABLE IF NOT EXISTS adapter_health (
     last_error TEXT,
     rows_last_poll INTEGER,
     payload_hash TEXT,
-    freshness_sec REAL
+    freshness_sec REAL,
+    rows_parsed INTEGER,
+    rows_dropped INTEGER,
+    parse_errors INTEGER
 );
 
 -- Closing lines: last pre-start odds snapshot per (event, market, outcome)

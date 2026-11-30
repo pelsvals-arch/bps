@@ -374,3 +374,38 @@ def test_poll_once_isolates_canonical_upsert_failure(tmp_path):
     health = {h.bookmaker: h for h in collector.health()}
     assert health["pari"].status == "degraded"
     assert health["fonbet"].status == "ok"
+
+
+def test_collector_persists_parse_telemetry(tmp_path):
+    class MixedAdapter:
+        bookmaker = "pari"
+        adapter_version = "fake/1"
+
+        def fetch_snapshot(self):
+            return [
+                make_raw(outcome="p1", is_live=True),  # dropped live
+                make_raw(outcome="p2", sport="football"),  # dropped non-MVP
+                make_raw(outcome="p1"),  # good
+            ]
+
+        def health(self):
+            return AdapterHealth(
+                bookmaker="pari",
+                status="ok",
+                last_success=None,
+                error_count=0,
+                adapter_version="fake/1",
+            )
+
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    registry = EntityRegistry({"Djokovic N.": "djokovic", "Sinner J.": "sinner"})
+    collector = Collector(Settings(), repo, [MixedAdapter()], registry)
+    saved = collector.poll_once()
+    assert saved == 1
+    health = {h.bookmaker: h for h in collector.health()}
+    h = health["pari"]
+    assert h.status == "ok"
+    assert h.rows_last_poll == 3
+    assert int(h.rows_parsed or 0) == 1
+    assert int(h.rows_dropped or 0) == 2
+    assert int(h.parse_errors or 0) == 0
