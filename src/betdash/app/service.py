@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 SERVICE_NAME = "betdash.service"
+WORKER_SERVICE_NAME = "betdash-worker.service"
 
 
 def _project_root() -> Path:
@@ -23,6 +24,10 @@ def _user_systemd_dir() -> Path:
 
 def service_path() -> Path:
     return _user_systemd_dir() / SERVICE_NAME
+
+
+def worker_service_path() -> Path:
+    return _user_systemd_dir() / WORKER_SERVICE_NAME
 
 
 def logs_dir() -> Path:
@@ -42,7 +47,7 @@ def render_unit() -> str:
     # systemd: WorkingDirectory/StandardOutput append paths are not quoted;
     # ExecStart may quote arguments to handle spaces in project paths.
     return f"""[Unit]
-Description=BetDash 24/7 runtime (dashboard + collector + trainer)
+Description=BetDash dashboard (background worker is separate)
 After=network-online.target
 Wants=network-online.target
 
@@ -51,11 +56,38 @@ Type=simple
 WorkingDirectory={root}
 Environment="PYTHONPATH={src}"
 Environment=PYTHONUNBUFFERED=1
+Environment=DASHBOARD_WORKERS_ENABLED=0
 ExecStart="{py}" -m streamlit run "{dashboard_page}" --server.headless true --server.address 127.0.0.1 --server.port 8501
 Restart=always
 RestartSec=10
 StandardOutput=append:{log_dir / "betdash-service.log"}
 StandardError=append:{log_dir / "betdash-service.err.log"}
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def render_worker_unit() -> str:
+    root = _project_root()
+    src = root / "src"
+    py = _python_exec()
+    log_dir = logs_dir()
+    return f"""[Unit]
+Description=BetDash background worker (collector + trainer)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory={root}
+Environment="PYTHONPATH={src}"
+Environment=PYTHONUNBUFFERED=1
+ExecStart="{py}" -m betdash.app --worker
+Restart=always
+RestartSec=10
+StandardOutput=append:{log_dir / "betdash-worker.log"}
+StandardError=append:{log_dir / "betdash-worker.err.log"}
 
 [Install]
 WantedBy=default.target
@@ -102,6 +134,53 @@ def remove_service() -> dict[str, object]:
         return {"ok": False, "error": "systemctl not found"}
     stop = _systemctl("disable", "--now", SERVICE_NAME)
     path = service_path()
+    if path.exists():
+        path.unlink()
+    daemon = _systemctl("daemon-reload")
+    return {
+        "ok": daemon.returncode == 0,
+        "path": str(path),
+        "stop_disable": stop.returncode,
+        "daemon_reload": daemon.returncode,
+        "stderr": "\n".join(x for x in [stop.stderr, daemon.stderr] if x).strip(),
+    }
+
+
+def install_worker(enable_now: bool = True) -> dict[str, object]:
+    if shutil.which("systemctl") is None:
+        return {"ok": False, "error": "systemctl not found"}
+    logs_dir().mkdir(parents=True, exist_ok=True)
+    path = worker_service_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_worker_unit(), encoding="utf-8")
+    daemon = _systemctl("daemon-reload")
+    enable = _systemctl("enable", WORKER_SERVICE_NAME) if enable_now else None
+    start = _systemctl("restart", WORKER_SERVICE_NAME) if enable_now else None
+    return {
+        "ok": daemon.returncode == 0
+        and (enable is None or enable.returncode == 0)
+        and (start is None or start.returncode == 0),
+        "path": str(path),
+        "daemon_reload": daemon.returncode,
+        "enable": None if enable is None else enable.returncode,
+        "start": None if start is None else start.returncode,
+        "stderr": "\n".join(
+            x
+            for x in [
+                (enable.stderr if enable else ""),
+                (start.stderr if start else ""),
+                daemon.stderr,
+            ]
+            if x
+        ).strip(),
+    }
+
+
+def remove_worker() -> dict[str, object]:
+    if shutil.which("systemctl") is None:
+        return {"ok": False, "error": "systemctl not found"}
+    stop = _systemctl("disable", "--now", WORKER_SERVICE_NAME)
+    path = worker_service_path()
     if path.exists():
         path.unlink()
     daemon = _systemctl("daemon-reload")
