@@ -46,6 +46,9 @@ class Collector:
         self._error_counts: dict[str, int] = {}
         self._last_success: dict[str, datetime | None] = {}
         self._adapter_versions: dict[str, str] = {}
+        self._rows_parsed: dict[str, int] = {}
+        self._rows_dropped: dict[str, int] = {}
+        self._parse_errors: dict[str, int] = {}
         self._seed_health_from_repository()
 
     def poll_once(self) -> int:
@@ -69,6 +72,9 @@ class Collector:
             self._error_counts[row.bookmaker] = row.error_count
             self._last_success[row.bookmaker] = row.last_success
             self._adapter_versions[row.bookmaker] = row.adapter_version
+            self._rows_parsed[row.bookmaker] = int(getattr(row, "rows_parsed", 0) or 0)
+            self._rows_dropped[row.bookmaker] = int(getattr(row, "rows_dropped", 0) or 0)
+            self._parse_errors[row.bookmaker] = int(getattr(row, "parse_errors", 0) or 0)
 
     def _ensure_bookmaker_state(self, adapter: Any, bookmaker: str) -> None:
         if bookmaker in self._error_counts:
@@ -90,9 +96,15 @@ class Collector:
             self._error_counts[bookmaker] = row.error_count
             self._last_success[bookmaker] = row.last_success
             self._adapter_versions[bookmaker] = row.adapter_version
+            self._rows_parsed[bookmaker] = int(getattr(row, "rows_parsed", 0) or 0)
+            self._rows_dropped[bookmaker] = int(getattr(row, "rows_dropped", 0) or 0)
+            self._parse_errors[bookmaker] = int(getattr(row, "parse_errors", 0) or 0)
             return
         self._error_counts.setdefault(bookmaker, 0)
         self._last_success.setdefault(bookmaker, None)
+        self._rows_parsed.setdefault(bookmaker, 0)
+        self._rows_dropped.setdefault(bookmaker, 0)
+        self._parse_errors.setdefault(bookmaker, 0)
         try:
             self._adapter_versions.setdefault(bookmaker, self._adapter_version(adapter))
         except Exception:
@@ -107,24 +119,38 @@ class Collector:
 
         snapshots: list[Snapshot] = []
         events: dict[str, Any] = {}
-        ready: list[tuple[Any, str, int, str, set[str]]] = []
+        ready: list[tuple[Any, str, int, str, set[str], dict[str, int | bool]]] = []
 
         for adapter, bookmaker, raw_odds, fetch_error in self._fetch_all_adapters():
             if fetch_error is not None:
                 logger.warning("Adapter %s fetch failed: %s", bookmaker, fetch_error)
-                self._mark_degraded(adapter, bookmaker, last_error=fetch_error, rows_last_poll=0)
+                self._mark_degraded(
+                    adapter,
+                    bookmaker,
+                    last_error=fetch_error,
+                    rows_last_poll=0,
+                    rows_parsed=0,
+                    rows_dropped=0,
+                    parse_errors=0,
+                )
                 continue
 
             if not raw_odds:
                 logger.info("Adapter %s returned empty snapshot", bookmaker)
                 self._mark_degraded(
-                    adapter, bookmaker, last_error="empty_snapshot", rows_last_poll=0
+                    adapter,
+                    bookmaker,
+                    last_error="empty_snapshot",
+                    rows_last_poll=0,
+                    rows_parsed=0,
+                    rows_dropped=0,
+                    parse_errors=0,
                 )
                 continue
 
             payload_hash = self._payload_hash(raw_odds)
             try:
-                normalized, canonicals, had_persistable = self._normalize_fetched(adapter, raw_odds)
+                normalized, canonicals, stats = self._normalize_fetched(adapter, raw_odds)
             except Exception as exc:
                 logger.exception("Adapter %s normalization failed", bookmaker)
                 self._mark_degraded(
@@ -133,9 +159,13 @@ class Collector:
                     last_error=f"ingest:{type(exc).__name__}",
                     rows_last_poll=len(raw_odds),
                     payload_hash=payload_hash,
+                    rows_parsed=0,
+                    rows_dropped=len(raw_odds),
+                    parse_errors=1,
                 )
                 continue
 
+            had_persistable = bool(stats.get("persistable"))
             if not had_persistable:
                 self._mark_degraded(
                     adapter,
@@ -143,13 +173,16 @@ class Collector:
                     last_error="no_persistable_rows",
                     rows_last_poll=len(raw_odds),
                     payload_hash=payload_hash,
+                    rows_parsed=int(stats.get("parsed", 0)),
+                    rows_dropped=int(stats.get("dropped", 0)),
+                    parse_errors=int(stats.get("parse_errors", 0)),
                 )
                 continue
 
             snapshots.extend(normalized)
             events.update(canonicals)
             contributed = {str(snapshot.event_uid) for snapshot in normalized}
-            ready.append((adapter, bookmaker, len(raw_odds), payload_hash, contributed))
+            ready.append((adapter, bookmaker, len(raw_odds), payload_hash, contributed, stats))
 
         if not snapshots:
             return 0
@@ -165,20 +198,26 @@ class Collector:
             saved = self.repository.save_snapshots(self._dedupe_snapshots(snapshots))
         except Exception as exc:
             logger.exception("collector: failed to save snapshots")
-            for adapter, bookmaker, rows, payload_hash, _ in ready:
+            for adapter, bookmaker, rows, payload_hash, _, stats in ready:
                 self._mark_degraded(
                     adapter,
                     bookmaker,
                     last_error=f"persist:{type(exc).__name__}",
                     rows_last_poll=rows,
                     payload_hash=payload_hash,
+                    rows_parsed=int(stats.get("parsed", 0)),
+                    rows_dropped=int(stats.get("dropped", 0)),
+                    parse_errors=int(stats.get("parse_errors", 0)),
                 )
             return 0
 
-        for adapter, bookmaker, rows, payload_hash, contributed in ready:
+        for adapter, bookmaker, rows, payload_hash, contributed, stats in ready:
             failure = next(
                 (failed_events[uid] for uid in contributed if uid in failed_events), None
             )
+            parsed = int(stats.get("parsed", 0))
+            dropped = int(stats.get("dropped", 0))
+            parse_errors = int(stats.get("parse_errors", 0))
             if failure is not None:
                 self._mark_degraded(
                     adapter,
@@ -186,9 +225,20 @@ class Collector:
                     last_error=failure,
                     rows_last_poll=rows,
                     payload_hash=payload_hash,
+                    rows_parsed=parsed,
+                    rows_dropped=dropped,
+                    parse_errors=parse_errors,
                 )
             else:
-                self._mark_ok(adapter, bookmaker, rows_last_poll=rows, payload_hash=payload_hash)
+                self._mark_ok(
+                    adapter,
+                    bookmaker,
+                    rows_last_poll=rows,
+                    payload_hash=payload_hash,
+                    rows_parsed=parsed,
+                    rows_dropped=dropped,
+                    parse_errors=parse_errors,
+                )
         return saved
 
     def _fetch_all_adapters(self) -> list[tuple[Any, str, list[RawOdd] | None, str | None]]:
@@ -210,26 +260,35 @@ class Collector:
 
     def _normalize_fetched(
         self, adapter: Any, raw_odds: list[RawOdd]
-    ) -> tuple[list[Snapshot], dict[str, Any], bool]:
+    ) -> tuple[list[Snapshot], dict[str, Any], dict[str, int | bool]]:
         snapshots: list[Snapshot] = []
         events: dict[str, Any] = {}
-        had_persistable = False
+        stats: dict[str, int | bool] = {
+            "parsed": 0,
+            "dropped": 0,
+            "parse_errors": 0,
+            "persistable": False,
+        }
         for raw in raw_odds:
             try:
                 if raw.is_live:
+                    stats["dropped"] = int(stats["dropped"]) + 1
                     continue
                 sport = canon_sport(raw.sport)
                 market = canon_market(raw.market, raw.bookmaker)
                 if sport not in MVP_SPORTS:
+                    stats["dropped"] = int(stats["dropped"]) + 1
                     continue
                 if (
                     market.startswith("unknown_")
                     and len(tuple(getattr(raw, "participants", ()) or ())) < 2
                 ):
                     # Stat/prop noise often has no two-sided event identity.
+                    stats["dropped"] = int(stats["dropped"]) + 1
                     continue
                 canonical = normalize_event(raw, self.registry)
                 if canonical.mapping_confidence < 0.5:
+                    stats["dropped"] = int(stats["dropped"]) + 1
                     continue
                 snapshot = Snapshot(
                     event_uid=canonical.event_uid,
@@ -246,15 +305,18 @@ class Collector:
                 )
                 snapshots.append(snapshot)
                 events[canonical.event_uid] = canonical
-                had_persistable = True
+                stats["parsed"] = int(stats["parsed"]) + 1
+                stats["persistable"] = True
             except Exception:
+                stats["parse_errors"] = int(stats["parse_errors"]) + 1
+                stats["dropped"] = int(stats["dropped"]) + 1
                 logger.debug(
                     "collector: snapshot normalization skipped row for %s",
-                    raw.bookmaker,
+                    getattr(raw, "bookmaker", "?"),
                     exc_info=True,
                 )
                 continue
-        return snapshots, events, had_persistable
+        return snapshots, events, stats
 
     @staticmethod
     def _payload_hash(raw_odds: list[RawOdd]) -> str:
@@ -356,6 +418,9 @@ class Collector:
         *,
         rows_last_poll: int | None = None,
         payload_hash: str | None = None,
+        rows_parsed: int | None = None,
+        rows_dropped: int | None = None,
+        parse_errors: int | None = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         self._error_counts[bookmaker] = 0
@@ -373,6 +438,9 @@ class Collector:
             rows_last_poll=rows_last_poll,
             payload_hash=payload_hash,
             freshness_sec=freshness,
+            rows_parsed=rows_parsed,
+            rows_dropped=rows_dropped,
+            parse_errors=parse_errors,
         )
 
     def _mark_degraded(
@@ -383,6 +451,9 @@ class Collector:
         last_error: str | None = None,
         rows_last_poll: int | None = None,
         payload_hash: str | None = None,
+        rows_parsed: int | None = None,
+        rows_dropped: int | None = None,
+        parse_errors: int | None = None,
     ) -> None:
         self._error_counts[bookmaker] = self._error_counts.get(bookmaker, 0) + 1
         version = self._adapter_version(adapter)
@@ -410,6 +481,9 @@ class Collector:
             rows_last_poll=rows_last_poll,
             payload_hash=payload_hash,
             freshness_sec=freshness,
+            rows_parsed=rows_parsed,
+            rows_dropped=rows_dropped,
+            parse_errors=parse_errors,
         )
 
     def _upsert_health(
@@ -424,7 +498,16 @@ class Collector:
         rows_last_poll: int | None = None,
         payload_hash: str | None = None,
         freshness_sec: float | None = None,
+        rows_parsed: int | None = None,
+        rows_dropped: int | None = None,
+        parse_errors: int | None = None,
     ) -> None:
+        if rows_parsed is not None:
+            self._rows_parsed[bookmaker] = int(rows_parsed)
+        if rows_dropped is not None:
+            self._rows_dropped[bookmaker] = int(rows_dropped)
+        if parse_errors is not None:
+            self._parse_errors[bookmaker] = int(parse_errors)
         health = AdapterHealth(
             bookmaker=bookmaker,
             status=status,
@@ -435,6 +518,9 @@ class Collector:
             rows_last_poll=rows_last_poll,
             payload_hash=payload_hash,
             freshness_sec=freshness_sec,
+            rows_parsed=self._rows_parsed.get(bookmaker),
+            rows_dropped=self._rows_dropped.get(bookmaker),
+            parse_errors=self._parse_errors.get(bookmaker),
         )
         # Support brief interface and existing repository.
         upsert = getattr(self.repository, "adapter_health_upsert", None)

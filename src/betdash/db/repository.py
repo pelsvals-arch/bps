@@ -108,8 +108,11 @@ INSERT INTO adapter_health (
     last_error,
     rows_last_poll,
     payload_hash,
-    freshness_sec
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    freshness_sec,
+    rows_parsed,
+    rows_dropped,
+    parse_errors
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (bookmaker) DO UPDATE SET
     status = excluded.status,
     last_success = excluded.last_success,
@@ -118,7 +121,10 @@ ON CONFLICT (bookmaker) DO UPDATE SET
     last_error = excluded.last_error,
     rows_last_poll = excluded.rows_last_poll,
     payload_hash = excluded.payload_hash,
-    freshness_sec = excluded.freshness_sec
+    freshness_sec = excluded.freshness_sec,
+    rows_parsed = excluded.rows_parsed,
+    rows_dropped = excluded.rows_dropped,
+    parse_errors = excluded.parse_errors
 """
 
 _UPSERT_CANONICAL_EVENT = """
@@ -185,6 +191,9 @@ class AdapterHealth:
     rows_last_poll: int | None = None
     payload_hash: str | None = None
     freshness_sec: float | None = None
+    rows_parsed: int | None = None
+    rows_dropped: int | None = None
+    parse_errors: int | None = None
 
 
 def _to_iso(value: datetime | None) -> str | None:
@@ -268,6 +277,11 @@ class Repository:
             "db_path": self.path,
             "db_exists": path.exists(),
             "db_readable": True,
+            "degraded_adapters": 0,
+            "adapter_errors": 0,
+            "rows_parsed": 0,
+            "rows_dropped": 0,
+            "parse_errors": 0,
         }
         if not path.exists():
             return payload
@@ -295,6 +309,9 @@ class Repository:
                     payload["adapter_errors"] = sum(
                         int(a.get("error_count") or 0) for a in adapters
                     )
+                    payload["rows_parsed"] = sum(int(a.get("rows_parsed") or 0) for a in adapters)
+                    payload["rows_dropped"] = sum(int(a.get("rows_dropped") or 0) for a in adapters)
+                    payload["parse_errors"] = sum(int(a.get("parse_errors") or 0) for a in adapters)
                 except sqlite3.Error as exc:
                     payload["ok"] = False
                     payload["db_readable"] = False
@@ -324,7 +341,11 @@ class Repository:
                             age = (datetime.now(timezone.utc) - dt).total_seconds() / 60
                             payload["snapshot_age_minutes"] = round(age, 2)
                         except Exception:
-                            logger.debug("repository: failed to parse last_snapshot_at %r", last, exc_info=True)
+                            logger.debug(
+                                "repository: failed to parse last_snapshot_at %r",
+                                last,
+                                exc_info=True,
+                            )
                             payload["snapshot_age_minutes"] = None
                 except sqlite3.Error:
                     payload["last_snapshot_at"] = None
@@ -631,7 +652,8 @@ class Repository:
             rows = connection.execute(
                 """
                 SELECT bookmaker, status, last_success, error_count, adapter_version,
-                       last_error, rows_last_poll, payload_hash, freshness_sec
+                       last_error, rows_last_poll, payload_hash, freshness_sec,
+                       rows_parsed, rows_dropped, parse_errors
                 FROM adapter_health
                 ORDER BY bookmaker
                 """
@@ -651,6 +673,15 @@ class Repository:
                     payload_hash=row["payload_hash"] if "payload_hash" in keys else None,
                     freshness_sec=float(row["freshness_sec"])
                     if "freshness_sec" in keys and row["freshness_sec"] is not None
+                    else None,
+                    rows_parsed=int(row["rows_parsed"])
+                    if "rows_parsed" in keys and row["rows_parsed"] is not None
+                    else None,
+                    rows_dropped=int(row["rows_dropped"])
+                    if "rows_dropped" in keys and row["rows_dropped"] is not None
+                    else None,
+                    parse_errors=int(row["parse_errors"])
+                    if "parse_errors" in keys and row["parse_errors"] is not None
                     else None,
                 )
             )
@@ -676,6 +707,9 @@ class Repository:
                     getattr(health, "rows_last_poll", None),
                     getattr(health, "payload_hash", None),
                     getattr(health, "freshness_sec", None),
+                    getattr(health, "rows_parsed", None),
+                    getattr(health, "rows_dropped", None),
+                    getattr(health, "parse_errors", None),
                 ),
             )
 
@@ -879,6 +913,9 @@ class Repository:
             "rows_last_poll": "ALTER TABLE adapter_health ADD COLUMN rows_last_poll INTEGER",
             "payload_hash": "ALTER TABLE adapter_health ADD COLUMN payload_hash TEXT",
             "freshness_sec": "ALTER TABLE adapter_health ADD COLUMN freshness_sec REAL",
+            "rows_parsed": "ALTER TABLE adapter_health ADD COLUMN rows_parsed INTEGER",
+            "rows_dropped": "ALTER TABLE adapter_health ADD COLUMN rows_dropped INTEGER",
+            "parse_errors": "ALTER TABLE adapter_health ADD COLUMN parse_errors INTEGER",
         }.items():
             if name not in cols:
                 connection.execute(ddl)

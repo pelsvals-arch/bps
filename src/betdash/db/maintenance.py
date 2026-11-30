@@ -8,13 +8,17 @@ from pathlib import Path
 from typing import Any
 
 
-def prune_old_snapshots(db_path: str | Path, keep_days: int = 90, dry_run: bool = False) -> dict[str, Any]:
+def prune_old_snapshots(
+    db_path: str | Path, keep_days: int = 90, dry_run: bool = False
+) -> dict[str, Any]:
     if keep_days < 1:
         return {"ok": False, "error": "keep_days_must_be_positive"}
     path = Path(db_path)
     if not path.exists():
         return {"ok": False, "error": "db_not_found", "db_path": str(path)}
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(timespec="microseconds")
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(
+        timespec="microseconds"
+    )
     conn = sqlite3.connect(path)
     try:
         row = conn.execute(

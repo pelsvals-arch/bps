@@ -1059,7 +1059,11 @@ class StreamlitRuntime:
 
             pdf = pd.DataFrame(preds)
             if {"event_uid", "market", "model_prob_%"}.issubset(pdf.columns):
-                start_series = pdf["event_start_at"] if "event_start_at" in pdf.columns else pd.Series(dtype=object)
+                start_series = (
+                    pdf["event_start_at"]
+                    if "event_start_at" in pdf.columns
+                    else pd.Series(dtype=object)
+                )
                 pdf["event_start_at_dt"] = pd.to_datetime(
                     start_series,
                     utc=True,

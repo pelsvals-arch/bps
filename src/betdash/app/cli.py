@@ -58,6 +58,13 @@ def doctor_cmd() -> None:
             warnings = []
         if int(status.get("degraded_adapters") or 0) > 0:
             warnings.append(f"degraded_adapters={status['degraded_adapters']}")
+        parse_errors = int(status.get("parse_errors") or 0)
+        if parse_errors > 0:
+            warnings.append(f"parse_errors={parse_errors}")
+        dropped = int(status.get("rows_dropped") or 0)
+        parsed = int(status.get("rows_parsed") or 0)
+        if dropped > 0 and dropped >= max(20, parsed):
+            warnings.append(f"rows_dropped={dropped}")
         age = status.get("snapshot_age_minutes")
         if isinstance(age, (int, float)) and age > 180:
             warnings.append(f"stale_snapshots_minutes={age}")
@@ -142,7 +149,9 @@ def service_status_cmd() -> None:
 
 @app.command("backup")
 def backup_cmd(
-    output: Optional[str] = typer.Argument(None, help="Backup file path. Defaults to data/backups/<db>-<ts>.sqlite"),
+    output: Optional[str] = typer.Argument(
+        None, help="Backup file path. Defaults to data/backups/<db>-<ts>.sqlite"
+    ),
 ) -> None:
     """Create a consistent SQLite backup (non-destructive)."""
     from betdash.db.backup import backup_sqlite
@@ -154,8 +163,12 @@ def backup_cmd(
 
 @app.command("prune-snapshots")
 def prune_snapshots_cmd(
-    keep_days: int = typer.Option(90, "--keep-days", min=1, help="Keep snapshots newer than N days."),
-    dry_run: bool = typer.Option(False, "--dry-run/--no-dry-run", help="Only report what would be deleted."),
+    keep_days: int = typer.Option(
+        90, "--keep-days", min=1, help="Keep snapshots newer than N days."
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run/--no-dry-run", help="Only report what would be deleted."
+    ),
 ) -> None:
     """Prune old odds snapshots (destructive unless --dry-run)."""
     from betdash.db.maintenance import prune_old_snapshots
