@@ -166,6 +166,8 @@ class StreamlitRuntime:
     def start_workers(self) -> None:
         """Start collector and trainer once. Safe to call repeatedly."""
 
+        if not self.settings.dashboard_workers_enabled:
+            return
         with self._start_lock:
             if self.started:
                 return
