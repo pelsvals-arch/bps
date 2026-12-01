@@ -412,3 +412,31 @@ def test_transport_failure_then_valid_empty_payload_is_success(make_adapter):
 def test_unknown_bookmaker_is_rejected():
     with pytest.raises(ValueError, match="unsupported bookmaker"):
         JsonFamilyAdapter("marathon", Settings())
+
+
+def test_handicap_opposite_signed_lines_grouped_as_one_market():
+    """C1: p1=-2.5 and p2=+2.5 are the same handicap market, not two singles."""
+    payload = {
+        "sports": [
+            {"id": 1, "kind": "sport", "name": "Теннис", "parentId": 0},
+            {"id": 77, "kind": "segment", "name": "ATP", "parentId": 1},
+        ],
+        "events": [
+            {"id": 7, "team1": "A", "team2": "B", "sportId": 77},
+        ],
+        "customFactors": [
+            {
+                "e": 7,
+                "factors": [
+                    {"f": 927, "p": -2.5, "v": 1.9},
+                    {"f": 928, "p": 2.5, "v": 1.9},
+                ],
+            }
+        ],
+    }
+    raw = JsonFamilyAdapter("pari", Settings()).parse_fixture(payload)
+    assert len(raw) == 2
+    assert {(r.market, r.outcome, r.line, r.odds_decimal) for r in raw} == {
+        ("game_handicap", "p1", -2.5, 1.9),
+        ("game_handicap", "p2", -2.5, 1.9),
+    }

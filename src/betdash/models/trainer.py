@@ -552,9 +552,11 @@ class Trainer:
         comparison: dict[str, dict[str, float]] = {}
         candidates: list[str] = []
         if requested == "auto":
-            names = available_backends()
-            if not self.settings.enable_tabpfn_v2:
-                names = [name for name in names if name != "tabpfn_v2"]
+            names = [
+                name
+                for name in available_backends()
+                if self.settings.enable_tabpfn_v2 or name != "tabpfn_v2"
+            ]
             comparison = compare_backends(rows, names, window=5)
             scored = [
                 (

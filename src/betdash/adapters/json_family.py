@@ -93,7 +93,10 @@ class JsonFamilyAdapter:
             start_at = _first_start(event)
 
             # Group by (market, line) to emit only complete two-sided markets.
-            grouped: dict[tuple[str, float | None], dict[str, float]] = {}
+            # Handicaps carry opposite signed lines per side; group by magnitude.
+            grouped: dict[
+                tuple[str, float | None], dict[str, tuple[float, float | None]]
+            ] = {}
             for factor in factor_rows:
                 odds = _odds(factor.get("v"))
                 if odds is None:
@@ -105,9 +108,11 @@ class JsonFamilyAdapter:
                 if mapped is None:
                     continue
                 market, outcome, line = mapped
-                grouped.setdefault((market, line), {})[outcome] = odds
+                handicap = market in {"spread", "game_handicap", "set_handicap"}
+                key_line = abs(line) if handicap and line is not None else line
+                grouped.setdefault((market, key_line), {})[outcome] = (odds, line)
 
-            for (market, line), outcomes in grouped.items():
+            for (market, key_line), outcomes in grouped.items():
                 required = (
                     {"p1", "p2"}
                     if market in {"match_winner", "spread", "game_handicap", "set_handicap"}
@@ -115,7 +120,14 @@ class JsonFamilyAdapter:
                 )
                 if not required.issubset(outcomes.keys()):
                     continue
+                handicap = market in {"spread", "game_handicap", "set_handicap"}
+                p1_line = outcomes.get("p1", (None, None))[1]
+                if handicap and p1_line is not None:
+                    stored_line = p1_line
+                else:
+                    stored_line = key_line
                 for outcome in sorted(required):
+                    odds, _ = outcomes[outcome]
                     rows.append(
                         RawOdd(
                             bookmaker=self.bookmaker,
@@ -125,11 +137,11 @@ class JsonFamilyAdapter:
                             participants=participants,
                             market=market,
                             outcome=outcome,
-                            odds_decimal=outcomes[outcome],
+                            odds_decimal=odds,
                             observed_at=observed_at,
                             is_live=False,
                             start_at=start_at,
-                            line=line,
+                            line=stored_line,
                         )
                     )
         return rows

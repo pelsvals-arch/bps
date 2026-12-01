@@ -586,6 +586,10 @@ class Repository:
         ):
             if name not in cols:
                 connection.execute(f"ALTER TABLE odds_snapshots ADD COLUMN {name} {column_type}")
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_odds_snapshots_upsert_key "
+            "ON odds_snapshots(event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)"
+        )
 
     def save_snapshots(self, rows: list[Snapshot]) -> int:
         """Insert snapshots, skipping keys that already exist.
