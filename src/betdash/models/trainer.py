@@ -499,6 +499,51 @@ class Trainer:
         feature_names = sorted({k for row in numeric for k in row})
         X = [[row.get(k, 0.0) for k in feature_names] for row in numeric]
         y = [int(r["actual"]) for r in rows]
+        fallback_to_backend = False
+        if self.settings.enable_tabpfn_v2:
+            try:
+                from tabpfn import TabPFNClassifier
+                from tabpfn.constants import ModelVersion
+
+                if len(set(y)) >= 2:
+                    import torch
+
+                    classifier = TabPFNClassifier.create_default_for_version(
+                        ModelVersion.V2,
+                        model_path=self.settings.tabpfn_v2_model_path or "auto",
+                        device="cuda" if torch.cuda.is_available() else "cpu",
+                    )
+                    classifier.fit(X, y)
+                    self._state["model_backend"] = "tabpfn_v2"
+                    self._state["backend_comparison"] = {}
+                    return {"type": "tabpfn_v2", "model": classifier, "features": feature_names}
+            except Exception:
+                logger.exception("TabPFN v2 training failed; falling back to available backend")
+                fallback_to_backend = True
+
+        if fallback_to_backend:
+            if self.settings.enable_catboost:
+                try:
+                    from catboost import CatBoostClassifier
+
+                    if len(set(y)) >= 2:
+                        model = CatBoostClassifier(
+                            iterations=50,
+                            depth=4,
+                            learning_rate=0.1,
+                            verbose=False,
+                            allow_writing_files=False,
+                        ).fit(X, y)
+                        return {"type": "catboost", "model": model, "features": feature_names}
+                except Exception:
+                    logger.exception("CatBoost training failed; falling back to logreg")
+            if len(set(y)) < 2:
+                return {"type": "constant", "p": sum(y) / len(y), "features": feature_names}
+            from sklearn.linear_model import LogisticRegression
+
+            model = LogisticRegression(max_iter=500)
+            model.fit(X, y)
+            return {"type": "logreg", "model": model, "features": feature_names}
 
         requested = str(getattr(self.settings, "model_backend", "auto") or "auto")
         if self.settings.enable_catboost:
@@ -521,7 +566,7 @@ class Trainer:
                 and int(scores.get("n") or 0) >= MIN_BACKEND_SAMPLES
             ]
             candidates = [name for _, _, _, name in sorted(scored)]
-            candidates.extend(name for name in ("hist_gb", "logreg") if name not in candidates)
+            candidates.extend(name for name in ("logreg",) if name not in candidates)
         else:
             candidates = [requested, "logreg"]
 
@@ -555,6 +600,7 @@ class Trainer:
             "catboost",
             "xgboost",
             "lightgbm",
+            "tabpfn_v2",
         }:
             names = model["features"]
             clf = model["model"]
@@ -732,7 +778,7 @@ class Trainer:
     def _walk_forward_oof_rows(
         self, rows: list[dict[str, Any]], window: int | None = None
     ) -> list[tuple[float, int, dict[str, Any]]]:
-        """Return out-of-fold (probability, actual, source row) triples."""
+        """Return out-of-fold (probability, actual, source row) triples. Each fold fits a fresh backend model; cached fitted backend objects are not persisted."""
         test_window = int(window or DEFAULT_TEST_WINDOW)
 
         def _row_time(r: dict[str, Any]) -> tuple[datetime, str]:
@@ -801,11 +847,14 @@ class Trainer:
         rows = sorted(valid, key=_row_time)
         brier = logloss = roi = hit_rate = clv_avg = max_dd = None
         calib_bins: list[dict[str, Any]] = []
+        model_type: str | None = None
         bad_actual = self._count_bad_actual()
         if rows:
             # Train on the filtered rows only: otherwise bad "actual" values
             # (draws / unparsed scores) would leak into training targets.
             model = self._fit_model(rows)
+            if isinstance(model, dict):
+                model_type = str(model.get("type")) if model.get("type") is not None else None
             probs: list[float] = []
             actuals: list[int] = []
             for r in rows:
@@ -915,6 +964,8 @@ class Trainer:
             "new_samples": len(new_rows),
             "sports": sorted({str(r.get("sport")) for r in processed_rows}),
             "catboost_enabled": bool(self.settings.enable_catboost),
+            "tabpfn_v2_enabled": bool(self.settings.enable_tabpfn_v2),
+            "model_type": model_type,
             "walk_forward": wf,
             "processed_event_uids": [str(r.get("event_uid")) for r in processed_rows],
             "brier": oof_report["brier"],

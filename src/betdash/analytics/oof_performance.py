@@ -19,7 +19,9 @@ Row = dict[str, Any]
 
 def _time_key(row: Row) -> str:
     value = row.get("observed_at")
-    return value.isoformat() if hasattr(value, "isoformat") else str(value or "")
+    if value is None:
+        return ""
+    return str(value.isoformat()) if hasattr(value, "isoformat") else str(value)
 
 
 def _clean_rows(rows: Sequence[Row]) -> list[Row]:
@@ -60,9 +62,17 @@ def oof_performance_report(
     market_pairs = [(float(r["market_prob"]), int(r["actual"])) for r in clean]
     model_scores = calibration_report(pairs)
     market_scores = calibration_report(market_pairs)
-    model_ll = model_scores["log_loss"]
-    market_ll = market_scores["log_loss"]
-    delta = None if model_ll is None or market_ll is None else float(market_ll) - float(model_ll)
+    model_ll_value = (
+        float(model_scores["log_loss"]) if model_scores["log_loss"] is not None else None
+    )
+    market_ll_value = (
+        float(market_scores["log_loss"]) if market_scores["log_loss"] is not None else None
+    )
+    delta = (
+        None
+        if model_ll_value is None or market_ll_value is None
+        else market_ll_value - model_ll_value
+    )
 
     pnls: list[float] = []
     clvs: list[float] = []
@@ -73,10 +83,8 @@ def oof_performance_report(
             coverage = 0
         if coverage < 2:
             continue
-        try:
-            odds = float(row.get("odds"))
-        except (TypeError, ValueError):
-            continue
+        odds_value = row.get("odds")
+        odds = float(odds_value) if odds_value is not None else 0.0
         if odds > 1.0:
             actual = int(row["actual"])
             pnls.append(odds - 1.0 if actual == 1 else -1.0)
@@ -100,9 +108,9 @@ def oof_performance_report(
     return {
         "denominator": len(clean),
         "brier": model_scores["brier"],
-        "log_loss": model_ll,
+        "log_loss": model_ll_value,
         "market_brier": market_scores["brier"],
-        "market_log_loss": market_ll,
+        "market_log_loss": market_ll_value,
         "delta_log_loss": delta,
         "roi": (sum(pnls) / len(pnls)) if pnls else None,
         "roi_denominator": len(pnls),

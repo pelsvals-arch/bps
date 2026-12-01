@@ -8,6 +8,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from betdash.models.trainer_helpers import walk_forward_windows
@@ -39,7 +40,7 @@ def available_backends() -> list[BackendName]:
     return names
 
 
-def _constant_model(y: list[int]) -> dict[str, float]:
+def _constant_model(y: list[int]) -> dict[str, Any]:
     return {"type": "constant", "p": sum(int(v) for v in y) / len(y)}
 
 
@@ -93,7 +94,7 @@ def fit_backend(name: BackendName, X: list[list[float]], y: list[int]) -> Any:
             learning_rate=0.05,
             verbose=-1,
             n_jobs=1,
-        ).fit(X, targets)
+        ).fit(np.asarray(X, dtype=float), targets)
     raise ValueError(f"unknown backend: {name}")
 
 
@@ -101,9 +102,10 @@ def predict_backend(model: Any, vector: list[float]) -> float:
     """Return P(class 1) for a fitted backend."""
     if isinstance(model, dict) and model.get("type") == "constant":
         return float(model["p"])
+    estimator: Any = model
     row = [vector]
-    probabilities = model.predict_proba(row)[0]
-    classes = list(getattr(model, "classes_", [0, 1]))
+    probabilities = estimator.predict_proba(row)[0]
+    classes = list(getattr(estimator, "classes_", [0, 1]))
     try:
         index = classes.index(1)
     except ValueError:
@@ -155,7 +157,7 @@ def compare_backends(
     window: int = 5,
 ) -> dict[str, dict[str, float]]:
     """Compare backends on chronological walk-forward folds."""
-    usable = [name for name in names if name in available_backends()]
+    usable: list[BackendName] = [name for name in names if name in available_backends()]
     predictions: dict[str, list[tuple[float, int]]] = {name: [] for name in usable}
     ordered = sorted(rows, key=_row_time)
     for train_rows, test_rows in walk_forward_windows(ordered, window, timedelta(0), _row_time):

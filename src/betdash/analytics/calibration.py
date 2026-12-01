@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
+from typing import Any
 
 Pair = tuple[float, int]
 
@@ -78,7 +79,7 @@ def _scores(pairs: Sequence[Pair]) -> dict[str, float | None]:
     return {"brier": brier, "log_loss": log_loss}
 
 
-def calibration_report(pairs: Iterable[Pair], bins: int = 10) -> dict[str, object]:
+def calibration_report(pairs: Iterable[Pair], bins: int = 10) -> dict[str, Any]:
     data = _clean_pairs(pairs)
     scores = _scores(data)
     buckets: list[dict[str, float]] = []

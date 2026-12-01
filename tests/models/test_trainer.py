@@ -4,6 +4,8 @@ import json
 import time
 from datetime import datetime, timezone
 
+import pytest
+
 from betdash.config import Settings
 from betdash.db.repository import Repository, Snapshot
 from betdash.models.trainer import Trainer
@@ -109,6 +111,209 @@ def test_trainer_step_is_idempotent_no_new_data(tmp_path):
             "SELECT metrics_json FROM model_runs WHERE run_id=?", (r2.run_id,)
         ).fetchone()
     assert json.loads(m1["metrics_json"])["samples"] == json.loads(m2["metrics_json"])["samples"]
+
+
+@pytest.mark.parametrize(
+    ("cuda_available", "expected_device"),
+    [(True, "cuda"), (False, "cpu")],
+)
+def test_trainer_fit_model_returns_tabpfn_v2_backend(
+    tmp_path, monkeypatch, cuda_available, expected_device
+):
+    from types import SimpleNamespace
+
+    import tabpfn
+    import tabpfn.constants
+    import torch
+
+    class FakeTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, version, device=None, **kwargs):
+            cls.version = version
+            cls.device = device
+            cls.kwargs = kwargs
+            return cls()
+
+        def fit(self, X, y):
+            return self
+
+    version = SimpleNamespace(V2=object())
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+    monkeypatch.setattr(tabpfn.constants, "ModelVersion", version)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda_available)
+
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(
+            checkpoint_dir=str(tmp_path / "ckpt"),
+            enable_tabpfn_v2=True,
+            tabpfn_v2_model_path="/tmp/model.ckpt",
+        ),
+    )
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
+        {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
+    ]
+
+    model = trainer._fit_model(rows)
+
+    assert model is not None
+    assert model["type"] == "tabpfn_v2"
+    assert model["model"] is not None
+    assert model["features"] == ["elo_p1", "elo_p2"]
+    assert FakeTabPFNClassifier.version is version.V2
+    assert FakeTabPFNClassifier.device == expected_device
+    assert FakeTabPFNClassifier.kwargs["model_path"] == "/tmp/model.ckpt"
+
+
+def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monkeypatch):
+    import tabpfn
+
+    class FailingTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, *args, **kwargs):
+            return cls()
+
+        def fit(self, X, y):
+            raise RuntimeError("tabpfn unavailable")
+
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FailingTabPFNClassifier)
+
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True),
+    )
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
+        {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
+    ]
+
+    model = trainer._fit_model(rows)
+
+    assert model is not None
+    assert model["type"] == "logreg"
+
+
+def test_trainer_fit_model_falls_back_to_catboost_when_tabpfn_fails(tmp_path, monkeypatch, caplog):
+    import sys
+    from types import SimpleNamespace
+
+    import tabpfn
+
+    class FailingTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, *args, **kwargs):
+            return cls()
+
+        def fit(self, X, y):
+            raise RuntimeError("tabpfn unavailable")
+
+    class FakeCatBoostClassifier:
+        def __init__(self, *args, **kwargs):
+            self.kwargs = kwargs
+
+        def fit(self, X, y):
+            return self
+
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FailingTabPFNClassifier)
+    monkeypatch.setitem(
+        sys.modules,
+        "catboost",
+        SimpleNamespace(CatBoostClassifier=FakeCatBoostClassifier),
+    )
+
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(
+            checkpoint_dir=str(tmp_path / "ckpt"),
+            enable_tabpfn_v2=True,
+            enable_catboost=True,
+        ),
+    )
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
+        {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
+    ]
+
+    model = trainer._fit_model(rows)
+
+    assert model is not None
+    assert model["type"] == "catboost"
+    assert "falling back to logreg" not in caplog.text
+    assert "falling back to available backend" in caplog.text
+
+
+def test_trainer_fit_model_ignores_tabpfn_when_disabled(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    class UnexpectedTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, *args, **kwargs):
+            raise AssertionError("tabpfn must not be used when disabled")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "tabpfn",
+        SimpleNamespace(TabPFNClassifier=UnexpectedTabPFNClassifier),
+    )
+
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt")),
+    )
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
+        {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
+    ]
+
+    model = trainer._fit_model(rows)
+
+    assert model is not None
+    assert model["type"] == "logreg"
+
+
+def test_build_metrics_records_tabpfn_v2_backend_metadata(tmp_path, monkeypatch):
+    import tabpfn
+
+    class FakeTabPFNModel:
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, X):
+            return [[0.3, 0.7]]
+
+    class FakeTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, *args, **kwargs):
+            return FakeTabPFNModel()
+
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True),
+    )
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
+        {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
+    ]
+
+    metrics = trainer._build_metrics(rows, rows, {}, oof_rows=[])
+
+    assert metrics["tabpfn_v2_enabled"] is True
+    assert metrics["model_type"] == "tabpfn_v2"
+
+
+def test_trainer_predict_with_model_returns_tabpfn_v2_probability(tmp_path):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    class FakeTabPFNModel:
+        def predict_proba(self, X):
+            return [[0.2, 0.8]]
+
+    model = {"type": "tabpfn_v2", "model": FakeTabPFNModel(), "features": ["a", "b"]}
+    assert t._predict_with_model(model, {"a": 1.0, "b": 0.0}) == 0.8
 
 
 def test_trainer_walk_forward_metrics_recorded(tmp_path):
@@ -230,6 +435,34 @@ def test_map_markets_are_ignored(tmp_path):
 def test_walk_forward_oof_returns_only_test_fold_rows(tmp_path):
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     rows = [{"event_uid": str(i), "actual": i % 2, "features": {"f": i % 2}} for i in range(10)]
+    oof = t._walk_forward_oof(rows, window=2)
+    assert len(oof) == 9
+    assert all(0.0 <= p <= 1.0 for p, _ in oof)
+
+
+def test_walk_forward_oof_works_with_tabpfn_v2_backend(tmp_path, monkeypatch):
+    t = Trainer(
+        _seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True)
+    )
+
+    class FakeTabPFNModel:
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, X):
+            return [[0.3, 0.7]]
+
+    class FakeTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, *args, **kwargs):
+            return FakeTabPFNModel()
+
+    import tabpfn
+
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+    rows = [
+        {"event_uid": str(i), "actual": i % 2, "features": {"f": float(i % 2)}} for i in range(10)
+    ]
     oof = t._walk_forward_oof(rows, window=2)
     assert len(oof) == 9
     assert all(0.0 <= p <= 1.0 for p, _ in oof)

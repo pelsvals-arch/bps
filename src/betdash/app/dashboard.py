@@ -656,6 +656,7 @@ class StreamlitRuntime:
         try:
             settled = self.backtest_lab().get("report")
             for pred in settled.predictions if settled is not None else []:
+                observed_at = getattr(pred, "observed_at", None)
                 evaluation_pairs.append(
                     {
                         "league": getattr(pred, "league", "unknown"),
@@ -663,9 +664,7 @@ class StreamlitRuntime:
                         "line": getattr(pred, "line", None),
                         "distribution": {"p1": float(getattr(pred, "model_prob", 0.5))},
                         "actual": int(getattr(pred, "actual", 0)),
-                        "observed_at": getattr(pred, "observed_at", None).isoformat()
-                        if getattr(pred, "observed_at", None)
-                        else None,
+                        "observed_at": observed_at.isoformat() if observed_at is not None else None,
                         "market_probability": getattr(pred, "market_prob", None),
                         "market_odds": getattr(pred, "odds_decimal", None),
                     }

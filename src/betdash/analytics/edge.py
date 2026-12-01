@@ -67,7 +67,9 @@ def model_edge(
 
     edge = None
     if status == "ok":
-        edge = float(model_prob) - float(market_prob)
+        model_value = float(model_prob) if model_prob is not None else 0.0
+        market_value = float(market_prob) if market_prob is not None else 0.0
+        edge = model_value - market_value
     return EdgeResult(
         status=status,
         model_prob=float(model_prob) if model_prob is not None else None,

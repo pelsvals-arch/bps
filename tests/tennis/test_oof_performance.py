@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import pytest
+
+from betdash.analytics.calibration import apply_blend, fit_blend_alpha
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models.trainer import Trainer
@@ -71,3 +74,49 @@ def test_blend_repository_lookup_is_indexed_by_event_uid():
     assert "by_event.setdefault(uid, [])" in text
     assert "for run_id, distributions in by_event.get(uid, ())" in text
     assert "for (event_uid, run_id), distributions in grouped.items()" not in text
+
+
+def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, monkeypatch):
+    tabpfn = pytest.importorskip("tabpfn")
+
+    class FakeTabPFNModel:
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, X):
+            return [[0.3, 0.7]]
+
+    class FakeTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, *args, **kwargs):
+            return FakeTabPFNModel()
+
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+
+    trainer = Trainer(
+        Repository(str(tmp_path / "oof.db")),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True),
+    )
+    rows = [
+        _oof_row("e1", 1, 1, 0.7),
+        _oof_row("e2", 2, 0, 0.3),
+        _oof_row("e3", 3, 1, 0.7),
+    ]
+    for row in rows:
+        row["market_coverage"] = 2
+        row["offered_odds"] = 2.0
+
+    oof = trainer._walk_forward_oof_rows(rows, window=1)
+    assert len(oof) == 2
+
+    alpha = fit_blend_alpha([(p, p, actual) for p, actual, _ in oof])
+
+    metrics = trainer._build_metrics(rows, rows, {}, oof_rows=oof)
+    blended = apply_blend(p_model=0.7, p_market=0.65, alpha=alpha)
+
+    assert metrics["tabpfn_v2_enabled"] is True
+    assert metrics["model_type"] == "tabpfn_v2"
+    assert metrics["oof_samples"] == 2
+    assert 0.0 <= metrics["blend_alpha"] <= 1.0
+    assert 0.0 <= blended <= 1.0
+    assert metrics["suggested_stake"] > 0.0
