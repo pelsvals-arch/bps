@@ -775,11 +775,14 @@ class Trainer:
         rows = sorted(valid, key=_row_time)
         brier = logloss = roi = hit_rate = clv_avg = max_dd = None
         calib_bins: list[dict[str, Any]] = []
+        model_type: str | None = None
         bad_actual = self._count_bad_actual()
         if rows:
             # Train on the filtered rows only: otherwise bad "actual" values
             # (draws / unparsed scores) would leak into training targets.
             model = self._fit_model(rows)
+            if isinstance(model, dict):
+                model_type = str(model.get("type")) if model.get("type") is not None else None
             probs: list[float] = []
             actuals: list[int] = []
             for r in rows:
@@ -849,6 +852,8 @@ class Trainer:
             "new_samples": len(new_rows),
             "sports": sorted({str(r.get("sport")) for r in processed_rows}),
             "catboost_enabled": bool(self.settings.enable_catboost),
+            "tabpfn_v2_enabled": bool(self.settings.enable_tabpfn_v2),
+            "model_type": model_type,
             "walk_forward": wf,
             "processed_event_uids": [str(r.get("event_uid")) for r in processed_rows],
             "brier": oof_report["brier"],

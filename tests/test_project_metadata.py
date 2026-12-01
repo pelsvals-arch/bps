@@ -34,3 +34,32 @@ def test_release_notes_describe_post_release_state():
     assert "annotated tag `v1.0` still points to `4791dc2`" in text
     assert "Local work after the release lives on `master` and `impl`" in text
     assert "Backtest Lab" in text
+
+
+def test_oof_performance_module_does_not_require_tabpfn_at_import():
+    import subprocess
+    import sys
+
+    code = r"""
+import importlib.util
+import sys
+sys.path.insert(0, "src")
+
+class Blocker:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "tabpfn" or fullname.startswith("tabpfn."):
+            raise ImportError("tabpfn blocked")
+        return None
+
+sys.meta_path.insert(0, Blocker())
+spec = importlib.util.spec_from_file_location(
+    "oof_performance_without_tabpfn", "tests/tennis/test_oof_performance.py"
+)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print("imported")
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "imported" in result.stdout

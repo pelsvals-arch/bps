@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import tabpfn
+import pytest
 
 from betdash.analytics.calibration import apply_blend, calibration_report, fit_blend_alpha
 from betdash.config import Settings
@@ -77,6 +77,8 @@ def test_blend_repository_lookup_is_indexed_by_event_uid():
 
 
 def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, monkeypatch):
+    tabpfn = pytest.importorskip("tabpfn")
+
     class FakeTabPFNModel:
         def fit(self, X, y):
             return self
