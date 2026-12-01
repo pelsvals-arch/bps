@@ -278,3 +278,31 @@ def test_walk_forward_oof_returns_only_test_fold_rows(tmp_path):
     oof = t._walk_forward_oof(rows, window=2)
     assert len(oof) == 9
     assert all(0.0 <= p <= 1.0 for p, _ in oof)
+
+
+def test_walk_forward_oof_works_with_tabpfn_v2_backend(tmp_path):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True))
+
+    class FakeTabPFNModel:
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, X):
+            return [[0.3, 0.7]]
+
+    class FakeTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, *args, **kwargs):
+            return FakeTabPFNModel()
+
+    import tabpfn
+
+    orig = tabpfn.TabPFNClassifier
+    tabpfn.TabPFNClassifier = FakeTabPFNClassifier
+    try:
+        rows = [{"event_uid": str(i), "actual": i % 2, "features": {"f": float(i % 2)}} for i in range(10)]
+        oof = t._walk_forward_oof(rows, window=2)
+        assert len(oof) == 9
+        assert all(0.0 <= p <= 1.0 for p, _ in oof)
+    finally:
+        tabpfn.TabPFNClassifier = orig

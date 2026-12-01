@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import tabpfn
+
+from betdash.analytics.calibration import apply_blend, calibration_report, fit_blend_alpha
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models.trainer import Trainer
@@ -71,3 +74,41 @@ def test_blend_repository_lookup_is_indexed_by_event_uid():
     assert "by_event.setdefault(uid, [])" in text
     assert "for run_id, distributions in by_event.get(uid, ())" in text
     assert "for (event_uid, run_id), distributions in grouped.items()" not in text
+
+
+def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, monkeypatch):
+    class FakeTabPFNModel:
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, X):
+            return [[0.3, 0.7]]
+
+    class FakeTabPFNClassifier:
+        @classmethod
+        def create_default_for_version(cls, *args, **kwargs):
+            return FakeTabPFNModel()
+
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+
+    trainer = Trainer(
+        Repository(str(tmp_path / "oof.db")),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True),
+    )
+    rows = [
+        _oof_row("e1", 1, 1, 0.7),
+        _oof_row("e2", 2, 0, 0.3),
+        _oof_row("e3", 3, 1, 0.7),
+    ]
+
+    oof = trainer._walk_forward_oof_rows(rows, window=1)
+    assert len(oof) == 2
+
+    pairs = [(p, actual) for p, actual, _ in oof]
+    report = calibration_report(pairs)
+    alpha = fit_blend_alpha([(p, p, actual) for p, actual, _ in oof])
+
+    assert report["n"] == 2
+    assert 0.0 <= alpha <= 1.0
+    blended = apply_blend(p_model=0.7, p_market=0.65, alpha=alpha)
+    assert 0.0 <= blended <= 1.0
