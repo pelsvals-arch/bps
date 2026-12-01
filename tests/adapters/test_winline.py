@@ -20,7 +20,7 @@ def _build_frame(records: list[dict], *, compress: bool = True) -> bytes:
 
     def put_str(s: str) -> None:
         b = s.encode("utf-8")
-        buf.write(struct.pack("<I", len(b)))
+        buf.write(struct.pack("<H", len(b)))
         buf.write(b)
 
     buf.write(struct.pack("<H", len(records)))

@@ -238,8 +238,8 @@ def _maybe_decompress(data: bytes) -> bytes:
 
 
 def _read_str(payload: bytes, offset: int) -> tuple[str, int]:
-    (length,) = struct.unpack_from("<I", payload, offset)
-    offset += 4
+    (length,) = struct.unpack_from("<H", payload, offset)
+    offset += 2
     end = offset + length
     if end > len(payload):
         raise ValueError("string overruns payload")

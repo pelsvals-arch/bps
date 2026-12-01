@@ -67,6 +67,7 @@ def test_fetch_live_events_parses_all_supported_sports():
             "status": "2nd set",
             "tournament": "ATP Cup",
             "url": "https://www.sofascore.com/event/1",
+            "source": "sofascore",
         },
         {
             "event_id": 2,
@@ -78,6 +79,7 @@ def test_fetch_live_events_parses_all_supported_sports():
             "status": "2nd set",
             "tournament": "ATP Cup",
             "url": "https://www.sofascore.com/event/2",
+            "source": "sofascore",
         },
     ]
 

@@ -103,12 +103,6 @@ def default_adapters(settings: Settings) -> list[Any]:
 
     adapters: list[Any] = []
     try:
-        from betdash.adapters.betboom import BetBoomAdapter
-
-        adapters.append(BetBoomAdapter(settings=settings))
-    except Exception:
-        logger.debug("dashboard: failed to load BetBoomAdapter", exc_info=True)
-    try:
         from betdash.adapters.json_family import JsonFamilyAdapter
 
         for bookmaker in ("pari", "fonbet", "bettery"):

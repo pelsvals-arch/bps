@@ -10,7 +10,6 @@ DEFAULT_BOOKMAKER_HOSTS: dict[str, str] = {
     "fonbet": "https://fon.bet",
     "bettery": "https://bettery.ru",
     "marathon": "https://new.marathonbet.ru",
-    "betboom": "https://betboom.ru",
     "winline": "https://winline.ru",
 }
 
@@ -31,7 +30,6 @@ class Settings(BaseSettings):
     db_path: str = "data/betdash.sqlite"
     poll_seconds: int = 90
     bookmaker_hosts: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_BOOKMAKER_HOSTS))
-    betboom_line_path: str = "/siteapi/line/line"
     checkpoint_dir: str = "data/checkpoints"
     enable_catboost: bool = False
     enable_tabpfn_v2: bool = False

@@ -109,10 +109,6 @@ _BOOKMARKER_MARKET_LABELS: dict[str, dict[str, str]] = {
         "исход 2": "match_winner",
     },
     "marathon": {},
-    "betboom": {
-        "исход 1": "match_winner",
-        "исход 2": "match_winner",
-    },
     "bettery": {},
 }
 

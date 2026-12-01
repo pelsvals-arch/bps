@@ -136,6 +136,7 @@ def _row(event: dict[str, Any]) -> dict[str, Any]:
         "status": str((event.get("status") or {}).get("description") or ""),
         "tournament": str((event.get("tournament") or {}).get("name") or ""),
         "url": f"https://www.sofascore.com/event/{event_id}",
+        "source": "sofascore",
     }
 
 
@@ -258,3 +259,16 @@ def fetch_live_events_cached(
     stored = _cached_rows(rows, False)
     _LIVE_CACHE[key] = (current, stored)
     return _cached_rows(stored, False)
+
+
+class SofaScoreLiveProvider:
+    """LiveProvider wrapper around SofaScore public live endpoint.
+
+    Provenance/risk note: this uses SofaScore public endpoints; verify ToS and
+    access policy before production reliance. It is not a bookmaker odds source.
+    """
+
+    name = "sofascore"
+
+    def fetch_live(self, sport: str) -> list[dict[str, Any]]:
+        return fetch_live_events_cached(sport)
