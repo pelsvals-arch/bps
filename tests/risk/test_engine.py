@@ -58,6 +58,13 @@ def test_daily_loss_limit_skips_signal():
     assert decision.status == "skipped"
 
 
+def test_explicit_daily_loss_limit_wins_over_infinite_setting():
+    engine = RiskEngine(Settings(), limits=RiskLimits(max_daily_loss=100.0))
+    decision = engine.evaluate(make_signal(stake=20), make_report(loss=120))
+    assert decision.status == "skipped"
+    assert "max_daily_loss" in decision.reasons
+
+
 def test_max_stake_per_signal_skipped():
     engine = RiskEngine(Settings(), limits=RiskLimits(max_stake_per_signal=10.0))
     decision = engine.evaluate(make_signal(stake=20), make_report(loss=0))

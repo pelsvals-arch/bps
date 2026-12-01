@@ -139,7 +139,7 @@ class StreamlitRuntime:
     collector: Collector | None = None
     trainer: Trainer | None = None
     adapters: list[Any] = field(default_factory=list)
-    registry: EntityRegistry = field(default_factory=lambda: EntityRegistry({}))
+    registry: EntityRegistry = field(default_factory=EntityRegistry.default)
     risk_engine: RiskEngine | None = None
     started: bool = False
     _start_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -329,6 +329,8 @@ class StreamlitRuntime:
         events = tennis_only(repo.events_for_resolution())
         labels = self._event_labels(events)
         feed: list[dict[str, Any]] = []
+        now = datetime.now(timezone.utc)
+        quote_max_age_sec = 900.0
 
         for event in events[:80]:
             snaps = [s for s in repo.last_snapshots(event.event_uid) if getattr(s, "market", None)]
@@ -343,6 +345,13 @@ class StreamlitRuntime:
                 for snap in msnaps:
                     by_outcome.setdefault(str(snap.outcome), []).append(snap)
 
+                observed_at = max(
+                    (s.observed_at for s in msnaps if getattr(s, "observed_at", None)), default=None
+                )
+                quote_freshness_sec = (
+                    (now - observed_at).total_seconds() if observed_at is not None else None
+                )
+                quote_stale = quote_freshness_sec is None or quote_freshness_sec > quote_max_age_sec
                 outcomes_data: list[dict[str, Any]] = []
                 best_prices: list[float] = []
                 for outcome, osnaps in by_outcome.items():
@@ -397,11 +406,15 @@ class StreamlitRuntime:
                     pick_basis = "best_odds_fallback"
 
                 best_edge = pick["edge"]
+                model_edge = pick.get("model_edge")
+                signal_edge = model_edge if pick.get("edge_status") == "ok" else best_edge
                 signal = "no_edge"
-                if best_edge is not None and pick["coverage_books"] >= 2:
-                    if best_edge >= 0.05:
+                if quote_stale:
+                    signal = "stale_quote"
+                elif signal_edge is not None and pick["coverage_books"] >= 2:
+                    if signal_edge >= 0.05:
                         signal = "value"
-                    elif best_edge > 0:
+                    elif signal_edge > 0:
                         signal = "small_edge"
                 elif pick["coverage_books"] < 2:
                     signal = "low_coverage"
@@ -420,9 +433,6 @@ class StreamlitRuntime:
                     if o["best_odds"] is not None
                 )
 
-                observed_at = max(
-                    (s.observed_at for s in msnaps if getattr(s, "observed_at", None)), default=None
-                )
                 movement_abs = movement_pct = None
                 movement_60m_pct = None
                 try:
@@ -1717,6 +1727,12 @@ def run_dashboard_cached() -> None:
     runtime = _get_or_create_runtime()
     try:
         runtime.render()
-    except Exception:
+    except Exception as exc:
         logger.exception("dashboard: render failed")
-        raise
+        try:
+            st = _safe_import_streamlit()
+            st.error("Dashboard render failed. Check logs for details.")
+            st.exception(exc)
+        except Exception:
+            logger.debug("dashboard: failed to show render error in UI", exc_info=True)
+        return

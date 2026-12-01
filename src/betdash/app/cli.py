@@ -93,12 +93,18 @@ def worker_cmd() -> None:
 
 @app.command("install-worker")
 def install_worker_cmd() -> None:
-    typer.echo(json.dumps(install_worker(), default=str))
+    result = install_worker()
+    typer.echo(json.dumps(result, default=str))
+    if isinstance(result, dict) and not result.get("ok", True):
+        raise typer.Exit(code=1)
 
 
 @app.command("remove-worker")
 def remove_worker_cmd() -> None:
-    typer.echo(json.dumps(remove_worker(), default=str))
+    result = remove_worker()
+    typer.echo(json.dumps(result, default=str))
+    if isinstance(result, dict) and not result.get("ok", True):
+        raise typer.Exit(code=1)
 
 
 @app.command("doctor")
@@ -166,20 +172,28 @@ def tray_cmd(
 def install_autostart_cmd(
     start_now: bool = typer.Option(True, "--start-now/--no-start-now"),
 ) -> None:
-    path = install_autostart()
-    started = False
-    if start_now:
-        proc = start_tray_now()
-        started = proc is not None
-    typer.echo(
-        json.dumps({"installed": True, "path": str(path), "started_now": started}, default=str)
-    )
+    try:
+        path = install_autostart()
+        started = False
+        if start_now:
+            proc = start_tray_now()
+            started = proc is not None
+        typer.echo(
+            json.dumps({"installed": True, "path": str(path), "started_now": started}, default=str)
+        )
+    except Exception as e:
+        typer.echo(json.dumps({"installed": False, "error": str(e)}, default=str))
+        raise typer.Exit(code=1)
 
 
 @app.command("remove-autostart")
 def remove_autostart_cmd() -> None:
-    path = remove_autostart()
-    typer.echo(json.dumps({"installed": False, "path": str(path)}, default=str))
+    try:
+        path = remove_autostart()
+        typer.echo(json.dumps({"installed": False, "path": str(path)}, default=str))
+    except Exception as e:
+        typer.echo(json.dumps({"error": str(e)}, default=str))
+        raise typer.Exit(code=1)
 
 
 @app.command("autostart-status")
@@ -192,12 +206,18 @@ def install_service_cmd(
     enable_now: bool = typer.Option(True, "--enable-now/--no-enable-now"),
 ) -> None:
     """Install user systemd service for 24/7 dashboard+collector+trainer."""
-    typer.echo(json.dumps(install_service(enable_now=enable_now), default=str))
+    result = install_service(enable_now=enable_now)
+    typer.echo(json.dumps(result, default=str))
+    if isinstance(result, dict) and not result.get("ok", True):
+        raise typer.Exit(code=1)
 
 
 @app.command("remove-service")
 def remove_service_cmd() -> None:
-    typer.echo(json.dumps(remove_service(), default=str))
+    result = remove_service()
+    typer.echo(json.dumps(result, default=str))
+    if isinstance(result, dict) and not result.get("ok", True):
+        raise typer.Exit(code=1)
 
 
 @app.command("service-status")
@@ -269,8 +289,13 @@ def bet_cmd(
     odds: float,
     bookmaker: Optional[str] = None,
     notes: Optional[str] = None,
+    risk_override: bool = typer.Option(
+        False, "--risk-override", help="Override non-fatal risk blocks."
+    ),
 ) -> None:
-    b = BetJournal(_repo()).place(prediction_id, stake, odds, bookmaker, notes)
+    b = BetJournal(_repo()).place(
+        prediction_id, stake, odds, bookmaker, notes, risk_override=risk_override
+    )
     typer.echo(f"placed {b['bet_id']} stake={stake} odds={odds} bankroll={b['bankroll_after']:.2f}")
 
 
@@ -324,6 +349,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ingest-tennis")
     parser.add_argument("--create-missing-events", action="store_true")
     args, remaining = parser.parse_known_args(list(sys.argv[1:] if argv is None else argv))
+    action_flags = [
+        args.check,
+        args.doctor,
+        args.tray,
+        args.install_autostart,
+        args.remove_autostart,
+        args.autostart_status,
+        args.install_service,
+        args.remove_service,
+        args.service_status,
+        args.worker,
+        args.install_worker,
+        args.remove_worker,
+        args.backup is not None,
+        args.prune_snapshots,
+        bool(args.ingest_tennis),
+    ]
+    if remaining and any(action_flags):
+        parser.error(f"unrecognized arguments: {' '.join(remaining)}")
+    if args.keep_days <= 0:
+        parser.error("--keep-days must be > 0")
 
     if args.check:
         check_cmd()

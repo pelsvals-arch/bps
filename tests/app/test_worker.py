@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 import signal
 import threading
 
+import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from betdash.app import worker as worker_module
@@ -143,3 +145,31 @@ def test_install_signal_handlers_requests_stop(monkeypatch):
     handlers[signal.SIGTERM](signal.SIGTERM, None)
 
     assert event.is_set()
+
+
+def test_worker_acquires_and_releases_lock(tmp_path):
+    lock_path = tmp_path / "worker.lock"
+    worker = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler(), None, lock_path
+    )
+
+    worker.start()
+    assert lock_path.read_text() == str(os.getpid())
+    worker.stop()
+    assert not lock_path.exists()
+
+
+def test_worker_rejects_second_live_lock(tmp_path):
+    lock_path = tmp_path / "worker.lock"
+    first = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler(), None, lock_path
+    )
+    second = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler(), None, lock_path
+    )
+    first.start()
+    try:
+        with pytest.raises(RuntimeError, match="already running"):
+            second.start()
+    finally:
+        first.stop()

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from pathlib import Path
+
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_BOOKMAKER_HOSTS: dict[str, str] = {
@@ -39,3 +41,15 @@ class Settings(BaseSettings):
     max_predictions: int = 2000
     tennis_prediction_horizon_hours: int = 72
     dashboard_workers_enabled: bool = True
+
+    @model_validator(mode="after")
+    def _resolve_paths(self) -> "Settings":
+        root = Path(__file__).resolve().parents[2]
+        for name in ("db_path", "checkpoint_dir"):
+            value = Path(getattr(self, name)).expanduser()
+            if not value.is_absolute():
+                value = (root / value).resolve()
+            else:
+                value = value.resolve()
+            object.__setattr__(self, name, str(value))
+        return self

@@ -6,6 +6,7 @@ aggregated by callers into ExposureState before evaluation).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Literal
 
@@ -53,12 +54,27 @@ def _get(obj: Any, name: str, default: Any = None) -> Any:
     return getattr(obj, name, default)
 
 
+def _finite_setting(setting: Any, explicit: float) -> float:
+    """Use configured setting when it is a finite number; otherwise keep explicit limit."""
+
+    if setting is None:
+        return explicit
+    try:
+        value = float(setting)
+    except (TypeError, ValueError):
+        return explicit
+    if math.isfinite(value):
+        return value
+    return explicit
+
+
 def _stake(signal: Any) -> float:
     value = _get(signal, "stake", 0.0)
     try:
-        return float(value)
+        stake = float(value)
     except (TypeError, ValueError):
         return 0.0
+    return stake if math.isfinite(stake) and stake >= 0 else 0.0
 
 
 def _health_ratio(health: Iterable[AdapterHealth] | None) -> tuple[float | None, bool]:
@@ -90,26 +106,33 @@ class RiskEngine:
         self.settings = settings or Settings()
         base = limits or RiskLimits()
         self.limits = RiskLimits(
-            max_stake_per_signal=_get(
-                self.settings, "max_stake_per_signal", base.max_stake_per_signal
+            max_stake_per_signal=_finite_setting(
+                _get(self.settings, "max_stake_per_signal", None), base.max_stake_per_signal
             ),
-            max_exposure_per_event=_get(
-                self.settings, "max_exposure_per_event", base.max_exposure_per_event
+            max_exposure_per_event=_finite_setting(
+                _get(self.settings, "max_exposure_per_event", None), base.max_exposure_per_event
             ),
-            max_exposure_per_league=_get(
-                self.settings, "max_exposure_per_league", base.max_exposure_per_league
+            max_exposure_per_league=_finite_setting(
+                _get(self.settings, "max_exposure_per_league", None), base.max_exposure_per_league
             ),
-            max_exposure_per_sport=_get(
-                self.settings, "max_exposure_per_sport", base.max_exposure_per_sport
+            max_exposure_per_sport=_finite_setting(
+                _get(self.settings, "max_exposure_per_sport", None), base.max_exposure_per_sport
             ),
-            max_daily_loss=_get(self.settings, "max_daily_loss", base.max_daily_loss),
-            max_correlated_exposure=_get(
-                self.settings, "max_correlated_exposure", base.max_correlated_exposure
+            max_daily_loss=_finite_setting(
+                _get(self.settings, "max_daily_loss", None), base.max_daily_loss
             ),
-            min_adapter_health=_get(self.settings, "min_adapter_health", base.min_adapter_health),
-            anomalous_odds_low=_get(self.settings, "anomalous_odds_low", base.anomalous_odds_low),
-            anomalous_odds_high=_get(
-                self.settings, "anomalous_odds_high", base.anomalous_odds_high
+            max_correlated_exposure=_finite_setting(
+                _get(self.settings, "max_correlated_exposure", None),
+                base.max_correlated_exposure,
+            ),
+            min_adapter_health=_finite_setting(
+                _get(self.settings, "min_adapter_health", None), base.min_adapter_health
+            ),
+            anomalous_odds_low=_finite_setting(
+                _get(self.settings, "anomalous_odds_low", None), base.anomalous_odds_low
+            ),
+            anomalous_odds_high=_finite_setting(
+                _get(self.settings, "anomalous_odds_high", None), base.anomalous_odds_high
             ),
         )
 
@@ -122,7 +145,13 @@ class RiskEngine:
         adapter_health: Iterable[AdapterHealth] | None = None,
     ) -> RiskDecision:
         reasons: list[str] = []
-        stake = _stake(signal)
+        raw_stake = _get(signal, "stake", 0.0)
+        try:
+            stake_f = float(raw_stake)
+        except (TypeError, ValueError):
+            stake_f = float("nan")
+        stake_invalid = not math.isfinite(stake_f) or stake_f < 0
+        stake = 0.0 if stake_invalid else stake_f
         exposure = state or self._state_from_report(report)
         health_rows = (
             adapter_health if adapter_health is not None else _get(report, "adapter_health", None)
@@ -141,7 +170,8 @@ class RiskEngine:
         except (TypeError, ValueError):
             odds_f = None
         if odds_f is not None and (
-            odds_f < float(self.limits.anomalous_odds_low)
+            not math.isfinite(odds_f)
+            or odds_f < float(self.limits.anomalous_odds_low)
             or odds_f > float(self.limits.anomalous_odds_high)
         ):
             reasons.append("kill_switch_anomalous_odds")
@@ -149,6 +179,8 @@ class RiskEngine:
             return RiskDecision(status="kill_switch", reasons=tuple(reasons), stake=stake)
 
         # Skip/limit checks.
+        if stake_invalid:
+            reasons.append("invalid_stake")
         if stake > float(self.limits.max_stake_per_signal):
             reasons.append("max_stake_per_signal")
 
