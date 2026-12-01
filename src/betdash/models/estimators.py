@@ -15,7 +15,7 @@ from betdash.models.trainer_helpers import walk_forward_windows
 
 logger = logging.getLogger(__name__)
 
-BackendName = Literal["logreg", "hist_gb", "catboost", "xgboost", "lightgbm"]
+BackendName = Literal["logreg", "hist_gb", "catboost", "xgboost", "lightgbm", "tabpfn_v2"]
 _EPS = 1e-12
 
 
@@ -37,6 +37,11 @@ def available_backends() -> list[BackendName]:
             names.append("lightgbm")
     except (ImportError, ValueError):
         pass
+    try:
+        if importlib.util.find_spec("tabpfn") is not None:
+            names.append("tabpfn_v2")
+    except (ImportError, ValueError):
+        pass
     return names
 
 
@@ -44,7 +49,13 @@ def _constant_model(y: list[int]) -> dict[str, Any]:
     return {"type": "constant", "p": sum(int(v) for v in y) / len(y)}
 
 
-def fit_backend(name: BackendName, X: list[list[float]], y: list[int]) -> Any:
+def fit_backend(
+    name: BackendName,
+    X: list[list[float]],
+    y: list[int],
+    *,
+    model_path: str | None = None,
+) -> Any:
     """Fit a backend on a numeric matrix and binary targets."""
     targets = [int(value) for value in y]
     if not targets or len(set(targets)) < 2:
@@ -95,6 +106,20 @@ def fit_backend(name: BackendName, X: list[list[float]], y: list[int]) -> Any:
             verbose=-1,
             n_jobs=1,
         ).fit(np.asarray(X, dtype=float), targets)
+    if name == "tabpfn_v2":
+        if "tabpfn_v2" not in available_backends():
+            raise RuntimeError("tabpfn is not installed")
+        import torch
+        from tabpfn import TabPFNClassifier
+        from tabpfn.constants import ModelVersion
+
+        classifier = TabPFNClassifier.create_default_for_version(
+            ModelVersion.V2,
+            model_path=model_path or "auto",
+            device="cuda" if torch.cuda.is_available() else "cpu",
+        )
+        classifier.fit(X, targets)
+        return classifier
     raise ValueError(f"unknown backend: {name}")
 
 

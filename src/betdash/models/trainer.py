@@ -553,6 +553,8 @@ class Trainer:
         candidates: list[str] = []
         if requested == "auto":
             names = available_backends()
+            if not self.settings.enable_tabpfn_v2:
+                names = [name for name in names if name != "tabpfn_v2"]
             comparison = compare_backends(rows, names, window=5)
             scored = [
                 (
@@ -572,7 +574,12 @@ class Trainer:
 
         for name in candidates:
             try:
-                model = fit_backend(name, X, y)  # type: ignore[arg-type]
+                model = fit_backend(
+                    name,  # type: ignore[arg-type]
+                    X,
+                    y,
+                    model_path=self.settings.tabpfn_v2_model_path if name == "tabpfn_v2" else None,
+                )
             except Exception:
                 logger.warning("Trainer backend %s failed; trying fallback", name, exc_info=True)
                 continue
