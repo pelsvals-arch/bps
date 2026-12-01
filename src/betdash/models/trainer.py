@@ -36,6 +36,7 @@ from betdash.db.repository import Repository, Snapshot
 from betdash.markets.consensus import consensus_prob
 from betdash.models.baseline import EloRating, GlickoRating, _welo_weight, score_margin
 from betdash.models.estimators import (
+    BackendName,
     available_backends,
     compare_backends,
     fit_backend,
@@ -181,7 +182,7 @@ class Trainer:
         self,
         repo: Repository,
         settings: Settings,
-        embargo: timedelta = timedelta(minutes=5),
+        embargo: timedelta = timedelta(hours=4),
     ):
         self.repo = repo
         self.settings = settings
@@ -552,7 +553,7 @@ class Trainer:
         comparison: dict[str, dict[str, float]] = {}
         candidates: list[str] = []
         if requested == "auto":
-            names = [
+            names: list[BackendName] = [
                 name
                 for name in available_backends()
                 if self.settings.enable_tabpfn_v2 or name != "tabpfn_v2"
@@ -713,13 +714,14 @@ class Trainer:
         folds: list[dict[str, Any]] = []
         predictions = 0
         correct = 0
-        i = min_train
-        fold_no = 1
-        while i < len(rows):
-            train_rows = rows[:i]
-            test_rows = rows[i : i + test_window]
-            if not test_rows:
-                break
+
+        def _row_time(row: dict[str, Any]) -> datetime:
+            dt = _to_dt(row.get("event_start_at")) or _to_dt(row.get("observed_at"))
+            return dt or datetime.min.replace(tzinfo=timezone.utc)
+
+        ordered = sorted(rows, key=_row_time)
+        windows = walk_forward_windows(ordered, test_window, self.embargo, _row_time)
+        for fold_no, (train_rows, test_rows) in enumerate(windows, start=1):
             model = self._fit_model(train_rows)
             fold_preds = 0
             fold_correct = 0
@@ -741,8 +743,6 @@ class Trainer:
                     "accuracy": (fold_correct / fold_preds) if fold_preds else None,
                 }
             )
-            i += test_window
-            fold_no += 1
         return {
             "folds": folds,
             "predictions": predictions,
@@ -967,7 +967,16 @@ class Trainer:
             if p_value * odds_value - 1.0 < MIN_EDGE_FOR_STAKE:
                 continue
             stakes.append(kelly_fraction(p_value, odds_value))
-        suggested_stake = max(stakes, default=0.0)
+        if len(stakes) >= 30:
+            ordered_stakes = sorted(stakes)
+            mid = len(ordered_stakes) // 2
+            suggested_stake = (
+                ordered_stakes[mid]
+                if len(ordered_stakes) % 2
+                else (ordered_stakes[mid - 1] + ordered_stakes[mid]) / 2
+            )
+        else:
+            suggested_stake = 0.0
         metrics = {
             "samples": len(processed_rows),
             "new_samples": len(new_rows),
@@ -1075,11 +1084,12 @@ class Trainer:
         glicko: dict[str, GlickoRating],
         alpha: float = 0.0,
         calibration_breaks: Sequence[tuple[float, float, float]] | None = None,
+        now: datetime | None = None,
     ) -> list[dict[str, Any]]:
         events = self.repo.events_for_resolution()
         all_results = list(self.repo.results())
         results = {str(row["event_uid"]) for row in all_results}
-        now = datetime.now(timezone.utc)
+        now = now or datetime.now(timezone.utc)
         preds: list[dict[str, Any]] = []
         score_rows: list[dict[str, Any]] = []
         for event in events:
@@ -1099,7 +1109,7 @@ class Trainer:
                 horizon_hours = max(
                     int(getattr(self.settings, "tennis_prediction_horizon_hours", 72)), 1
                 )
-            if seconds_to_start < -2 * 86400:
+            if seconds_to_start < 0:
                 continue
             if seconds_to_start > horizon_hours * 3600:
                 continue
@@ -1167,26 +1177,16 @@ class Trainer:
             for snap in snaps:
                 market = canonical_tennis_market(snap.market)
                 raw_line = getattr(snap, "line", None)
-                line = float(raw_line) if raw_line is not None else None
+                snap_line = float(raw_line) if raw_line is not None else None
                 handicap = market in {"game_handicap", "set_handicap", "set_game_handicap"}
-                key = (market, abs(line) if handicap and line is not None else line)
-                grouped.setdefault(key, []).append((snap, line))
+                if handicap and snap_line is not None:
+                    p1_line = snap_line if snap.outcome == "p1" else -snap_line
+                else:
+                    p1_line = snap_line
+                grouped.setdefault((market, p1_line), []).append((snap, snap_line))
             by_market: dict[tuple[str, float | None], dict[str, tuple[float, str | None]]] = {}
             market_snaps_by_key: dict[tuple[str, float | None], list[Any]] = {}
-            for (market, _), entries in grouped.items():
-                handicap = market in {"game_handicap", "set_handicap", "set_game_handicap"}
-                lines = [line for _, line in entries if line is not None]
-                p1_lines = [
-                    line for snap, line in entries if snap.outcome == "p1" and line is not None
-                ]
-                if handicap and p1_lines:
-                    line = p1_lines[0]
-                elif handicap and lines:
-                    line = -lines[0]
-                elif market in LINE_MARKETS and lines:
-                    line = lines[0]
-                else:
-                    line = None
+            for (market, line), entries in grouped.items():
                 slot: dict[str, tuple[float, str | None]] = {}
                 for snap, _ in entries:
                     cur = slot.get(snap.outcome)
@@ -1314,6 +1314,31 @@ class Trainer:
         processed_uids = {str(r.get("event_uid")) for r in processed_rows}
         elo_next = state_snapshot["elo"]
         glicko_next = state_snapshot["glicko"]
+
+        max_processed_start = max(
+            (dt for r in processed_rows if (dt := _to_dt(r.get("event_start_at"))) is not None),
+            default=None,
+        )
+        rebuild_all = False
+        if max_processed_start is not None:
+            results_by_uid = {str(r.get("event_uid")): r for r in self.repo.results()}
+            for event in self.repo.events_for_resolution():
+                uid = str(event.event_uid)
+                if uid in processed_uids or uid not in results_by_uid:
+                    continue
+                actual = self._actual_for_event(event, results_by_uid[uid])
+                if actual is None:
+                    continue
+                start_at = _to_dt(event.start_at)
+                if start_at is not None and start_at < max_processed_start:
+                    rebuild_all = True
+                    break
+        if rebuild_all:
+            logger.info("trainer: late-arriving earlier result detected; rebuilding training rows")
+            processed_rows = []
+            processed_uids = set()
+            elo_next = {}
+            glicko_next = {}
 
         new_rows = self._collect_new_rows(elo_next, glicko_next, processed_uids)
 

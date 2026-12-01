@@ -12,10 +12,10 @@ def test_engine_legacy_score_alias_still_works():
     assert BacktestEngine._winner_side_from_score("6-4 6-4") == "left"
 
 
-def _rows(party, p1_prob):
+def _rows(party, p1_prob, n=30):
     return [
         {
-            "event_uid": "e1",
+            "event_uid": f"e{i}",
             "event_start_at": START.isoformat(),
             "features": {"signal": 1.0},
             "actual": 1,
@@ -25,6 +25,7 @@ def _rows(party, p1_prob):
             "market_coverage": 2,
             "offered_odds": 2.0,
         }
+        for i in range(n)
     ]
 
 

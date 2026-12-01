@@ -57,14 +57,15 @@ class BetJournal:
                 SELECT b.event_uid, b.market, b.stake, e.league, e.sport
                 FROM bets b
                 LEFT JOIN predictions p ON p.prediction_id = b.prediction_id
-                LEFT JOIN events e ON e.event_uid = b.event_uid
+                LEFT JOIN canonical_events e ON e.event_uid = b.event_uid
                 WHERE b.settled_at IS NULL
                 """
             ).fetchall()
             losses = conn.execute(
                 """
                 SELECT pnl FROM bets
-                WHERE settled_at IS NOT NULL AND date(settled_at) = date('now')
+                WHERE settled_at IS NOT NULL
+                  AND date(settled_at, 'localtime') = date('now', 'localtime')
                 """
             ).fetchall()
 
@@ -144,32 +145,33 @@ class BetJournal:
             reason_note = "risk: " + ", ".join(decision.reasons)
             notes = f"{notes} | {reason_note}" if notes else reason_note
 
-        bankroll_before = self.current_bankroll()
-        if stake > bankroll_before:
-            raise ValueError(f"stake {stake} exceeds bankroll {bankroll_before}")
-        bankroll_after = bankroll_before - stake
-
-        bet = {
-            "bet_id": str(uuid4()),
-            "prediction_id": prediction_id,
-            "event_uid": pred["event_uid"],
-            "market": pred["market"],
-            "line": pred["line"],
-            "outcome": pred["outcome"],
-            "stake": float(stake),
-            "odds_taken": float(odds_taken),
-            "bookmaker": bookmaker or pred["bookmaker"],
-            "placed_at": self._now(),
-            "settled_at": None,
-            "result": None,
-            "pnl": None,
-            "bankroll_before": bankroll_before,
-            "bankroll_after": bankroll_after,
-            "notes": notes,
-            "risk_status": risk_status,
-            "risk_reasons": decision.reasons,
-        }
         with self.repo.connection() as conn:
+            row = conn.execute("SELECT amount FROM bankroll WHERE id = 1").fetchone()
+            bankroll_before = float(row["amount"]) if row else 0.0
+            if stake > bankroll_before:
+                raise ValueError(f"stake {stake} exceeds bankroll {bankroll_before}")
+            bankroll_after = bankroll_before - stake
+
+            bet = {
+                "bet_id": str(uuid4()),
+                "prediction_id": prediction_id,
+                "event_uid": pred["event_uid"],
+                "market": pred["market"],
+                "line": pred["line"],
+                "outcome": pred["outcome"],
+                "stake": float(stake),
+                "odds_taken": float(odds_taken),
+                "bookmaker": bookmaker or pred["bookmaker"],
+                "placed_at": self._now(),
+                "settled_at": None,
+                "result": None,
+                "pnl": None,
+                "bankroll_before": bankroll_before,
+                "bankroll_after": bankroll_after,
+                "notes": notes,
+                "risk_status": risk_status,
+                "risk_reasons": decision.reasons,
+            }
             conn.execute(
                 """
                 INSERT INTO bets(bet_id, prediction_id, event_uid, market, line, outcome,
@@ -195,26 +197,29 @@ class BetJournal:
                     json.dumps(list(bet["risk_reasons"])),
                 ),
             )
+            conn.execute(
+                "UPDATE bankroll SET amount = ?, updated_at = ? WHERE id = 1",
+                (bankroll_after, self._now()),
+            )
             conn.commit()
-        self._set_bankroll(bankroll_after)
         return bet
 
     def settle(self, bet_id: str, won: bool, notes: str | None = None) -> dict[str, Any]:
-        with self.repo.connection() as conn:
-            row = conn.execute("SELECT * FROM bets WHERE bet_id = ?", (bet_id,)).fetchone()
-        if row is None:
-            raise ValueError(f"bet {bet_id} not found")
-        if row["settled_at"] is not None:
-            raise ValueError(f"bet {bet_id} already settled")
-
-        stake = float(row["stake"])
-        odds = float(row["odds_taken"])
-        pnl = (odds - 1.0) * stake if won else -stake
-        bankroll_before = self.current_bankroll()
-        bankroll_after = bankroll_before + (stake + pnl if won else 0.0)
-
         settled_at = self._now()
         with self.repo.connection() as conn:
+            row = conn.execute("SELECT * FROM bets WHERE bet_id = ?", (bet_id,)).fetchone()
+            if row is None:
+                raise ValueError(f"bet {bet_id} not found")
+            if row["settled_at"] is not None:
+                raise ValueError(f"bet {bet_id} already settled")
+
+            stake = float(row["stake"])
+            odds = float(row["odds_taken"])
+            pnl = (odds - 1.0) * stake if won else -stake
+            br = conn.execute("SELECT amount FROM bankroll WHERE id = 1").fetchone()
+            bankroll_before = float(br["amount"]) if br else 0.0
+            bankroll_after = bankroll_before + (stake + pnl if won else 0.0)
+
             conn.execute(
                 """
                 UPDATE bets SET settled_at = ?, result = ?, pnl = ?,
@@ -223,8 +228,11 @@ class BetJournal:
                 """,
                 (settled_at, 1 if won else 0, pnl, bankroll_after, notes, bet_id),
             )
+            conn.execute(
+                "UPDATE bankroll SET amount = ?, updated_at = ? WHERE id = 1",
+                (bankroll_after, settled_at),
+            )
             conn.commit()
-        self._set_bankroll(bankroll_after)
         return {
             **dict(row),
             "settled_at": settled_at,

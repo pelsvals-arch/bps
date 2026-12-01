@@ -69,6 +69,7 @@ def fit_backend(
             max_iter=30,
             max_leaf_nodes=7,
             learning_rate=0.1,
+            random_state=0,
         ).fit(X, targets)
     if name == "catboost":
         if "catboost" not in available_backends():
@@ -81,6 +82,7 @@ def fit_backend(
             loss_function="Logloss",
             verbose=False,
             allow_writing_files=False,
+            random_seed=0,
         ).fit(X, targets)
     if name == "xgboost":
         if "xgboost" not in available_backends():
@@ -92,6 +94,7 @@ def fit_backend(
             max_depth=3,
             eval_metric="logloss",
             verbosity=0,
+            random_state=0,
         ).fit(X, targets)
     if name == "lightgbm":
         if "lightgbm" not in available_backends():
@@ -105,6 +108,7 @@ def fit_backend(
             learning_rate=0.05,
             verbose=-1,
             n_jobs=1,
+            random_state=0,
         ).fit(np.asarray(X, dtype=float), targets)
     if name == "tabpfn_v2":
         if "tabpfn_v2" not in available_backends():
@@ -150,9 +154,23 @@ def _row_time(row: dict[str, Any]) -> datetime:
     return parsed
 
 
-def _vector(row: dict[str, Any]) -> list[float]:
+def _feature_names(rows: list[dict[str, Any]]) -> list[str]:
+    names: set[str] = set()
+    for row in rows:
+        features = row.get("features") or {}
+        if isinstance(features, dict):
+            names.update(str(k) for k in features.keys())
+    return sorted(names)
+
+
+def _vector(row: dict[str, Any], feature_names: list[str] | None = None) -> list[float]:
     features = row.get("features") or {}
-    values = features.values() if isinstance(features, dict) else features
+    if isinstance(features, dict):
+        if feature_names is None:
+            feature_names = sorted(str(k) for k in features.keys())
+        values = [features.get(name, 0.0) for name in feature_names]
+    else:
+        values = list(features)
     out: list[float] = []
     for value in values:
         try:
@@ -186,7 +204,8 @@ def compare_backends(
     predictions: dict[str, list[tuple[float, int]]] = {name: [] for name in usable}
     ordered = sorted(rows, key=_row_time)
     for train_rows, test_rows in walk_forward_windows(ordered, window, timedelta(0), _row_time):
-        X_train = [_vector(row) for row in train_rows]
+        feature_names = _feature_names(train_rows)
+        X_train = [_vector(row, feature_names) for row in train_rows]
         y_train = [int(row.get("actual") or 0) for row in train_rows]
         for name in usable:
             try:
@@ -195,6 +214,6 @@ def compare_backends(
                 logger.debug("estimators: failed to fit %s", name, exc_info=True)
                 continue
             for row in test_rows:
-                probability = predict_backend(model, _vector(row))
+                probability = predict_backend(model, _vector(row, feature_names))
                 predictions[name].append((probability, int(row.get("actual") or 0)))
     return {name: _scores(pairs) for name, pairs in predictions.items()}

@@ -119,4 +119,4 @@ def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, m
     assert metrics["oof_samples"] == 2
     assert 0.0 <= metrics["blend_alpha"] <= 1.0
     assert 0.0 <= blended <= 1.0
-    assert metrics["suggested_stake"] > 0.0
+    assert metrics["suggested_stake"] == 0.0  # <30 stake samples gate

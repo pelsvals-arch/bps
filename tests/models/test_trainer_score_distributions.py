@@ -144,7 +144,7 @@ def test_build_features_exposes_surface_for_score_context(tmp_path, monkeypatch)
     monkeypatch.setattr(
         features,
         "_tennis_sackmann_features",
-        lambda repo, p1, p2, start_at: {"surface": "hard", "p1_elo_blend": 1500.0},
+        lambda repo, p1, p2, start_at, best_of=None: {"surface": "hard", "p1_elo_blend": 1500.0},
     )
     event = CanonicalEvent(
         event_uid="e2",

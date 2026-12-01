@@ -13,7 +13,7 @@ from betdash.results.ingest import ingest_tennis_results_report
 
 def test_today_match_prediction_is_settled_after_result_ingest(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "today.db"))
-    now = datetime.now(timezone.utc)
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
     event = CanonicalEvent(
         event_uid="today-match",
         sport="tennis",
@@ -34,6 +34,7 @@ def test_today_match_prediction_is_settled_after_result_ingest(tmp_path, monkeyp
         None,
         {"tennis": EloRating()},
         {"tennis": GlickoRating()},
+        now=now,
     )
     assert any(str(row.get("event_uid")) == "today-match" for row in preds)
     repo.save_predictions(preds)
@@ -41,7 +42,7 @@ def test_today_match_prediction_is_settled_after_result_ingest(tmp_path, monkeyp
     result_path = tmp_path / "today.csv"
     result_path.write_text(
         "Date,Winner,Loser,Score,Tournament\n"
-        f"{now.date().isoformat()},Djokovic N.,Alcaraz C.,6-4 6-4,ATP\n",
+        f"{event.start_at.date().isoformat()},Djokovic N.,Alcaraz C.,6-4 6-4,ATP\n",
         encoding="utf-8",
     )
     report = ingest_tennis_results_report(result_path, repo)

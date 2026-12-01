@@ -20,7 +20,7 @@ def test_build_features_keeps_model_features_numeric(tmp_path, monkeypatch):
     monkeypatch.setattr(
         features,
         "_tennis_sackmann_features",
-        lambda repo, p1, p2, start_at: {"surface": "clay", "best_of": 5},
+        lambda repo, p1, p2, start_at, best_of=None: {"surface": "clay", "best_of": 5},
     )
 
     result = features.build_features(_event(), Repository(str(tmp_path / "f.db")))

@@ -59,9 +59,13 @@ def evaluation_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]:
 
     for pair in ordered:
         distribution = pair.get("distribution") or {}
-        p1 = market_probabilities(distribution, "match_winner").get("p1", 0.0)
         actual_value = _finite_float(pair.get("actual"))
-        if actual_value is not None:
+        p1 = (
+            market_probabilities(distribution, "match_winner").get("p1", 0.0)
+            if distribution
+            else 0.0
+        )
+        if distribution and actual_value is not None and 0.0 < p1 < 1.0:
             actual = 1 if actual_value >= 0.5 else 0
             brier.append((p1 - actual) ** 2)
             log_losses.append(_log_loss(p1, actual))
@@ -135,18 +139,24 @@ def line_market_report(
         metrics = evaluation_report(group)
         market_briers: list[float] = []
         market_losses: list[float] = []
+        model_cmp_losses: list[float] = []
         for pair in group:
             market_p = _finite_float(pair.get("market_probability"))
             actual_value = _finite_float(pair.get("actual"))
-            if market_p is None or actual_value is None:
+            distribution = pair.get("distribution") or {}
+            if market_p is None or actual_value is None or not distribution:
+                continue
+            p1 = market_probabilities(distribution, "match_winner").get("p1", 0.0)
+            if not (0.0 < p1 < 1.0):
                 continue
             actual = 1 if actual_value >= 0.5 else 0
             clamped = _clamp(market_p)
             market_briers.append((clamped - actual) ** 2)
             market_losses.append(_log_loss(clamped, actual))
+            model_cmp_losses.append(_log_loss(p1, actual))
         market_brier = sum(market_briers) / len(market_briers) if market_briers else None
         market_ll = sum(market_losses) / len(market_losses) if market_losses else None
-        model_ll = metrics.get("result_log_loss")
+        model_ll = sum(model_cmp_losses) / len(model_cmp_losses) if model_cmp_losses else None
         delta = market_ll - model_ll if market_ll is not None and model_ll is not None else None
         metrics.update(
             denominator=len(group),

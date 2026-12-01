@@ -115,7 +115,7 @@ def test_oof_metrics_use_actual_market_pairs_and_stakes(tmp_path):
     metrics = trainer._build_metrics(rows, [], {"accuracy": None}, oof_rows=oof_rows)
 
     assert metrics["blend_alpha"] > 0.0
-    assert metrics["suggested_stake"] > 0.0
+    assert metrics["suggested_stake"] == 0.0  # <30 stake samples gate
     assert metrics["oof_calibration_bins"]
 
 
@@ -136,14 +136,14 @@ def test_oof_calibration_and_market_comparison_are_reported(tmp_path):
     rows = [
         {
             "event_uid": f"c{i}",
-            "event_start_at": (START + timedelta(hours=i)).isoformat(),
+            "event_start_at": (START + timedelta(hours=i * 5)).isoformat(),
             "features": {"signal": float(actual)},
             "actual": actual,
             "market_p1": 0.2 if actual == 0 else 0.8,
             "market_coverage": 2,
             "offered_odds": 2.0,
         }
-        for i, actual in enumerate([0, 1, 0, 1])
+        for i, actual in enumerate([0, 1, 0, 1, 0, 1, 0, 1])
     ]
 
     metrics = trainer._build_metrics(rows, [], {"accuracy": None})

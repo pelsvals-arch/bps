@@ -139,7 +139,7 @@ def _sackmann_aliases(name: str) -> set[str]:
 
 
 def _tennis_sackmann_features(
-    repo: Repository, p1: str, p2: str, start_at: datetime
+    repo: Repository, p1: str, p2: str, start_at: datetime, best_of: int | None = None
 ) -> dict[str, Any]:
     p1 = _sackmann_canonical_name(p1)
     p2 = _sackmann_canonical_name(p2)
@@ -227,7 +227,7 @@ def _tennis_sackmann_features(
     for row in rows:
         r: dict[str, Any] = dict(row)  # type: ignore[arg-type]
         d = _parse_result_date(str(r.get("tourney_date") or ""))
-        if d is None or d >= start_at:
+        if d is None or d.date() >= start_at.date():
             continue
         age_days = max(0, cutoff_ord - d.date().toordinal())
         recent = age_days <= 365
@@ -298,9 +298,15 @@ def _tennis_sackmann_features(
     evt_surface = (
         (stats.get(p1) or {}).get("last_surface") or (stats.get(p2) or {}).get("last_surface") or ""
     )
-    evt_best_of = int(
-        (stats.get(p1) or {}).get("last_best_of") or (stats.get(p2) or {}).get("last_best_of") or 3
-    )
+    evt_best_of = int(best_of or 0)
+    if evt_best_of not in (3, 5):
+        evt_best_of = int(
+            (stats.get(p1) or {}).get("last_best_of")
+            or (stats.get(p2) or {}).get("last_best_of")
+            or 3
+        )
+    if evt_best_of not in (3, 5):
+        evt_best_of = 3
 
     def surface_rate(name, surface):
         if not name or not surface:
@@ -572,7 +578,9 @@ def build_features(
         "coverage_count": float(len({str(r["bookmaker"]) for r in pre_start})),
     }
     if str(event.sport).lower() == "tennis":
-        tennis_feats = _tennis_sackmann_features(repo, p1, p2, start_at)
+        tennis_feats = _tennis_sackmann_features(
+            repo, p1, p2, start_at, best_of=getattr(event, "best_of", None)
+        )
         surface_name = tennis_feats.pop("surface", "")
         feats.update(tennis_feats)
         feats["surface_name"] = str(surface_name or "")
