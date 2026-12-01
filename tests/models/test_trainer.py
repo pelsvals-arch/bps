@@ -145,6 +145,17 @@ def test_trainer_fit_model_returns_tabpfn_v2_backend(tmp_path, monkeypatch):
     assert model["features"] == ["elo_p1", "elo_p2"]
 
 
+def test_trainer_predict_with_model_returns_tabpfn_v2_probability(tmp_path):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    class FakeTabPFNModel:
+        def predict_proba(self, X):
+            return [[0.2, 0.8]]
+
+    model = {"type": "tabpfn_v2", "model": FakeTabPFNModel(), "features": ["a", "b"]}
+    assert t._predict_with_model(model, {"a": 1.0, "b": 0.0}) == 0.8
+
+
 def test_trainer_walk_forward_metrics_recorded(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
     # two chronological events -> one walk-forward fold (train on first, test on second)

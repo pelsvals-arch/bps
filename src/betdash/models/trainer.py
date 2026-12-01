@@ -531,7 +531,7 @@ class Trainer:
             return 0.5
         if isinstance(model, dict) and model.get("type") == "constant":
             return float(model.get("p", 0.5))
-        if isinstance(model, dict) and model.get("type") in {"logreg", "catboost"}:
+        if isinstance(model, dict) and model.get("type") in {"logreg", "catboost", "tabpfn_v2"}:
             names = model["features"]
             clf = model["model"]
             numeric = _numeric_features(features)
