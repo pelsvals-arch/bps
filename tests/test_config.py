@@ -11,11 +11,9 @@ def test_settings_defaults():
         "fonbet",
         "bettery",
         "marathon",
-        "betboom",
         "winline",
     }
     assert settings.db_path
-    assert settings.betboom_line_path
     assert settings.checkpoint_dir
     assert settings.max_daily_loss == float("inf")
 
