@@ -25,7 +25,7 @@
 1. **Полная интеграция self-hosted скрейпера omkarcloud** — взять весь сервис
    (bottle, curl_cffi, marshmallow), поднять локальный API и подключить его как
    ещё один источник. Даёт до 25 букмекеров и point-by-point, но добавляет
-   сервис, зависимости, хрупкий `x-fsign` и риск ToS. Отвергнуто: слишком
+   сервис, зависимости, хрупкий `x-fsign`. Отвергнуто: слишком
    высокая цена уже покрытых данных.
 2. **Платный Apify Actor (minmaxerdev / clearfetch / structlabs)** — получить
    готовые схемы и данные. Отвергнуто: платные ключи и внешняя зависимость
@@ -45,7 +45,7 @@
 
 - Не добавляем curl_cffi, bottle, marshmallow, Apify, n8n, MCP.
 - Не добавляем сетевой flashscore-адаптер (нет надёжного стабильного event-id
-  mapping, общий `x-fsign` — точка отказа, ToS не подтверждены).
+  mapping, общий `x-fsign` — точка отказа).
 - Не меняем `odds_snapshots`, closing lines, CLV и live SofaScore.
 - Не добавляем фичи H2H/surface/rank — они уже есть в `models/features.py`.
 

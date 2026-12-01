@@ -264,7 +264,7 @@ def fetch_live_events_cached(
 class SofaScoreLiveProvider:
     """LiveProvider wrapper around SofaScore public live endpoint.
 
-    Provenance/risk note: this uses SofaScore public endpoints; verify ToS and
+    Provenance/risk note: this uses SofaScore public endpoints; verify
     access policy before production reliance. It is not a bookmaker odds source.
     """
 

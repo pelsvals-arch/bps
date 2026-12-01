@@ -6,7 +6,7 @@ Reviewed four public Flashscore-related repositories to see what could improve B
 - URL: https://github.com/omkarcloud/flashscore-scraper
 - Type: self-hosted MIT Python scraper/service (bottle, curl_cffi, marshmallow-style data flow around Flashscore endpoints).
 - Adopted: **idea only** - median consensus across bookmakers as a robust no-vig benchmark.
-- Rejected: direct integration. It relies on fragile Flashscore internals such as `x-fsign`, adds service/runtime dependencies (curl_cffi, bottle, marshmallow), and introduces ToS/maintenance risk. Existing six bookmaker adapters already provide pre-match odds coverage.
+- Rejected: direct integration. It relies on fragile Flashscore internals such as `x-fsign`, adds service/runtime dependencies (curl_cffi, bottle, marshmallow), and introduces maintenance risk. Existing six bookmaker adapters already provide pre-match odds coverage.
 
 ## 2. minmaxerdev/flashscore-scraper-api
 - URL: https://github.com/minmaxerdev/flashscore-scraper-api

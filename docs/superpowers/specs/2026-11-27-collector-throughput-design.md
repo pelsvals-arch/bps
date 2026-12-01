@@ -29,7 +29,7 @@ User approved priorities A and B: first speed up the current collector without c
 
 - A: optimize current pipeline. Safe, no new dependency, immediate latency reduction. Recommended first.
 - B: one-off endpoint spike. Potentially larger gain, but uncertain and per-book; done after A.
-- C: mobile app as runtime source. Rejected: likely same backend, ToS/pinning risk, no stable contract.
+- C: mobile app as runtime source. Rejected: likely same backend, pinning risk, no stable contract.
 
 ## Decisions
 

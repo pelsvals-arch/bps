@@ -107,7 +107,7 @@ Expected: FAIL with missing report.
 
 - [ ] **Step 3: Write report**
 
-Summarize Firecrawl findings, current adapter overlap, ToS/pinning risk, why paid APIs are out of scope, and a bounded next experiment: compare one public endpoint response with current adapter output for one match.
+Summarize Firecrawl findings, current adapter overlap, pinning risk, why paid APIs are out of scope, and a bounded next experiment: compare one public endpoint response with current adapter output for one match.
 
 - [ ] **Step 4: Run test**
 

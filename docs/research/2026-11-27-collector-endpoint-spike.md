@@ -30,7 +30,7 @@ Sources: `https://github.com/BettingApi/js-rest-client`, `https://odds-api.io/sp
 
 - Certificate pinning and anti-instrumentation can break emulator/proxy capture.
 - Reverse-engineered endpoints can change or be rate-limited without notice.
-- Using a logged-in app session risks account data and may breach bookmaker ToS.
+- Using a logged-in app session risks account data.
 - Live odds are still skipped in the collector (`if raw.is_live: continue`); hidden live endpoints would require a separate live-snapshot and live-model design, not merely faster parsing.
 
 ## Decision
