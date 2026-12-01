@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from betdash.analytics.calibration import apply_blend, calibration_report, fit_blend_alpha
+from betdash.analytics.calibration import apply_blend, fit_blend_alpha
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models.trainer import Trainer
@@ -102,15 +102,21 @@ def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, m
         _oof_row("e2", 2, 0, 0.3),
         _oof_row("e3", 3, 1, 0.7),
     ]
+    for row in rows:
+        row["market_coverage"] = 2
+        row["offered_odds"] = 2.0
 
     oof = trainer._walk_forward_oof_rows(rows, window=1)
     assert len(oof) == 2
 
-    pairs = [(p, actual) for p, actual, _ in oof]
-    report = calibration_report(pairs)
     alpha = fit_blend_alpha([(p, p, actual) for p, actual, _ in oof])
 
-    assert report["n"] == 2
-    assert 0.0 <= alpha <= 1.0
+    metrics = trainer._build_metrics(rows, rows, {}, oof_rows=oof)
     blended = apply_blend(p_model=0.7, p_market=0.65, alpha=alpha)
+
+    assert metrics["tabpfn_v2_enabled"] is True
+    assert metrics["model_type"] == "tabpfn_v2"
+    assert metrics["oof_samples"] == 2
+    assert 0.0 <= metrics["blend_alpha"] <= 1.0
     assert 0.0 <= blended <= 1.0
+    assert metrics["suggested_stake"] > 0.0

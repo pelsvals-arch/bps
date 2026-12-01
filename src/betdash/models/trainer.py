@@ -496,7 +496,7 @@ class Trainer:
                     classifier.fit(X, y)
                     return {"type": "tabpfn_v2", "model": classifier, "features": feature_names}
             except Exception:
-                logger.exception("TabPFN v2 training failed; falling back to logreg")
+                logger.exception("TabPFN v2 training failed; falling back to available backend")
 
         if self.settings.enable_catboost:
             try:
@@ -708,7 +708,7 @@ class Trainer:
     def _walk_forward_oof_rows(
         self, rows: list[dict[str, Any]], window: int | None = None
     ) -> list[tuple[float, int, dict[str, Any]]]:
-        """Return out-of-fold (probability, actual, source row) triples."""
+        """Return out-of-fold (probability, actual, source row) triples. Each fold fits a fresh backend model; cached fitted backend objects are not persisted."""
         test_window = int(window or DEFAULT_TEST_WINDOW)
 
         def _row_time(r: dict[str, Any]) -> tuple[datetime, str]:

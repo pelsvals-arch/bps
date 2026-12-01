@@ -142,7 +142,14 @@ def test_trainer_fit_model_returns_tabpfn_v2_backend(
     monkeypatch.setattr(tabpfn.constants, "ModelVersion", version)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda_available)
 
-    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True, tabpfn_v2_model_path="/tmp/model.ckpt"))
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(
+            checkpoint_dir=str(tmp_path / "ckpt"),
+            enable_tabpfn_v2=True,
+            tabpfn_v2_model_path="/tmp/model.ckpt",
+        ),
+    )
     rows = [
         {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
         {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
@@ -187,7 +194,7 @@ def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monk
     assert model["type"] == "logreg"
 
 
-def test_trainer_fit_model_falls_back_to_catboost_when_tabpfn_fails(tmp_path, monkeypatch):
+def test_trainer_fit_model_falls_back_to_catboost_when_tabpfn_fails(tmp_path, monkeypatch, caplog):
     import sys
     from types import SimpleNamespace
 
@@ -232,6 +239,8 @@ def test_trainer_fit_model_falls_back_to_catboost_when_tabpfn_fails(tmp_path, mo
 
     assert model is not None
     assert model["type"] == "catboost"
+    assert "falling back to logreg" not in caplog.text
+    assert "falling back to available backend" in caplog.text
 
 
 def test_trainer_fit_model_ignores_tabpfn_when_disabled(tmp_path, monkeypatch):
@@ -431,8 +440,10 @@ def test_walk_forward_oof_returns_only_test_fold_rows(tmp_path):
     assert all(0.0 <= p <= 1.0 for p, _ in oof)
 
 
-def test_walk_forward_oof_works_with_tabpfn_v2_backend(tmp_path):
-    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True))
+def test_walk_forward_oof_works_with_tabpfn_v2_backend(tmp_path, monkeypatch):
+    t = Trainer(
+        _seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True)
+    )
 
     class FakeTabPFNModel:
         def fit(self, X, y):
@@ -448,12 +459,10 @@ def test_walk_forward_oof_works_with_tabpfn_v2_backend(tmp_path):
 
     import tabpfn
 
-    orig = tabpfn.TabPFNClassifier
-    tabpfn.TabPFNClassifier = FakeTabPFNClassifier
-    try:
-        rows = [{"event_uid": str(i), "actual": i % 2, "features": {"f": float(i % 2)}} for i in range(10)]
-        oof = t._walk_forward_oof(rows, window=2)
-        assert len(oof) == 9
-        assert all(0.0 <= p <= 1.0 for p, _ in oof)
-    finally:
-        tabpfn.TabPFNClassifier = orig
+    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+    rows = [
+        {"event_uid": str(i), "actual": i % 2, "features": {"f": float(i % 2)}} for i in range(10)
+    ]
+    oof = t._walk_forward_oof(rows, window=2)
+    assert len(oof) == 9
+    assert all(0.0 <= p <= 1.0 for p, _ in oof)
