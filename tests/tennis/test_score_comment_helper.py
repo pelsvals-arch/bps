@@ -4,7 +4,9 @@ from betdash.tennis.score import winner_side_with_source_fallback
 
 
 def test_helper_uses_comment_and_source_order():
-    assert winner_side_with_source_fallback("6-4 3-2", "RET") == "left"
+    # Retirement: parser cannot determine winner; fall back to source when safe.
+    assert winner_side_with_source_fallback("6-4 3-2", "RET") is None
+    assert winner_side_with_source_fallback("6-4 3-2", "RET", source="sackmann") == "left"
     assert winner_side_with_source_fallback("", "", source="sackmann") == "left"
     assert winner_side_with_source_fallback("", "", source="bookmaker") is None
 

@@ -66,7 +66,9 @@ def is_set_finished(left: int, right: int) -> bool:
 def is_match_tiebreak(left: int, right: int) -> bool:
     """Return True for a final-set match tiebreak (first to 10, win by two)."""
     hi, lo = max(left, right), min(left, right)
-    return hi >= 10 and hi - lo >= 2
+    # Exclude long old-format deciding sets like 12-10/16-14 (ambiguous with
+    # super tiebreaks; treating them as tiebreaks makes totals unreliable).
+    return hi >= 10 and hi - lo >= 2 and lo < 10
 
 
 _set_finished = is_set_finished
@@ -106,6 +108,10 @@ def parse_tennis_score(score: str, comment: str = "") -> TennisScore | None:
     match_tiebreak = is_match_tiebreak(final_a, final_b)
     completed = not retirement and all(_set_finished(a, b) for a, b in sets)
     totals_reliable = completed and not match_tiebreak
+    if retirement:
+        # The retiring player loses, but the score string alone does not tell
+        # us which side retired; do not poison labels with a guessed winner.
+        winner_side = None
     return TennisScore(
         sets=sets,
         sets_left=sets_left,

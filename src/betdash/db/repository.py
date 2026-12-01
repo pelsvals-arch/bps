@@ -167,7 +167,19 @@ INSERT INTO results (
     source,
     comment
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (event_uid, source) DO NOTHING
+ON CONFLICT (event_uid, source) DO UPDATE SET
+    participant_a = excluded.participant_a,
+    participant_b = excluded.participant_b,
+    score = excluded.score,
+    league = excluded.league,
+    event_date = excluded.event_date,
+    comment = excluded.comment
+WHERE results.participant_a IS NOT excluded.participant_a
+   OR results.participant_b IS NOT excluded.participant_b
+   OR results.score IS NOT excluded.score
+   OR results.league IS NOT excluded.league
+   OR results.event_date IS NOT excluded.event_date
+   OR results.comment IS NOT excluded.comment
 """
 
 
@@ -586,6 +598,22 @@ class Repository:
         ):
             if name not in cols:
                 connection.execute(f"ALTER TABLE odds_snapshots ADD COLUMN {name} {column_type}")
+        # Legacy tables may contain duplicates before the unique key existed.
+        # Keep the earliest row per upsert key before enforcing uniqueness.
+        connection.execute(
+            """
+            DELETE FROM odds_snapshots
+            WHERE id NOT IN (
+                SELECT MIN(id)
+                FROM odds_snapshots
+                GROUP BY event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version
+            )
+            """
+        )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_odds_snapshots_unique_key "
+            "ON odds_snapshots(event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)"
+        )
         connection.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_odds_snapshots_upsert_key "
             "ON odds_snapshots(event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)"
@@ -627,6 +655,53 @@ class Repository:
         with self._connect() as connection:
             before = connection.total_changes
             connection.executemany(_INSERT_SNAPSHOT, parameters)
+            return connection.total_changes - before
+
+    def save_ingest_batch(self, events: list[CanonicalEvent], snapshots: list[Snapshot]) -> int:
+        """Persist canonical events and snapshots in one transaction."""
+
+        if not events and not snapshots:
+            return 0
+        snapshot_params = [
+            (
+                row.event_uid,
+                row.bookmaker,
+                row.market,
+                row.outcome,
+                row.line,
+                float(row.line) if row.line is not None else -1e308,
+                row.odds_decimal,
+                _to_iso(row.observed_at),
+                row.source_event_id,
+                row.source_url,
+                row.adapter_version,
+                int(row.is_live),
+                row.payload_hash,
+                row.market_version,
+                row.correction_type,
+                row.supersedes,
+                row.run_id,
+            )
+            for row in snapshots
+        ]
+        with self._connect() as connection:
+            self._ensure_canonical_close_column(connection)
+            for event in events:
+                connection.execute(
+                    _UPSERT_CANONICAL_EVENT,
+                    (
+                        event.event_uid,
+                        event.sport,
+                        event.league,
+                        json.dumps(sorted(event.participant_ids), ensure_ascii=False),
+                        _to_iso(event.start_at),
+                        event.mapping_confidence,
+                        _to_iso(None),
+                    ),
+                )
+            before = connection.total_changes
+            if snapshot_params:
+                connection.executemany(_INSERT_SNAPSHOT, snapshot_params)
             return connection.total_changes - before
 
     def record_correction(self, snapshot: Snapshot, supersedes_id: int) -> int:
@@ -931,9 +1006,37 @@ class Repository:
         return events
 
     def save_result(self, event_uid: str, result: "ResultRow") -> bool:
-        """Store an accepted result row; return True only when inserted."""
+        """Store an accepted result row; return True only when inserted.
 
+        Also guards against the same match being stored under different event_uids
+        (double Elo count) by checking normalized participant pair+date+source.
+        """
+
+        from betdash.normalize.registry import normalize_name
+
+        a = normalize_name(result.participant_a)
+        b = normalize_name(result.participant_b)
+        pair = tuple(sorted((a, b)))
         with self._connect() as connection:
+            existing = connection.execute(
+                """
+                SELECT event_uid, participant_a, participant_b
+                FROM results
+                WHERE source = ? AND event_date = ?
+                """,
+                (result.source, result.date),
+            ).fetchall()
+            for row in existing:
+                other = tuple(
+                    sorted(
+                        (
+                            normalize_name(str(row["participant_a"] or "")),
+                            normalize_name(str(row["participant_b"] or "")),
+                        )
+                    )
+                )
+                if other == pair:
+                    return False
             before = connection.total_changes
             connection.execute(
                 _INSERT_RESULT,
@@ -1017,10 +1120,14 @@ class Repository:
         # Older databases gained prediction_id via ALTER TABLE, so existing
         # rows are NULL. backfill_clv() updates by prediction_id and would
         # silently update nothing without this backfill.
-        connection.execute(
-            "UPDATE predictions SET prediction_id = lower(hex(randomblob(16))) "
-            "WHERE prediction_id IS NULL OR prediction_id = ''"
-        )
+        needs_backfill = connection.execute(
+            "SELECT 1 FROM predictions WHERE prediction_id IS NULL OR prediction_id = '' LIMIT 1"
+        ).fetchone()
+        if needs_backfill is not None:
+            connection.execute(
+                "UPDATE predictions SET prediction_id = lower(hex(randomblob(16))) "
+                "WHERE prediction_id IS NULL OR prediction_id = ''"
+            )
         # indexes created only after columns exist
         cols = {
             row["name"] for row in connection.execute("PRAGMA table_info(predictions)").fetchall()
@@ -1059,10 +1166,10 @@ class Repository:
         """Replace predictions for a model run in one transaction."""
         if not rows:
             return 0
-        run_id = rows[0].get("model_run_id")
+        run_ids = sorted({str(r.get("model_run_id")) for r in rows if r.get("model_run_id")})
         with self._connect() as conn:
             self._ensure_prediction_columns(conn)
-            if run_id:
+            for run_id in run_ids:
                 conn.execute("DELETE FROM predictions WHERE model_run_id = ?", (run_id,))
             before = conn.total_changes
             conn.executemany(

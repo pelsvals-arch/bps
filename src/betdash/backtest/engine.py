@@ -265,14 +265,11 @@ class BacktestEngine:
                 if not (window_start <= observed_at < window_end):
                     continue
                 available = [s for s in event_snaps if s.observed_at <= observed_at]
-                # Consider each outcome present at decision time.
-                outcomes = sorted({s.outcome for s in available if s.observed_at == observed_at})
-                for outcome in outcomes:
-                    market = next(
-                        s.market
-                        for s in available
-                        if s.outcome == outcome and s.observed_at == observed_at
-                    )
+                # Consider each market/outcome present at decision time.
+                market_outcomes = sorted(
+                    {(s.market, s.outcome) for s in available if s.observed_at == observed_at}
+                )
+                for market, outcome in market_outcomes:
                     market_snaps = [s for s in available if s.market == market]
                     consensus, coverage = consensus_prob(market_snaps, outcome)
                     if coverage < 2:

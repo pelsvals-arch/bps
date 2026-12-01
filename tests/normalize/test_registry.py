@@ -124,12 +124,12 @@ def test_event_uid_uses_start_at_date():
     assert first.event_uid != second.event_uid
 
 
-def test_event_uid_without_start_at_matches_explicit_observed_at():
+def test_event_uid_without_start_at_is_stable_and_date_independent():
     reg = registry()
     implicit = normalize_event(make_raw(), reg)
-    explicit = normalize_event(make_raw(start_at=NOW), reg)
+    next_day = normalize_event(make_raw(observed_at=NOW + timedelta(days=1)), reg)
     assert implicit.start_at == NOW
-    assert implicit.event_uid == explicit.event_uid
+    assert implicit.event_uid == next_day.event_uid
 
 
 def test_event_uid_uses_utc_date_of_start_at():
@@ -213,10 +213,10 @@ def test_canonical_outcome_follows_sorted_participant_ids():
     assert canonical_outcome(reversed_raw, normalize_event(reversed_raw, reg)) == "p1"
 
 
-def test_event_uid_changes_with_date():
+def test_event_uid_changes_with_start_at_date():
     reg = registry()
-    today = normalize_event(make_raw(), reg)
-    tomorrow = normalize_event(make_raw(observed_at=NOW + timedelta(days=1)), reg)
+    today = normalize_event(make_raw(start_at=NOW), reg)
+    tomorrow = normalize_event(make_raw(start_at=NOW + timedelta(days=1)), reg)
     assert today.event_uid != tomorrow.event_uid
 
 
@@ -333,7 +333,6 @@ def test_canon_market_normalizes_case_and_whitespace():
         ("winline", "Победа первой"),
         ("pari", "Победа участника 1"),
         ("fonbet", "Исход 1"),
-        ("betboom", "Исход 1"),
     ],
 )
 def test_canon_market_supports_book_specific_labels(bookmaker, label):

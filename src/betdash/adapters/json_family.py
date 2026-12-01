@@ -94,9 +94,7 @@ class JsonFamilyAdapter:
 
             # Group by (market, line) to emit only complete two-sided markets.
             # Handicaps carry opposite signed lines per side; group by magnitude.
-            grouped: dict[
-                tuple[str, float | None], dict[str, tuple[float, float | None]]
-            ] = {}
+            grouped: dict[tuple[str, float | None], dict[str, tuple[float, float | None]]] = {}
             for factor in factor_rows:
                 odds = _odds(factor.get("v"))
                 if odds is None:
@@ -207,9 +205,14 @@ class JsonFamilyAdapter:
             return None
 
         # Delta response: merge into cached full payload when available.
+        # A full snapshot has packetVersion but no fromVersion; replacing the
+        # cache avoids keeping stale events/lines that disappeared.
         if version > 0 and self._payload_cache.get(endpoint):
-            if payload.get("packetVersion") or payload.get("fromVersion"):
+            if payload.get("fromVersion") is not None:
                 payload = _merge_delta_payload(self._payload_cache[endpoint], payload)
+            elif payload.get("packetVersion") is not None:
+                # Full snapshot refresh.
+                pass
             else:
                 # Unexpected delta shape; force full refresh next call.
                 self._packet_versions.pop(endpoint, None)
@@ -314,14 +317,14 @@ def _odds(value: object) -> float | None:
         return None
     if isinstance(value, (int, float)):
         n = float(value)
-        return n if math.isfinite(n) and n > 0 else None
+        return n if math.isfinite(n) and n > 1 else None
     if isinstance(value, str):
         txt = value.strip().replace(",", ".")
         try:
             n = float(txt)
         except ValueError:
             return None
-        return n if math.isfinite(n) and n > 0 else None
+        return n if math.isfinite(n) and n > 1 else None
     return None
 
 

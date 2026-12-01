@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
@@ -58,8 +58,13 @@ class Collector:
 
     def poll_once(self, run_id: str | None = None) -> int:
         """Poll all adapters once. Never raises to caller."""
+        try:
+            fetch_results = self._fetch_all_adapters()
+        except Exception:
+            logger.exception("collector: adapter fetch orchestration failed")
+            fetch_results = []
         with self._lock:
-            return self._poll_once_locked(run_id or uuid4().hex)
+            return self._poll_once_locked(run_id or uuid4().hex, fetch_results)
 
     def _seed_health_from_repository(self) -> None:
         try:
@@ -118,7 +123,11 @@ class Collector:
             )
             self._adapter_versions.setdefault(bookmaker, "unknown")
 
-    def _poll_once_locked(self, run_id: str | None = None) -> int:
+    def _poll_once_locked(
+        self,
+        run_id: str | None = None,
+        fetch_results: list[tuple[Any, str, list[RawOdd] | None, str | None]] | None = None,
+    ) -> int:
         for adapter in self.adapters:
             self._ensure_bookmaker_state(adapter, self._bookmaker(adapter))
 
@@ -126,7 +135,7 @@ class Collector:
         events: dict[str, Any] = {}
         ready: list[tuple[Any, str, int, str, set[str], dict[str, int | bool]]] = []
 
-        for adapter, bookmaker, raw_odds, fetch_error in self._fetch_all_adapters():
+        for adapter, bookmaker, raw_odds, fetch_error in fetch_results or []:
             if fetch_error is not None:
                 logger.warning("Adapter %s fetch failed: %s", bookmaker, fetch_error)
                 self._mark_degraded(
@@ -141,11 +150,22 @@ class Collector:
                 continue
 
             if not raw_odds:
-                logger.info("Adapter %s returned empty snapshot", bookmaker)
+                if fetch_error is None:
+                    logger.info("Adapter %s returned empty snapshot", bookmaker)
+                    self._mark_degraded(
+                        adapter,
+                        bookmaker,
+                        last_error="empty_snapshot",
+                        rows_last_poll=0,
+                        rows_parsed=0,
+                        rows_dropped=0,
+                        parse_errors=0,
+                    )
+                    continue
                 self._mark_degraded(
                     adapter,
                     bookmaker,
-                    last_error="empty_snapshot",
+                    last_error=fetch_error,
                     rows_last_poll=0,
                     rows_parsed=0,
                     rows_dropped=0,
@@ -153,7 +173,20 @@ class Collector:
                 )
                 continue
 
-            payload_hash = self._payload_hash(raw_odds)
+            try:
+                payload_hash = self._payload_hash(raw_odds)
+            except Exception:
+                logger.exception("Adapter %s payload hash failed", bookmaker)
+                self._mark_degraded(
+                    adapter,
+                    bookmaker,
+                    last_error="payload_hash_error",
+                    rows_last_poll=len(raw_odds),
+                    rows_parsed=0,
+                    rows_dropped=len(raw_odds),
+                    parse_errors=1,
+                )
+                continue
             try:
                 normalized, canonicals, stats = self._normalize_fetched(adapter, raw_odds, run_id)
             except Exception as exc:
@@ -191,18 +224,12 @@ class Collector:
 
         if not snapshots:
             return 0
-        failed_events: dict[str, str] = {}
-        for uid, canonical in events.items():
-            try:
-                self.repository.upsert_canonical_event(canonical)
-            except Exception as exc:
-                logger.warning("collector: failed to upsert canonical event %s", uid, exc_info=True)
-                failed_events[uid] = f"persist:{type(exc).__name__}"
-
         try:
-            saved = self.repository.save_snapshots(self._dedupe_snapshots(snapshots))
+            saved = self.repository.save_ingest_batch(
+                list(events.values()), self._dedupe_snapshots(snapshots)
+            )
         except Exception as exc:
-            logger.exception("collector: failed to save snapshots")
+            logger.exception("collector: failed to persist ingest batch")
             for adapter, bookmaker, rows, payload_hash, _, stats in ready:
                 self._mark_degraded(
                     adapter,
@@ -216,34 +243,16 @@ class Collector:
                 )
             return 0
 
-        for adapter, bookmaker, rows, payload_hash, contributed, stats in ready:
-            failure = next(
-                (failed_events[uid] for uid in contributed if uid in failed_events), None
+        for adapter, bookmaker, rows, payload_hash, _contributed, stats in ready:
+            self._mark_ok(
+                adapter,
+                bookmaker,
+                rows_last_poll=rows,
+                payload_hash=payload_hash,
+                rows_parsed=int(stats.get("parsed", 0)),
+                rows_dropped=int(stats.get("dropped", 0)),
+                parse_errors=int(stats.get("parse_errors", 0)),
             )
-            parsed = int(stats.get("parsed", 0))
-            dropped = int(stats.get("dropped", 0))
-            parse_errors = int(stats.get("parse_errors", 0))
-            if failure is not None:
-                self._mark_degraded(
-                    adapter,
-                    bookmaker,
-                    last_error=failure,
-                    rows_last_poll=rows,
-                    payload_hash=payload_hash,
-                    rows_parsed=parsed,
-                    rows_dropped=dropped,
-                    parse_errors=parse_errors,
-                )
-            else:
-                self._mark_ok(
-                    adapter,
-                    bookmaker,
-                    rows_last_poll=rows,
-                    payload_hash=payload_hash,
-                    rows_parsed=parsed,
-                    rows_dropped=dropped,
-                    parse_errors=parse_errors,
-                )
         return saved
 
     def _fetch_with_retry(self, adapter: Any) -> tuple[Any, str, list[RawOdd] | None, str | None]:
@@ -267,7 +276,7 @@ class Collector:
                     attempts,
                     exc_info=True,
                 )
-            if not rows and error is None:
+            if rows is None and error is None:
                 error = "retry_exhausted"
             if rows or attempt == attempts:
                 break
@@ -280,9 +289,25 @@ class Collector:
         if not self.adapters:
             return []
 
-        with ThreadPoolExecutor(max_workers=min(4, len(self.adapters))) as pool:
-            futures = [pool.submit(self._fetch_with_retry, adapter) for adapter in self.adapters]
-            return [future.result() for future in futures]
+        pool = ThreadPoolExecutor(max_workers=min(4, len(self.adapters)))
+        try:
+            future_map = {
+                pool.submit(self._fetch_with_retry, adapter): adapter for adapter in self.adapters
+            }
+            done, not_done = wait(future_map.keys(), timeout=120.0)
+            results: list[tuple[Any, str, list[RawOdd] | None, str | None]] = []
+            for future, adapter in future_map.items():
+                bookmaker = self._bookmaker(adapter)
+                if future in done:
+                    try:
+                        results.append(future.result())
+                    except Exception as exc:
+                        results.append((adapter, bookmaker, None, f"{type(exc).__name__}: {exc}"))
+                else:
+                    results.append((adapter, bookmaker, None, "fetch_timeout"))
+            return results
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _normalize_fetched(
         self, adapter: Any, raw_odds: list[RawOdd], run_id: str | None = None
@@ -338,7 +363,6 @@ class Collector:
                 stats["persistable"] = True
             except Exception:
                 stats["parse_errors"] = int(stats["parse_errors"]) + 1
-                stats["dropped"] = int(stats["dropped"]) + 1
                 logger.debug(
                     "collector: snapshot normalization skipped row for %s",
                     getattr(raw, "bookmaker", "?"),
@@ -455,7 +479,7 @@ class Collector:
         self._last_success[bookmaker] = now
         version = self._adapter_version(adapter)
         self._adapter_versions[bookmaker] = version
-        freshness = (datetime.now(timezone.utc) - now).total_seconds()
+        freshness = 0.0
         self._upsert_health(
             bookmaker,
             "ok",
@@ -498,7 +522,10 @@ class Collector:
         self._last_success[bookmaker] = last_success
         freshness = None
         if last_success is not None:
-            freshness = max(0.0, (datetime.now(timezone.utc) - last_success).total_seconds())
+            ts = last_success
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            freshness = max(0.0, (datetime.now(timezone.utc) - ts).total_seconds())
         self._upsert_health(
             bookmaker,
             "degraded",

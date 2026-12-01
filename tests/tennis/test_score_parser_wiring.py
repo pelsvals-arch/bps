@@ -22,5 +22,5 @@ def test_tennis_paths_do_not_call_legacy_winner_side():
         )
 
 
-def test_retirement_scoreline_keeps_parser_winner_side():
-    assert tennis_winner_side("6-4 3-2 RET") == "left"
+def test_retirement_scoreline_does_not_guess_winner_side():
+    assert tennis_winner_side("6-4 3-2 RET") is None

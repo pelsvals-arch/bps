@@ -31,16 +31,8 @@ def backfill_clv(repo: Repository) -> int:
     with repo.connection() as conn:
         rows = conn.execute("""
             SELECT p.prediction_id,p.odds_decimal,
-                   COALESCE(
-                       cb.odds_closing,
-                       CASE WHEN NULLIF(p.bookmaker, '') IS NULL THEN c.odds_closing END
-                   ) AS odds_closing
+                   c.odds_closing
             FROM predictions p
-            LEFT JOIN closing_lines_book cb
-              ON cb.event_uid=p.event_uid AND cb.market=p.market
-             AND (cb.line=p.line OR (cb.line IS NULL AND p.line IS NULL))
-             AND cb.outcome=p.outcome
-             AND cb.bookmaker=p.bookmaker
             LEFT JOIN closing_lines c
               ON c.event_uid=p.event_uid AND c.market=p.market
              AND (c.line=p.line OR (c.line IS NULL AND p.line IS NULL))

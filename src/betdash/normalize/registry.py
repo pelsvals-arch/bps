@@ -150,6 +150,18 @@ class EntityRegistry:
             raise ValueError("alias registry must be a JSON object")
         return cls(data)
 
+    @classmethod
+    def default(cls) -> "EntityRegistry":
+        """Load packaged Sackmann aliases when available, else empty registry."""
+
+        path = Path(__file__).with_name("sackmann_aliases.json")
+        if path.exists():
+            try:
+                return cls.from_json(path)
+            except Exception:
+                return cls({})
+        return cls({})
+
     def resolve(self, name: str) -> tuple[str, ...]:
         """Return every canonical id the alias maps to, sorted."""
 
@@ -212,7 +224,7 @@ def normalize_event(raw: RawOdd, registry: EntityRegistry) -> CanonicalEvent:
         confidence = _UNRESOLVED_CONFIDENCE
 
     return CanonicalEvent(
-        event_uid=_event_uid(sport, league, ids, start_at),
+        event_uid=_event_uid(sport, league, ids, raw.start_at),
         sport=sport,
         league=league,
         participant_ids=ids,
@@ -250,16 +262,16 @@ def _event_uid(
     sport: str,
     league: str,
     participant_ids: tuple[str, ...],
-    start_at: datetime,
+    start_at: datetime | None,
 ) -> str:
-    payload = "|".join(
-        (
-            sport,
-            normalize_name(league),
-            "|".join(sorted(participant_ids)),
-            _utc_date(start_at),
-        )
-    )
+    parts = [
+        sport,
+        normalize_name(league),
+        "|".join(sorted(participant_ids)),
+    ]
+    if start_at is not None:
+        parts.append(_utc_date(start_at))
+    payload = "|".join(parts)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 

@@ -8,7 +8,8 @@ from betdash.db.repository import AdapterHealth
 
 
 def _wire_string(value: str) -> bytes:
-    return struct.pack("<I", len(value)) + value.encode("utf-8")
+    encoded = value.encode("utf-8")
+    return struct.pack("<H", len(encoded)) + encoded
 
 
 def _frame() -> bytes:

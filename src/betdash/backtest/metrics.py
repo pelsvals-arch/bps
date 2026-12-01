@@ -7,7 +7,7 @@ Edge reporting should be guarded by minimum sample size.
 from __future__ import annotations
 
 from collections import defaultdict
-from math import log
+from math import log, nan
 from typing import Any
 
 from betdash.backtest.engine import BacktestReport, PredictionRecord
@@ -22,14 +22,14 @@ def _safe_prob(p: float) -> float:
 def brier(predictions: list[PredictionRecord]) -> float:
     rows = [p for p in predictions if p.actual is not None]
     if not rows:
-        return 0.0
+        return nan
     return sum((p.model_prob - float(p.actual or 0)) ** 2 for p in rows) / len(rows)
 
 
 def log_loss(predictions: list[PredictionRecord]) -> float:
     rows = [p for p in predictions if p.actual is not None]
     if not rows:
-        return 0.0
+        return nan
     total = 0.0
     for p in rows:
         prob = _safe_prob(p.model_prob)
@@ -41,13 +41,15 @@ def log_loss(predictions: list[PredictionRecord]) -> float:
 def roi(predictions: list[PredictionRecord]) -> float:
     rows = [p for p in predictions if p.actual is not None]
     if not rows:
-        return 0.0
+        return nan
     profit = 0.0
+    denom = 0
     for p in rows:
         if p.odds_decimal is None:
             continue
         profit += (p.odds_decimal - 1.0) if p.actual == 1 else -1.0
-    return profit / len(rows)
+        denom += 1
+    return profit / denom if denom else nan
 
 
 def hit_rate(predictions: list[PredictionRecord]) -> float:

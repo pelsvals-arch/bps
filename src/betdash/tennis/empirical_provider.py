@@ -60,7 +60,7 @@ def sackmann_history_rows(
             FROM sackmann_matches
             WHERE (lower(winner_name) IN (?, ?) OR lower(loser_name) IN (?, ?))
               AND (? = '' OR tourney_date < ?)
-            ORDER BY tourney_date, tourney_id, match_num
+            ORDER BY tourney_date DESC, tourney_id DESC, match_num DESC
             LIMIT ?
             """,
             (left, right, left, right, cutoff, cutoff, int(limit)),
@@ -85,6 +85,7 @@ def sackmann_history_rows(
                 "elo_gap": float(elo_gap),
             }
         )
+    out.reverse()
     return out
 
 

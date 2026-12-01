@@ -53,7 +53,7 @@ _JSON_MARKET_MODELS = {
     "MTCH_R": "match_winner",
     "MTCH_HB": "game_handicap",
     "MTCH_HBP": "game_handicap",
-    "MTCH_TTLG": "total_points",
+    "MTCH_TTLG": "total_games",
     "MTCH_TTLP": "total_points",
 }
 
@@ -216,10 +216,13 @@ class MarathonAdapter:
                             p1_lines = [
                                 ln for outcome, ln, _ in grp if outcome == "p1" and ln is not None
                             ]
+                            p2_lines = [
+                                ln for outcome, ln, _ in grp if outcome == "p2" and ln is not None
+                            ]
                             if handicap and p1_lines:
                                 stored_line = p1_lines[0]
-                            elif handicap and grp[0][1] is not None:
-                                stored_line = -grp[0][1]
+                            elif handicap and p2_lines:
+                                stored_line = -p2_lines[0]
                             else:
                                 stored_line = line
                             for outcome, _, odds in grp:
@@ -624,9 +627,15 @@ def _json_outcome(market: str, name: object, participants: tuple[str, ...] = ())
             return "draw"
         p1 = participants[0].casefold() if len(participants) > 0 else ""
         p2 = participants[1].casefold() if len(participants) > 1 else ""
-        if p1 and p1 in text:
+        p1_hit = bool(p1 and p1 in text)
+        p2_hit = bool(p2 and p2 in text)
+        if p1_hit and p2_hit:
+            if len(p1) == len(p2):
+                return None
+            return "p1" if len(p1) > len(p2) else "p2"
+        if p1_hit:
             return "p1"
-        if p2 and p2 in text:
+        if p2_hit:
             return "p2"
         if "1" in text and "победа" in text:
             return "p1"

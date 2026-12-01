@@ -9,6 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+pytest.importorskip("betdash.adapters.betboom", reason="betboom adapter removed from tree")
+
 from betdash.adapters.base import Adapter
 from betdash.adapters.betboom import ADAPTER_VERSION, BetBoomAdapter
 from betdash.config import Settings

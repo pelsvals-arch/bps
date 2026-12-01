@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +59,10 @@ def archive_and_purge_non_tennis(repo: Repository, archive_path: Path) -> dict[s
     db_path = Path(repo.path)
     archive_path = Path(archive_path)
     archive_path.parent.mkdir(parents=True, exist_ok=True)
-    archive_path.unlink(missing_ok=True)
+    if archive_path.exists():
+        stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime())
+        backup = archive_path.with_name(f"{archive_path.stem}.{stamp}{archive_path.suffix}")
+        archive_path.replace(backup)
 
     conn = sqlite3.connect(str(db_path))
     try:
@@ -105,14 +109,20 @@ def archive_and_purge_non_tennis(repo: Repository, archive_path: Path) -> dict[s
             )
 
         report: dict[str, dict[str, int]] = {}
-        predicates: dict[str, str] = {}
         for table in tables:
             predicate = _purge_predicate(conn, table)
             if predicate is None:
                 continue
-            predicates[table] = predicate
+            conn.execute("DROP TABLE IF EXISTS temp._purge_rows")
             conn.execute(
-                f"INSERT INTO archive.{_quote(table)} SELECT * FROM main.{_quote(table)} WHERE {predicate}"
+                f"CREATE TEMP TABLE _purge_rows AS SELECT rowid AS rid FROM main.{_quote(table)} WHERE {predicate}"
+            )
+            conn.execute(
+                f"""
+                INSERT INTO archive.{_quote(table)}
+                SELECT * FROM main.{_quote(table)}
+                WHERE rowid IN (SELECT rid FROM temp._purge_rows)
+                """
             )
             if table == "canonical_events":
                 report[table] = {
@@ -124,12 +134,9 @@ def archive_and_purge_non_tennis(repo: Repository, archive_path: Path) -> dict[s
             else:
                 count = conn.execute(f"SELECT COUNT(*) FROM archive.{_quote(table)}").fetchone()[0]
                 report[table] = {"rows": int(count)}
-
-        for table in reversed(tables):
-            predicate = predicates.get(table)
-            if predicate is None:
-                continue
-            conn.execute(f"DELETE FROM main.{_quote(table)} WHERE {predicate}")
+            conn.execute(
+                f"DELETE FROM main.{_quote(table)} WHERE rowid IN (SELECT rid FROM temp._purge_rows)"
+            )
         conn.commit()
         conn.execute("DETACH DATABASE archive")
         conn.execute("VACUUM")

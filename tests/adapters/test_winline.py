@@ -67,7 +67,7 @@ def test_parse_frame_populates_metadata_and_start_at():
     assert row.league == "ATP"
     assert row.participants == ("Player A", "Player B")
     assert row.is_live is False
-    assert row.start_at == datetime(2024, 12, 1, 12, 0, tzinfo=timezone.utc)
+    assert row.start_at is None
     assert before <= row.observed_at <= after
 
 

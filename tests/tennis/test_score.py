@@ -13,8 +13,16 @@ def test_parse_tennis_score_handles_tiebreak_and_set_counts():
 def test_parse_tennis_score_marks_retirement_and_void_totals():
     s = parse_tennis_score("6-4 3-2 RET", "retired")
     assert s is not None
-    assert s.winner_side == "left"
+    assert s.winner_side is None
     assert s.retirement and not s.totals_reliable
+
+
+def test_parse_tennis_score_retirement_does_not_guess_winner():
+    # Leading player retired: score alone cannot tell which side retired.
+    s = parse_tennis_score("6-4 1-0 RET")
+    assert s is not None
+    assert s.retirement
+    assert s.winner_side is None
 
 
 def test_parse_tennis_score_marks_walkover_and_match_tiebreak():

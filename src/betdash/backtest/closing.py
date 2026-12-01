@@ -101,33 +101,50 @@ def refresh_closing_lines(
     closing.update(primary)
     per_book = dict(book_fallback)
     per_book.update(book_primary)
-    if not closing:
-        logger.warning("No closing lines found; check start_at and pre-start snapshots")
-        return 0
     with repo.connection() as conn:
         conn.execute("DELETE FROM closing_lines")
-        conn.executemany(
-            """
-            INSERT INTO closing_lines(event_uid, market, line, outcome, odds_closing, bookmaker, captured_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (uid, market, line, outcome, v["odds_closing"], v["bookmaker"], v["captured_at"])
-                for (uid, market, line, outcome), v in closing.items()
-            ],
-        )
         conn.execute("DELETE FROM closing_lines_book")
-        conn.executemany(
-            """
-            INSERT INTO closing_lines_book(event_uid, market, line, outcome, bookmaker, odds_closing, captured_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (uid, market, line, outcome, v["bookmaker"], v["odds_closing"], v["captured_at"])
-                for (uid, market, line, outcome, _book), v in per_book.items()
-            ],
-        )
+        if closing:
+            conn.executemany(
+                """
+                INSERT INTO closing_lines(event_uid, market, line, outcome, odds_closing, bookmaker, captured_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        uid,
+                        market,
+                        line,
+                        outcome,
+                        v["odds_closing"],
+                        v["bookmaker"],
+                        v["captured_at"],
+                    )
+                    for (uid, market, line, outcome), v in closing.items()
+                ],
+            )
+            conn.executemany(
+                """
+                INSERT INTO closing_lines_book(event_uid, market, line, outcome, bookmaker, odds_closing, captured_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        uid,
+                        market,
+                        line,
+                        outcome,
+                        v["bookmaker"],
+                        v["odds_closing"],
+                        v["captured_at"],
+                    )
+                    for (uid, market, line, outcome, _book), v in per_book.items()
+                ],
+            )
         conn.commit()
+    if not closing:
+        logger.warning("No closing lines found; cleared stale closing lines tables")
+        return 0
     logger.info(
         "Refreshed %d closing lines (%d primary, %d fallback-only, %d per-book)",
         len(closing),

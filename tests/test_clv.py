@@ -14,7 +14,7 @@ def test_compute_clv_basic():
     assert compute_clv(1.0, 2.0) is None
 
 
-def test_clv_compares_same_bookmaker_not_cross_book_max(tmp_path):
+def test_clv_uses_cross_book_closing_line(tmp_path):
     repo = Repository(str(tmp_path / "t.sqlite"))
     repo.upsert_canonical_event(
         CanonicalEvent(
@@ -70,8 +70,8 @@ def test_clv_compares_same_bookmaker_not_cross_book_max(tmp_path):
     assert backfill_clv(repo) == 1
     with repo._connect() as conn:
         row = conn.execute("SELECT closing_odds, clv FROM predictions").fetchone()
-    assert float(row["closing_odds"]) == 1.8
-    assert float(row["clv"]) > 0.1
+    assert float(row["closing_odds"]) == 5.0
+    assert float(row["clv"]) < 0  # 2.0/5.0 - 1 is negative
 
 
 def test_clv_report_has_robust_stats(tmp_path):

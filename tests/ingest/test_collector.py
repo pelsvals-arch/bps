@@ -266,6 +266,7 @@ class RecordingRepository(Repository):
         super().__init__(str(path))
         self.snapshot_calls = []
         self.event_upserts = []
+        self.ingest_batches = []
 
     def save_snapshots(self, snapshots):
         self.snapshot_calls.append(list(snapshots))
@@ -274,6 +275,12 @@ class RecordingRepository(Repository):
     def upsert_canonical_event(self, canonical):
         self.event_upserts.append(canonical.event_uid)
         return super().upsert_canonical_event(canonical)
+
+    def save_ingest_batch(self, events, snapshots):
+        self.ingest_batches.append((list(events), list(snapshots)))
+        self.event_upserts.extend(e.event_uid for e in events)
+        self.snapshot_calls.append(list(snapshots))
+        return super().save_ingest_batch(events, snapshots)
 
 
 def test_poll_once_batches_writes(tmp_path):
@@ -317,6 +324,11 @@ class FailingEventRepository(RecordingRepository):
             raise ValueError("bad canonical")
         return super().upsert_canonical_event(canonical)
 
+    def save_ingest_batch(self, events, snapshots):
+        if any(e.event_uid == self.failing_uid for e in events):
+            raise ValueError("bad canonical")
+        return super().save_ingest_batch(events, snapshots)
+
 
 def test_payload_hash_is_deterministic():
     rows = [
@@ -343,7 +355,7 @@ def test_payload_hash_is_deterministic():
     assert h1 == "f004339037fc7977bff0b3acbc0976b1060068c6e835fcf88c49f57b0120dbfd"
 
 
-def test_poll_once_isolates_canonical_upsert_failure(tmp_path):
+def test_poll_once_atomic_batch_failure_marks_ready_adapters_degraded(tmp_path):
     bad_raw = make_raw(bookmaker="pari", participants=("Djokovic N.", "Sinner J."))
     good_raw = make_raw(
         bookmaker="fonbet",
@@ -368,12 +380,11 @@ def test_poll_once_isolates_canonical_upsert_failure(tmp_path):
 
     saved = collector.poll_once()
 
-    assert saved == 2
-    assert len(repo.snapshot_calls) == 1
-    assert len(repo.snapshot_calls[0]) == 2
+    assert saved == 0
+    assert len(repo.snapshot_calls) == 0
     health = {h.bookmaker: h for h in collector.health()}
     assert health["pari"].status == "degraded"
-    assert health["fonbet"].status == "ok"
+    assert health["fonbet"].status == "degraded"
 
 
 def test_collector_persists_parse_telemetry(tmp_path):
