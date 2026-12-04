@@ -74,21 +74,23 @@ def _to_dt(v: Any) -> datetime | None:
 
 def load_sackmann_training_rows(db_path: str, since: str, limit: int | None = None) -> list[SackmannRow]:
     conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    q = """
-    SELECT tour, tourney_id, tourney_name, tourney_date, match_num, winner_id, loser_id, winner_name, loser_name
-    FROM sackmann_matches
-    WHERE tourney_date >= ?
-      AND winner_name IS NOT NULL AND loser_name IS NOT NULL
-      AND winner_name != '' AND loser_name != ''
-    ORDER BY tourney_date, tourney_id, match_num
-    """
-    params: list[Any] = [since.replace("-", "")]
-    if limit:
-        q += " LIMIT ?"
-        params.append(int(limit))
-    rows = conn.execute(q, params).fetchall()
-    conn.close()
+    try:
+        conn.row_factory = sqlite3.Row
+        q = """
+        SELECT tour, tourney_id, tourney_name, tourney_date, match_num, winner_id, loser_id, winner_name, loser_name
+        FROM sackmann_matches
+        WHERE tourney_date >= ?
+          AND winner_name IS NOT NULL AND loser_name IS NOT NULL
+          AND winner_name != '' AND loser_name != ''
+        ORDER BY tourney_date, tourney_id, match_num
+        """
+        params: list[Any] = [since.replace("-", "")]
+        if limit:
+            q += " LIMIT ?"
+            params.append(int(limit))
+        rows = conn.execute(q, params).fetchall()
+    finally:
+        conn.close()
     out: list[SackmannRow] = []
     for r in rows:
         td = str(r["tourney_date"] or "")

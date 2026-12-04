@@ -113,13 +113,10 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, int]:
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
-            try:
-                connection.execute(
-                    "UPDATE predictions SET actual_outcome = ? WHERE prediction_id = ?",
-                    (actual, row["prediction_id"]),
-                )
-            except Exception:
-                pass
+            connection.execute(
+                "UPDATE predictions SET actual_outcome = ? WHERE prediction_id = ?",
+                (actual, row["prediction_id"]),
+            )
             report["settled"] += 1
     return report
 

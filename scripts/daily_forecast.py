@@ -50,9 +50,10 @@ def _player_history(repo: Repository, resolver: SackmannNameResolver | None, nam
     pname = resolved.name
     db_path = getattr(repo, "db_path", None) or getattr(repo, "path", None)
     try:
-        with sqlite3.connect(str(db_path)) as conn:
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute(
+        connection = sqlite3.connect(str(db_path))
+        try:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
                 """
                 SELECT tourney_date, tourney_name, surface, round, winner_name, loser_name, score
                 FROM sackmann_matches
@@ -62,6 +63,8 @@ def _player_history(repo: Repository, resolver: SackmannNameResolver | None, nam
                 """,
                 (pname, pname, max(1, int(limit))),
             ).fetchall()
+        finally:
+            connection.close()
     except Exception:
         _PLAYER_HISTORY_CACHE[key] = None
         return None
