@@ -37,7 +37,6 @@ dev = [
   "pip-audit==2.10.1",
   "pre-commit==4.2.0",
 ]
-catboost = ["catboost>=1.2"]
 xgboost = ["xgboost>=2.0"]
 lightgbm = ["lightgbm>=4.0"]
 tabpfn = ["tabpfn>=10.3"]

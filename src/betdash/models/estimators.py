@@ -15,18 +15,13 @@ from betdash.models.trainer_helpers import walk_forward_windows
 
 logger = logging.getLogger(__name__)
 
-BackendName = Literal["logreg", "hist_gb", "catboost", "xgboost", "lightgbm", "tabpfn_v2"]
+BackendName = Literal["logreg", "hist_gb", "xgboost", "lightgbm", "tabpfn_v2"]
 _EPS = 1e-12
 
 
 def available_backends() -> list[BackendName]:
     """Return backends whose dependencies are importable in this environment."""
     names: list[BackendName] = ["logreg", "hist_gb"]
-    try:
-        if importlib.util.find_spec("catboost") is not None:
-            names.append("catboost")
-    except (ImportError, ValueError):
-        pass
     try:
         if importlib.util.find_spec("xgboost") is not None:
             names.append("xgboost")
@@ -70,19 +65,6 @@ def fit_backend(
             max_leaf_nodes=7,
             learning_rate=0.1,
             random_state=0,
-        ).fit(X, targets)
-    if name == "catboost":
-        if "catboost" not in available_backends():
-            raise RuntimeError("catboost is not installed")
-        from catboost import CatBoostClassifier
-
-        return CatBoostClassifier(
-            iterations=5,
-            depth=3,
-            loss_function="Logloss",
-            verbose=False,
-            allow_writing_files=False,
-            random_seed=0,
         ).fit(X, targets)
     if name == "xgboost":
         if "xgboost" not in available_backends():
@@ -194,14 +176,14 @@ def _scores(pairs: list[tuple[float, int]]) -> dict[str, float]:
     return {"n": n, "brier": brier / n, "log_loss": loss / n}
 
 
-def compare_backends(
+def collect_backend_oof(
     rows: list[dict[str, Any]],
     names: list[BackendName],
     window: int = 5,
-) -> dict[str, dict[str, float]]:
-    """Compare backends on chronological walk-forward folds."""
+) -> dict[str, list[tuple[float, int, dict[str, Any]]]]:
+    """Collect chronological OOF predictions per backend."""
     usable: list[BackendName] = [name for name in names if name in available_backends()]
-    predictions: dict[str, list[tuple[float, int]]] = {name: [] for name in usable}
+    predictions: dict[str, list[tuple[float, int, dict[str, Any]]]] = {name: [] for name in usable}
     ordered = sorted(rows, key=_row_time)
     for train_rows, test_rows in walk_forward_windows(ordered, window, timedelta(0), _row_time):
         feature_names = _feature_names(train_rows)
@@ -215,5 +197,18 @@ def compare_backends(
                 continue
             for row in test_rows:
                 probability = predict_backend(model, _vector(row, feature_names))
-                predictions[name].append((probability, int(row.get("actual") or 0)))
-    return {name: _scores(pairs) for name, pairs in predictions.items()}
+                predictions[name].append((probability, int(row.get("actual") or 0), row))
+    return predictions
+
+
+def compare_backends(
+    rows: list[dict[str, Any]],
+    names: list[BackendName],
+    window: int = 5,
+) -> dict[str, dict[str, float]]:
+    """Compare backends on chronological walk-forward folds."""
+    oof = collect_backend_oof(rows, names, window)
+    return {
+        name: _scores([(p, actual) for p, actual, _ in pairs])
+        for name, pairs in oof.items()
+    }

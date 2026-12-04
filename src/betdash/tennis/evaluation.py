@@ -99,6 +99,113 @@ def evaluation_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]:
     }
 
 
+def _actual_totals(atom: ScoreAtom) -> dict[str, int]:
+    total_games = sum(a + b for a, b in atom)
+    total_sets = len(atom)
+    game_diff = sum(a - b for a, b in atom)
+    set_diff = sum(1 for a, b in atom if a > b) - sum(1 for a, b in atom if b > a)
+    return {
+        "total_games": total_games,
+        "total_sets": total_sets,
+        "game_handicap": game_diff,
+        "set_handicap": set_diff,
+    }
+
+
+def _distribution_value_mass(
+    distribution: Mapping[ScoreAtom, float], market: str, value: int
+) -> float:
+    mass = 0.0
+    for atom, probability in distribution.items():
+        actual = _actual_totals(atom).get(market)
+        if actual == value:
+            mass += float(probability)
+    return mass
+
+
+def _set_game_diff(atom: ScoreAtom, set_index: int) -> int | None:
+    if set_index < 0 or set_index >= len(atom):
+        return None
+    a, b = atom[set_index]
+    return int(a) - int(b)
+
+
+def _distribution_set_diff_mass(
+    distribution: Mapping[ScoreAtom, float], set_index: int, value: int
+) -> float:
+    mass = 0.0
+    for atom, probability in distribution.items():
+        diff = _set_game_diff(atom, set_index)
+        if diff == value:
+            mass += float(probability)
+    return mass
+
+
+def simulation_markets_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]:
+    """Evaluate simulation quality across winner, score, total and handicap markets."""
+    ordered = sorted(pairs, key=_sort_key)
+    winner_brier: list[float] = []
+    winner_log_loss: list[float] = []
+    score_log_loss: list[float] = []
+    market_log_loss: dict[str, list[float]] = {
+        "total_games": [],
+        "total_sets": [],
+        "game_handicap": [],
+        "set_handicap": [],
+        "set1_game_handicap": [],
+        "set2_game_handicap": [],
+    }
+
+    for pair in ordered:
+        distribution = pair.get("distribution") or {}
+        if not distribution:
+            continue
+        actual_value = _finite_float(pair.get("actual"))
+        p1 = market_probabilities(distribution, "match_winner").get("p1", 0.0)
+        if actual_value is not None and 0.0 < p1 < 1.0:
+            actual = 1 if actual_value >= 0.5 else 0
+            winner_brier.append((p1 - actual) ** 2)
+            winner_log_loss.append(_log_loss(p1, actual))
+
+        atom = _actual_atom(pair.get("actual_score"))
+        if atom is None:
+            continue
+        score_probability = float(distribution.get(atom, 0.0))
+        score_log_loss.append(-math.log(_clamp(score_probability)))
+        actuals = _actual_totals(atom)
+        for market, values in market_log_loss.items():
+            if market == "set1_game_handicap":
+                diff = _set_game_diff(atom, 0)
+                if diff is None:
+                    continue
+                mass = _distribution_set_diff_mass(distribution, 0, diff)
+            elif market == "set2_game_handicap":
+                diff = _set_game_diff(atom, 1)
+                if diff is None:
+                    continue
+                mass = _distribution_set_diff_mass(distribution, 1, diff)
+            else:
+                mass = _distribution_value_mass(distribution, market, actuals[market])
+            values.append(-math.log(_clamp(mass)))
+
+    def _avg(values: list[float]) -> float | None:
+        return sum(values) / len(values) if values else None
+
+    return {
+        "samples": len(ordered),
+        "winner": {
+            "brier": _avg(winner_brier),
+            "log_loss": _avg(winner_log_loss),
+            "samples": len(winner_brier),
+        },
+        "score": {"log_loss": _avg(score_log_loss), "samples": len(score_log_loss)},
+        "markets": {
+            market: {"log_loss": _avg(values), "samples": len(values)}
+            for market, values in market_log_loss.items()
+        },
+    }
+
+
 def segment_calibration_report(
     pairs: Sequence[EvaluationPair],
     segment_key: str,

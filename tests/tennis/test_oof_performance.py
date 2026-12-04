@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,7 +78,13 @@ def test_blend_repository_lookup_is_indexed_by_event_uid():
 
 
 def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, monkeypatch):
-    tabpfn = pytest.importorskip("tabpfn")
+    try:
+        import tabpfn
+    except Exception:
+        for key in list(sys.modules):
+            if key == "torch" or key.startswith("torch."):
+                sys.modules.pop(key, None)
+        pytest.skip("tabpfn unavailable/broken in this environment")
 
     class FakeTabPFNModel:
         def fit(self, X, y):

@@ -1,5 +1,4 @@
-import sqlite3
-
+from _sqlite import sqlite_connection
 from betdash.db.repository import Repository
 
 
@@ -44,7 +43,7 @@ def test_score_distributions_table_is_part_of_schema(tmp_path):
     db = tmp_path / "schema.db"
     Repository(str(db))
 
-    with sqlite3.connect(db) as conn:
+    with sqlite_connection(db) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(score_distributions)")}
 
     assert {

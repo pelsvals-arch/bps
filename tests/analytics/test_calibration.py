@@ -46,7 +46,7 @@ def test_market_comparison_scores_model_against_devigged_market():
 
     assert result["n"] == 4
     assert result["log_loss_model"] < result["log_loss_market"]
-    assert result["delta_log_loss"] < 0
+    assert result["delta_log_loss"] > 0
 
 
 def test_blend_ignores_market_when_coverage_is_below_two():

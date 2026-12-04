@@ -101,10 +101,16 @@ def calibration_report(pairs: Iterable[Pair], bins: int = 10) -> dict[str, Any]:
                 "gap": avg_pred - avg_actual,
             }
         )
+    ece = (
+        sum(float(b["count"]) * abs(float(b["gap"])) for b in buckets) / len(data)
+        if data and buckets
+        else None
+    )
     return {
         "n": len(data),
         "brier": scores["brier"],
         "log_loss": scores["log_loss"],
+        "ece": ece,
         "bins": buckets,
     }
 
@@ -158,7 +164,7 @@ def market_comparison(rows: Iterable[tuple[float, float, int]]) -> dict[str, flo
     delta = (
         None
         if ms["log_loss"] is None or ks["log_loss"] is None
-        else float(ms["log_loss"]) - float(ks["log_loss"])
+        else float(ks["log_loss"]) - float(ms["log_loss"])
     )
     return {
         "n": len(model),

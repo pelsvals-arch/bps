@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import betdash.app.__main__ as app_main
+import betdash.app.cli as cli_main
 import betdash.results.ingest as ingest_module
 
 
@@ -18,9 +19,9 @@ def test_main_keeps_legacy_ingest_flags(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ingest_module, "ingest_tennis_results_report", fake_ingest)
     monkeypatch.setattr(
-        app_main, "Settings", lambda: SimpleNamespace(db_path=str(tmp_path / "db.sqlite"))
+        cli_main, "Settings", lambda: SimpleNamespace(db_path=str(tmp_path / "db.sqlite"))
     )
-    monkeypatch.setattr(app_main, "Repository", lambda path: object())
+    monkeypatch.setattr(cli_main, "Repository", lambda path: object())
 
     csv_path = tmp_path / "results.csv"
     rc = app_main.main(["--ingest-tennis", str(csv_path), "--create-missing-events"])

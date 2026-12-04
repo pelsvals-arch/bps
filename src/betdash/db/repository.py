@@ -1114,6 +1114,7 @@ class Repository:
             "market_prob": "ALTER TABLE predictions ADD COLUMN market_prob REAL",
             "market_coverage": "ALTER TABLE predictions ADD COLUMN market_coverage INTEGER",
             "market_observed_at": "ALTER TABLE predictions ADD COLUMN market_observed_at TEXT",
+            "reasons_json": "ALTER TABLE predictions ADD COLUMN reasons_json TEXT",
         }.items():
             if name not in cols:
                 connection.execute(ddl)
@@ -1177,8 +1178,8 @@ class Repository:
                 INSERT INTO predictions (
                     prediction_id, model_run_id, event_uid, market, outcome, line, model_prob,
                     odds_decimal, bookmaker, observed_at, decision_observed_at, event_start_at,
-                    raw_model_prob, market_prob, market_coverage, market_observed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    raw_model_prob, market_prob, market_coverage, market_observed_at, reasons_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -1198,6 +1199,9 @@ class Repository:
                         float(r["market_prob"]) if r.get("market_prob") is not None else None,
                         int(r["market_coverage"]) if r.get("market_coverage") is not None else None,
                         _to_iso(r.get("market_observed_at")),
+                        json.dumps(r.get("reasons", []), ensure_ascii=False)
+                        if not isinstance(r.get("reasons_json"), str)
+                        else r.get("reasons_json"),
                     )
                     for r in rows
                 ],
@@ -1297,7 +1301,8 @@ class Repository:
         with self._connect() as conn:
             self._ensure_prediction_columns(conn)
             query = """
-                SELECT model_run_id, event_uid, market, outcome, line, model_prob, odds_decimal, bookmaker, observed_at, event_start_at, created_at
+                SELECT model_run_id, event_uid, market, outcome, line, model_prob, odds_decimal,
+                       bookmaker, observed_at, event_start_at, created_at, reasons_json
                 FROM predictions
             """
             params: list[Any] = []
@@ -1307,4 +1312,18 @@ class Repository:
             query += " ORDER BY created_at DESC, id DESC LIMIT ?"
             params.append(int(limit))
             rows = conn.execute(query, params).fetchall()
-        return [dict(r) for r in rows]
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            raw = item.pop("reasons_json", None)
+            reasons: list[str] = []
+            if isinstance(raw, str) and raw.strip():
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, list):
+                        reasons = [str(x) for x in parsed if str(x).strip()]
+                except Exception:
+                    reasons = []
+            item["reasons"] = reasons
+            out.append(item)
+        return out

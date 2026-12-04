@@ -166,7 +166,7 @@ def test_trainer_fit_model_returns_tabpfn_v2_backend(
     assert FakeTabPFNClassifier.kwargs["model_path"] == "/tmp/model.ckpt"
 
 
-def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monkeypatch):
+def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monkeypatch, caplog):
     import tabpfn
 
     class FailingTabPFNClassifier:
@@ -178,56 +178,12 @@ def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monk
             raise RuntimeError("tabpfn unavailable")
 
     monkeypatch.setattr(tabpfn, "TabPFNClassifier", FailingTabPFNClassifier)
-
-    trainer = Trainer(
-        _seed_repo(tmp_path),
-        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True),
-    )
-    rows = [
-        {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
-        {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
-    ]
-
-    model = trainer._fit_model(rows)
-
-    assert model is not None
-    assert model["type"] == "logreg"
-
-
-def test_trainer_fit_model_falls_back_to_catboost_when_tabpfn_fails(tmp_path, monkeypatch, caplog):
-    import sys
-    from types import SimpleNamespace
-
-    import tabpfn
-
-    class FailingTabPFNClassifier:
-        @classmethod
-        def create_default_for_version(cls, *args, **kwargs):
-            return cls()
-
-        def fit(self, X, y):
-            raise RuntimeError("tabpfn unavailable")
-
-    class FakeCatBoostClassifier:
-        def __init__(self, *args, **kwargs):
-            self.kwargs = kwargs
-
-        def fit(self, X, y):
-            return self
-
-    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FailingTabPFNClassifier)
-    monkeypatch.setitem(
-        sys.modules,
-        "catboost",
-        SimpleNamespace(CatBoostClassifier=FakeCatBoostClassifier),
-    )
 
     trainer = Trainer(
         _seed_repo(tmp_path),
         Settings(
             checkpoint_dir=str(tmp_path / "ckpt"),
             enable_tabpfn_v2=True,
-            enable_catboost=True,
         ),
     )
     rows = [
@@ -238,8 +194,7 @@ def test_trainer_fit_model_falls_back_to_catboost_when_tabpfn_fails(tmp_path, mo
     model = trainer._fit_model(rows)
 
     assert model is not None
-    assert model["type"] == "catboost"
-    assert "falling back to logreg" not in caplog.text
+    assert model["type"] == "logreg"
     assert "falling back to available backend" in caplog.text
 
 

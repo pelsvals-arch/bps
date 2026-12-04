@@ -616,6 +616,7 @@ class StreamlitRuntime:
                     "odds_decimal": r.get("odds_decimal"),
                     "model_run_id": r.get("model_run_id"),
                     "observed_at": r.get("observed_at"),
+                    "reasons": r.get("reasons") if isinstance(r.get("reasons"), list) else [],
                     "event_uid": uid,
                 }
             )
@@ -1192,8 +1193,22 @@ class StreamlitRuntime:
                 )
 
                 st.caption(
-                    "Ближайшие теннисные матчи первыми. Расписание часто появляется поздно — прогнозы обновляются на каждом шаге trainer."
+                    "Ближайшие теннисные матчи первыми. Расписание часто появляется поздно — прогнозы обновляются на каждом шаге trainer. Аргументы — исследовательские, не рекомендация ставки."
                 )
+
+                def _fmt_reasons(value: Any) -> str:
+                    if isinstance(value, list):
+                        items = [str(x).strip() for x in value if str(x).strip()]
+                        return " | ".join(items)
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+                    return ""
+
+                if "reasons" in top.columns:
+                    top["аргументы"] = top["reasons"].map(_fmt_reasons)
+                if "reasons" in view.columns:
+                    view["аргументы"] = view["reasons"].map(_fmt_reasons)
+
                 cols = [
                     c
                     for c in [
@@ -1207,6 +1222,7 @@ class StreamlitRuntime:
                         "pick",
                         "model_prob_%",
                         "odds_decimal",
+                        "аргументы",
                         "observed_at_msk",
                     ]
                     if c in top.columns
@@ -1225,6 +1241,7 @@ class StreamlitRuntime:
                             "outcome",
                             "model_prob_%",
                             "odds_decimal",
+                            "аргументы",
                             "observed_at_msk",
                         ]
                         if c in view.columns
@@ -1323,6 +1340,86 @@ class StreamlitRuntime:
             "Строки run выше содержат legacy roi/clv/max_drawdown как симуляцию; "
             "in_sample_* остаются только в JSON как диагностика."
         )
+
+        comparison = m.get("backend_comparison") or {}
+        sim_rows = []
+        for backend, info in comparison.items():
+            sim = (info or {}).get("simulation") or {}
+            engines = sim.get("engines") or {}
+            for engine, report in engines.items():
+                markets = report.get("markets") or {}
+                sim_rows.append(
+                    {
+                        "backend": backend,
+                        "engine": engine,
+                        "samples": report.get("samples"),
+                        "winner_brier": (report.get("winner") or {}).get("brier"),
+                        "winner_log_loss": (report.get("winner") or {}).get("log_loss"),
+                        "score_log_loss": (report.get("score") or {}).get("log_loss"),
+                        "total_games_ll": (markets.get("total_games") or {}).get("log_loss"),
+                        "total_sets_ll": (markets.get("total_sets") or {}).get("log_loss"),
+                        "game_handicap_ll": (markets.get("game_handicap") or {}).get("log_loss"),
+                        "set_handicap_ll": (markets.get("set_handicap") or {}).get("log_loss"),
+                        "set1_game_hcp_ll": (markets.get("set1_game_handicap") or {}).get("log_loss"),
+                        "set2_game_hcp_ll": (markets.get("set2_game_handicap") or {}).get("log_loss"),
+                    }
+                )
+        if sim_rows:
+            st.subheader("Сравнение бэкендов: симуляция матча")
+            sim_cfg = m.get("backend_simulation_config") or {}
+            cfg_note = ""
+            if sim_cfg:
+                cfg_note = (
+                    f" config: simulations={sim_cfg.get('simulations')}, "
+                    f"seed={sim_cfg.get('seed')}."
+                )
+            st.caption(
+                "Каждый бэкенд кондиционирует score-распределение на свой OOF p1_prob; "
+                "показаны победитель, точный счёт, тотал, фора матча и гейм-фора по сетам."
+                + cfg_note
+            )
+            summary = m.get("backend_simulation_summary") or {}
+            if summary:
+                summary_rows = [
+                    {
+                        "metric": metric,
+                        "backend": info.get("backend"),
+                        "engine": info.get("engine"),
+                        "value": info.get("value"),
+                    }
+                    for metric, info in summary.items()
+                    if isinstance(info, dict)
+                ]
+                if summary_rows:
+                    st.caption("Лучшие backend+engine по метрикам simulation (ниже = лучше):")
+                    st.dataframe(pd.DataFrame(summary_rows), width="stretch")
+            st.dataframe(pd.DataFrame(sim_rows), width="stretch")
+
+        feedback = m.get("settled_prediction_feedback") or {}
+        if feedback:
+            st.subheader("Сверка прогнозов с реальными результатами")
+            st.caption(
+                "Исторические settled predictions vs фактические исходы (не OOF). "
+                "Показывает, как сохранённые прогнозы сходились с результатом после расчёта."
+            )
+            f1, f2, f3, f4 = st.columns(4)
+            f1.metric("Settled", int(feedback.get("n_settled") or 0))
+            mb = feedback.get("model_brier")
+            ml = feedback.get("model_log_loss")
+            mk = feedback.get("market_log_loss")
+            dl = feedback.get("delta_log_loss")
+            f2.metric("Model Brier", f"{float(mb):.4f}" if mb is not None else "n/a")
+            f3.metric("Model log loss", f"{float(ml):.4f}" if ml is not None else "n/a")
+            f4.metric(
+                "Δ log loss vs market",
+                f"{float(dl):+.4f}" if dl is not None else "n/a",
+                help="market_log_loss - model_log_loss; положительное = модель лучше рынка.",
+            )
+            if mk is not None:
+                st.caption(f"Market log loss: {float(mk):.4f}")
+            warn = feedback.get("warning")
+            if warn:
+                st.warning(str(warn))
 
         st.subheader("Holdout (хронологический)")
         c1, c2, c3 = st.columns(3)

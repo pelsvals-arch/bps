@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -38,11 +39,15 @@ from betdash.models.baseline import EloRating, GlickoRating, _welo_weight, score
 from betdash.models.estimators import (
     BackendName,
     available_backends,
-    compare_backends,
+    collect_backend_oof,
     fit_backend,
     predict_backend,
 )
 from betdash.models.features import build_features
+from betdash.models.simulation_comparison import (
+    compare_backends_by_simulation,
+    summarize_backend_simulation,
+)
 from betdash.models.trainer_helpers import (  # noqa: F401 - re-exported for compatibility
     _numeric_features,
     barnett_clarke_hold_rates,
@@ -51,6 +56,7 @@ from betdash.models.trainer_helpers import (  # noqa: F401 - re-exported for com
     walk_forward_windows,
 )
 from betdash.tennis.blend import blend_score_distributions, fit_blend_weight_from_repository
+from betdash.tennis.dp import exact_score_distribution
 from betdash.tennis.empirical_provider import empirical_provider_distribution
 from betdash.tennis.markets import (
     ScoreAtom,
@@ -130,7 +136,10 @@ def build_score_distribution_rows(
     p1_hold, p2_hold = barnett_clarke_hold_rates(features)
     p1_point = point_probability_from_hold(p1_hold)
     p2_point = point_probability_from_hold(p2_hold)
-    markov = markov_score_distribution(p1_point, p2_point, best_of=best_of)
+    if best_of == 3:
+        markov = exact_score_distribution(p1_point, p2_point, best_of=3)
+    else:
+        markov = markov_score_distribution(p1_point, p2_point, best_of=best_of)
     weight = 0.5 if blend_weight is None else min(1.0, max(0.0, float(blend_weight)))
     blended = blend_score_distributions(empirical, markov, weight)
     rows = []
@@ -472,6 +481,17 @@ class Trainer:
                 default=None,
             )
 
+            score_raw = str(result.get("score") or "")
+            pa = Trainer._norm_pid(str(result.get("participant_a") or ""))
+            pb = Trainer._norm_pid(str(result.get("participant_b") or ""))
+            n1, n2 = Trainer._norm_pid(p1), Trainer._norm_pid(p2)
+            actual_score = score_raw
+            if pa == n2 and pb == n1:
+                actual_score = re.sub(
+                    r"(\d+)\s*[-–—:]\s*(\d+)",
+                    lambda m: f"{m.group(2)}-{m.group(1)}",
+                    score_raw,
+                )
             new_rows.append(
                 {
                     "event_uid": event.event_uid,
@@ -480,6 +500,7 @@ class Trainer:
                     "event_start_at": start_at,
                     "features": features,
                     "actual": int(actual),
+                    "actual_score": actual_score,
                     "p1": p1,
                     "p2": p2,
                     "market_p1": market_p1,
@@ -493,7 +514,32 @@ class Trainer:
                 gr.update(p1, p2, float(actual))
         return new_rows
 
-    def _fit_model(self, rows: list[dict[str, Any]]) -> Any:
+    def _fit_fold_model(self, rows: list[dict[str, Any]]) -> Any:
+        """Cheap per-fold model for walk-forward OOF.
+
+        Unlike `_fit_model`, this never runs backend comparison or
+        simulation. Walk-forward calls this O(n) times; running the
+        expensive `collect_backend_oof` + simulation inside every fold
+        was O(n^2) and hung the trainer on real histories.
+        """
+        if not rows:
+            return None
+        numeric = [_numeric_features(r["features"]) for r in rows]
+        feature_names = sorted({k for row in numeric for k in row})
+        X = [[row.get(k, 0.0) for k in feature_names] for row in numeric]
+        y = [int(r["actual"]) for r in rows]
+        try:
+            model = fit_backend("logreg", X, y)
+        except Exception:
+            logger.debug("fold logreg failed", exc_info=True)
+            if len(set(y)) < 2:
+                return {"type": "constant", "p": sum(y) / len(y), "features": feature_names}
+            return None
+        if isinstance(model, dict) and model.get("type") == "constant":
+            return {"type": "constant", "p": model.get("p", sum(y) / len(y)), "features": feature_names}
+        return {"type": "logreg", "model": model, "features": feature_names}
+
+    def _fit_model(self, rows: list[dict[str, Any]], *, skip_comparison: bool = False) -> Any:
         if not rows:
             return None
         numeric = [_numeric_features(r["features"]) for r in rows]
@@ -515,29 +561,15 @@ class Trainer:
                         device="cuda" if torch.cuda.is_available() else "cpu",
                     )
                     classifier.fit(X, y)
-                    self._state["model_backend"] = "tabpfn_v2"
-                    self._state["backend_comparison"] = {}
+                    if not skip_comparison:
+                        self._state["model_backend"] = "tabpfn_v2"
+                        self._state["backend_comparison"] = {}
                     return {"type": "tabpfn_v2", "model": classifier, "features": feature_names}
             except Exception:
                 logger.exception("TabPFN v2 training failed; falling back to available backend")
                 fallback_to_backend = True
 
         if fallback_to_backend:
-            if self.settings.enable_catboost:
-                try:
-                    from catboost import CatBoostClassifier
-
-                    if len(set(y)) >= 2:
-                        model = CatBoostClassifier(
-                            iterations=50,
-                            depth=4,
-                            learning_rate=0.1,
-                            verbose=False,
-                            allow_writing_files=False,
-                        ).fit(X, y)
-                        return {"type": "catboost", "model": model, "features": feature_names}
-                except Exception:
-                    logger.exception("CatBoost training failed; falling back to logreg")
             if len(set(y)) < 2:
                 return {"type": "constant", "p": sum(y) / len(y), "features": feature_names}
             from sklearn.linear_model import LogisticRegression
@@ -547,18 +579,50 @@ class Trainer:
             return {"type": "logreg", "model": model, "features": feature_names}
 
         requested = str(getattr(self.settings, "model_backend", "auto") or "auto")
-        if self.settings.enable_catboost:
-            requested = "catboost"
 
-        comparison: dict[str, dict[str, float]] = {}
+        comparison: dict[str, dict[str, Any]] = {}
         candidates: list[str] = []
-        if requested == "auto":
+        if requested == "auto" and not skip_comparison:
             names: list[BackendName] = [
                 name
                 for name in available_backends()
                 if self.settings.enable_tabpfn_v2 or name != "tabpfn_v2"
             ]
-            comparison = compare_backends(rows, names, window=5)
+            oof_by_backend = collect_backend_oof(rows, names, window=5)
+            for name, pairs in oof_by_backend.items():
+                n = len(pairs)
+                if n:
+                    brier = sum((min(max(p, 1e-12), 1 - 1e-12) - a) ** 2 for p, a, _ in pairs) / n
+                    log_loss = -sum(
+                        (a * math.log(min(max(p, 1e-12), 1 - 1e-12)))
+                        + ((1 - a) * math.log(1 - min(max(p, 1e-12), 1 - 1e-12)))
+                        for p, a, _ in pairs
+                    ) / n
+                else:
+                    brier = log_loss = math.nan
+                comparison[name] = {"n": n, "brier": brier, "log_loss": log_loss}
+            try:
+                sim_config = {
+                    "simulations": max(
+                        100, int(getattr(self.settings, "simulation_comparison_simulations", 2000))
+                    ),
+                    "seed": int(getattr(self.settings, "simulation_comparison_seed", 7)),
+                }
+                simulation = compare_backends_by_simulation(
+                    oof_by_backend,
+                    repo=self.repo,
+                    blend_weight=float(self._state.get("blend_weight", 0.5)),
+                    simulations=sim_config["simulations"],
+                    seed=sim_config["seed"],
+                )
+                for name, sim in simulation.items():
+                    comparison.setdefault(name, {})["simulation"] = sim
+                self._state["backend_simulation_summary"] = summarize_backend_simulation(simulation)
+                self._state["backend_simulation_config"] = sim_config
+            except Exception:
+                logger.exception("backend simulation comparison failed")
+                self._state["backend_simulation_summary"] = {}
+                self._state["backend_simulation_config"] = {}
             scored = [
                 (
                     float(scores["log_loss"]),
@@ -572,6 +636,8 @@ class Trainer:
             ]
             candidates = [name for _, _, _, name in sorted(scored)]
             candidates.extend(name for name in ("logreg",) if name not in candidates)
+        elif requested == "auto":
+            candidates = ["tabpfn_v2"] if self.settings.enable_tabpfn_v2 else ["logreg"]
         else:
             candidates = [requested, "logreg"]
 
@@ -587,15 +653,17 @@ class Trainer:
                 logger.warning("Trainer backend %s failed; trying fallback", name, exc_info=True)
                 continue
             backend_type = str(model.get("type")) if isinstance(model, dict) else name
-            self._state["model_backend"] = backend_type
-            self._state["backend_comparison"] = comparison
+            if not skip_comparison:
+                self._state["model_backend"] = backend_type
+                self._state["backend_comparison"] = comparison
             return {
                 "type": backend_type,
                 "model": model,
                 "features": feature_names,
             }
-        self._state["model_backend"] = "logreg"
-        self._state["backend_comparison"] = comparison
+        if not skip_comparison:
+            self._state["model_backend"] = "logreg"
+            self._state["backend_comparison"] = comparison
         return None
 
     @staticmethod
@@ -607,7 +675,6 @@ class Trainer:
         if isinstance(model, dict) and model.get("type") in {
             "logreg",
             "hist_gb",
-            "catboost",
             "xgboost",
             "lightgbm",
             "tabpfn_v2",
@@ -722,7 +789,7 @@ class Trainer:
         ordered = sorted(rows, key=_row_time)
         windows = walk_forward_windows(ordered, test_window, self.embargo, _row_time)
         for fold_no, (train_rows, test_rows) in enumerate(windows, start=1):
-            model = self._fit_model(train_rows)
+            model = self._fit_fold_model(train_rows)
             fold_preds = 0
             fold_correct = 0
             for row in test_rows:
@@ -808,7 +875,7 @@ class Trainer:
             lambda row: _row_time(row)[0],
         )
         for train_rows, test_rows in windows:
-            model = self._fit_model(train_rows)
+            model = self._fit_fold_model(train_rows)
             for row in test_rows:
                 p = self._predict_with_model(model, row.get("features") or {})
                 out.append((min(max(float(p), 1e-6), 1.0 - 1e-6), int(row["actual"]), row))
@@ -838,6 +905,30 @@ class Trainer:
                 (run.run_id, run.features_version, run.created_at, metrics_json),
             )
 
+    def _settled_prediction_feedback(self) -> dict[str, Any]:
+        """Compare stored predictions with actual results (post-settlement feedback)."""
+        try:
+            from betdash.analytics.forecast_quality import forecast_quality_report
+
+            report = forecast_quality_report(self.repo)
+            model = report.get("model") or {}
+            market = report.get("market") or {}
+            return {
+                "sample_type": report.get("sample_type"),
+                "warning": report.get("warning"),
+                "n_settled": int(report.get("n_settled") or 0),
+                "links": report.get("links") or {},
+                "settlement": report.get("settlement") or {},
+                "model_brier": model.get("brier"),
+                "model_log_loss": model.get("log_loss"),
+                "market_log_loss": market.get("log_loss_market"),
+                "delta_log_loss": market.get("delta_log_loss"),
+                "market_n": market.get("n"),
+            }
+        except Exception:
+            logger.exception("settled prediction feedback failed")
+            return {}
+
     def _build_metrics(
         self,
         processed_rows: list[dict[str, Any]],
@@ -861,7 +952,9 @@ class Trainer:
         if rows:
             # Train on the filtered rows only: otherwise bad "actual" values
             # (draws / unparsed scores) would leak into training targets.
-            model = self._fit_model(rows)
+            # In-sample diagnostic only; skip backend comparison (not needed
+            # here and would be O(n^2) via nested OOF comparison).
+            model = self._fit_model(rows, skip_comparison=True)
             if isinstance(model, dict):
                 model_type = str(model.get("type")) if model.get("type") is not None else None
             probs: list[float] = []
@@ -981,7 +1074,6 @@ class Trainer:
             "samples": len(processed_rows),
             "new_samples": len(new_rows),
             "sports": sorted({str(r.get("sport")) for r in processed_rows}),
-            "catboost_enabled": bool(self.settings.enable_catboost),
             "tabpfn_v2_enabled": bool(self.settings.enable_tabpfn_v2),
             "model_type": model_type,
             "walk_forward": wf,
@@ -1037,6 +1129,12 @@ class Trainer:
                 "model_version": model_version,
                 "model_backend": model_backend,
                 "backend_comparison": dict(self._state.get("backend_comparison") or {}),
+                "backend_simulation_summary": dict(
+                    self._state.get("backend_simulation_summary") or {}
+                ),
+                "backend_simulation_config": dict(
+                    self._state.get("backend_simulation_config") or {}
+                ),
             }
         )
         if not edge_allowed:
@@ -1075,6 +1173,120 @@ class Trainer:
             blend_weight=self._state.get("blend_weight"),
             cached_results=cached_results,
         )
+
+    @staticmethod
+    def _build_prediction_reasons(
+        event: CanonicalEvent,
+        features: dict[str, Any],
+        p1_prob: float,
+        market_p1: float | None,
+        market_coverage: int,
+        score_distribution: Mapping[ScoreAtom, float] | None,
+        model: Any = None,
+    ) -> list[str]:
+        reasons: list[str] = []
+        prob_pct = p1_prob * 100
+        model_type = model.get("type") if isinstance(model, dict) else None
+        if model is None or model_type == "elo_glicko_fallback":
+            reasons.append(
+                f"Базовая оценка: {prob_pct:.1f}% P1 / {100 - prob_pct:.1f}% P2 "
+                "(обученная модель недоступна, fallback Elo/Glicko)."
+            )
+        elif model_type == "elo_sackmann_fallback":
+            reasons.append(
+                f"Базовая оценка: {prob_pct:.1f}% P1 / {100 - prob_pct:.1f}% P2 "
+                "(по Sackmann Elo; обученная модель недоступна)."
+            )
+        elif model_type == "constant":
+            reasons.append(
+                f"Базовая оценка: {prob_pct:.1f}% P1 / {100 - prob_pct:.1f}% P2 "
+                "(константная модель, недостаточно обучающих данных)."
+            )
+        else:
+            label = str(model_type) if model_type else "model"
+            reasons.append(f"Оценка модели ({label}): {prob_pct:.1f}% P1 / {100 - prob_pct:.1f}% P2")
+
+        def _f(key: str) -> float | None:
+            val = features.get(key)
+            if val is None:
+                return None
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                return None
+            return num if math.isfinite(num) else None
+
+        context: list[str] = []
+        elo_p1 = _f("p1_elo_sackmann")
+        elo_p2 = _f("p2_elo_sackmann")
+        if elo_p1 is not None and elo_p2 is not None and (elo_p1 > 0 or elo_p2 > 0):
+            diff = elo_p1 - elo_p2
+            fav = "P1" if diff >= 0 else "P2"
+            context.append(f"Elo Sackmann {elo_p1:.0f} vs {elo_p2:.0f} ({fav} +{abs(diff):.0f})")
+
+        surf_p1 = _f("p1_surface_elo")
+        surf_p2 = _f("p2_surface_elo")
+        surface = str(features.get("surface_name") or "").strip()
+        if surf_p1 is not None and surf_p2 is not None and (surf_p1 > 0 or surf_p2 > 0):
+            label = f" {surface}" if surface else ""
+            diff = surf_p1 - surf_p2
+            fav = "P1" if diff >= 0 else "P2"
+            context.append(f"Surface Elo{label} {surf_p1:.0f} vs {surf_p2:.0f} ({fav} +{abs(diff):.0f})")
+
+        rank_p1 = _f("p1_rank")
+        rank_p2 = _f("p2_rank")
+        if rank_p1 is not None and rank_p2 is not None and rank_p1 > 0 and rank_p2 > 0:
+            fav = "P1" if rank_p1 < rank_p2 else "P2"
+            context.append(f"рейтинг #{rank_p1:.0f} vs #{rank_p2:.0f} ({fav} выше)")
+
+        form_p1 = _f("p1_form")
+        form_p2 = _f("p2_form")
+        if form_p1 is not None and form_p2 is not None:
+            context.append(f"форма {form_p1 * 100:.0f}% vs {form_p2 * 100:.0f}%")
+
+        h2h = _f("h2h_p1")
+        if h2h is not None and h2h not in (0.5,):
+            context.append(f"H2H P1 {h2h * 100:.0f}%")
+
+        rest_p1 = _f("p1_rest_days")
+        rest_p2 = _f("p2_rest_days")
+        if rest_p1 is not None and rest_p2 is not None:
+            context.append(f"отдых {rest_p1:.0f}д vs {rest_p2:.0f}д")
+
+        if context:
+            is_fallback = model is None or model_type in {
+                "constant",
+                "elo_glicko_fallback",
+                "elo_sackmann_fallback",
+            }
+            if model_type == "elo_sackmann_fallback":
+                prefix = "Контекст факторов (база — Sackmann Elo; прочие факторы — контекст): "
+            elif is_fallback:
+                prefix = "Контекст факторов (не драйвер модели): "
+            else:
+                prefix = "Контекст факторов: "
+            reasons.append(prefix + "; ".join(context))
+
+        if market_p1 is not None and market_coverage >= 2:
+            m_pct = market_p1 * 100
+            edge = (p1_prob - market_p1) * 100
+            reasons.append(
+                f"Рынок P1: {m_pct:.1f}% (покрытие {market_coverage} БК), дельта к оценке {edge:+.1f} п.п."
+            )
+        elif market_coverage > 0:
+            reasons.append(f"Рынок: недостаточно покрытия ({market_coverage} БК)")
+
+        if score_distribution:
+            top = sorted(score_distribution.items(), key=lambda kv: -float(kv[1]))[:3]
+            if top:
+                parts = []
+                for atom, p in top:
+                    sets = "-".join(f"{a}:{b}" for a, b in atom)
+                    parts.append(f"{sets} ({p * 100:.1f}%)")
+                reasons.append("Топ счёта: " + ", ".join(parts))
+
+        reasons.append("Исследовательский прогноз, не рекомендация ставки.")
+        return reasons
 
     def _generate_predictions(
         self,
@@ -1128,8 +1340,32 @@ class Trainer:
             features["elo_p1"] = float(er.probability(p1, p2))
             features["glicko_p1"] = float(gr.probability(p1, p2))
             p1_prob = self._predict_with_model(model, features)
+            reason_model = model
             if model is None:
-                p1_prob = (features["elo_p1"] + features["glicko_p1"]) / 2.0
+                rt_elo = (float(features.get("elo_p1", 0.5)) + float(features.get("glicko_p1", 0.5))) / 2.0
+                s1 = features.get("p1_elo_blend")
+                s2 = features.get("p2_elo_blend")
+                if s1 is None or s2 is None:
+                    s1 = features.get("p1_elo_sackmann")
+                    s2 = features.get("p2_elo_sackmann")
+                sackmann_prob = None
+                try:
+                    if s1 is not None and s2 is not None:
+                        s1f, s2f = float(s1), float(s2)
+                        if math.isfinite(s1f) and math.isfinite(s2f):
+                            sackmann_prob = 1.0 / (1.0 + 10.0 ** ((s2f - s1f) / 400.0))
+                except Exception:
+                    sackmann_prob = None
+                if sackmann_prob is not None and abs(rt_elo - 0.5) < 1e-9:
+                    p1_prob = sackmann_prob
+                    reason_model = {"type": "elo_sackmann_fallback"}
+                else:
+                    p1_prob = rt_elo
+                    if abs(rt_elo - 0.5) < 1e-9 and sackmann_prob is not None:
+                        p1_prob = sackmann_prob
+                        reason_model = {"type": "elo_sackmann_fallback"}
+                    else:
+                        reason_model = {"type": "elo_glicko_fallback"}
             p1_prob = min(max(float(p1_prob), 1e-6), 1 - 1e-6)
             if calibration_breaks:
                 p1_prob = float(predict_isotonic(list(calibration_breaks), [p1_prob])[0])
@@ -1173,6 +1409,15 @@ class Trainer:
                 if canonical_tennis_market(getattr(s, "market", "")) == "match_winner"
             ]
             market_p1, market_coverage = self._market_p1_from_snapshots(winner_snaps, start_at)
+            reasons = self._build_prediction_reasons(
+                event,
+                features,
+                p1_prob,
+                market_p1,
+                market_coverage,
+                score_distribution,
+                model=reason_model,
+            )
             grouped: dict[tuple[str, float | None], list[tuple[Any, float | None]]] = {}
             for snap in snaps:
                 market = canonical_tennis_market(snap.market)
@@ -1255,6 +1500,7 @@ class Trainer:
                             "bookmaker": bk,
                             "observed_at": decision_at,
                             "event_start_at": start_at,
+                            "reasons": list(reasons),
                             "is_research_only": True,
                             "_priority_score": priority,
                             "_seconds_to_start": seconds_to_start,
@@ -1354,7 +1600,7 @@ class Trainer:
                 metrics = self._build_metrics(
                     processed_rows,
                     [],
-                    self._walk_forward(processed_rows),
+                    self._walk_forward_summary_from_oof_rows(oof_rows),
                     oof_rows=oof_rows,
                 )
                 metrics["no_op"] = True
@@ -1368,6 +1614,10 @@ class Trainer:
                     calibration_breaks=metrics.get("calibration_breakpoints"),
                 )
                 self.repo.save_predictions(preds)
+                feedback = self._settled_prediction_feedback()
+                if feedback:
+                    metrics["settled_prediction_feedback"] = feedback
+                    self._write_model_run(run, metrics=metrics)
                 with self._lock:
                     self._model = model_next
                     self._elo = elo_next
@@ -1462,6 +1712,10 @@ class Trainer:
             calibration_breaks=metrics.get("calibration_breakpoints"),
         )
         self.repo.save_predictions(preds)
+        feedback = self._settled_prediction_feedback()
+        if feedback:
+            metrics["settled_prediction_feedback"] = feedback
+            self._write_model_run(run, metrics=metrics)
 
         with self._lock:
             self._elo = elo_next

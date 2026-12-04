@@ -109,8 +109,10 @@ def oof_performance_report(
         "denominator": len(clean),
         "brier": model_scores["brier"],
         "log_loss": model_ll_value,
+        "ece": model_scores.get("ece"),
         "market_brier": market_scores["brier"],
         "market_log_loss": market_ll_value,
+        "market_ece": market_scores.get("ece"),
         "delta_log_loss": delta,
         "roi": (sum(pnls) / len(pnls)) if pnls else None,
         "roi_denominator": len(pnls),
@@ -153,5 +155,7 @@ def calibration_holdout_metrics(rows: Sequence[Row], holdout_frac: float = 0.2) 
         "holdout_denominator": len(holdout),
         "holdout_log_loss": raw_report["log_loss"],
         "holdout_brier": raw_report["brier"],
+        "holdout_ece": raw_report.get("ece"),
         "holdout_blend_log_loss": blend_report["log_loss"],
+        "holdout_blend_ece": blend_report.get("ece"),
     }

@@ -1,5 +1,4 @@
-import sqlite3
-
+from _sqlite import sqlite_connection
 from betdash.data.sackmann import ensure_sackmann_tables
 from betdash.db.repository import Repository
 from betdash.tennis.empirical_provider import (
@@ -20,7 +19,7 @@ TARGET = {
 
 
 def _seed(db_path):
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_connection(db_path) as conn:
         ensure_sackmann_tables(conn)
         rows = [
             ("2023-001", "20230101", "Novak Djokovic", "Carlos Alcaraz", "6-4 6-3", 5, 20),

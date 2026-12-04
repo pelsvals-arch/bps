@@ -117,7 +117,8 @@ CREATE TABLE IF NOT EXISTS predictions (
     raw_model_prob REAL,
     market_prob REAL,
     market_coverage INTEGER,
-    market_observed_at TEXT
+    market_observed_at TEXT,
+    reasons_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS prediction_outcomes (

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timezone
 
+from _sqlite import sqlite_connection
 from betdash.db.repository import Repository, Snapshot
 
 NEW_COLUMNS = {
@@ -15,7 +15,7 @@ NEW_COLUMNS = {
 
 
 def _create_legacy_database(path) -> None:
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.execute(
             """
             CREATE TABLE odds_snapshots (
@@ -54,7 +54,7 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
     repo = Repository(str(db))
     repo.last_snapshots("legacy")
 
-    with sqlite3.connect(db) as connection:
+    with sqlite_connection(db) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(odds_snapshots)")}
         row = connection.execute(
             "SELECT event_uid, payload_hash, market_version, correction_type, "
@@ -95,7 +95,7 @@ def test_snapshot_traceability_fields_roundtrip(tmp_path):
 
 
 def _create_pre_line_key_database(path) -> None:
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.execute(
             """
             CREATE TABLE odds_snapshots (
@@ -131,7 +131,7 @@ def test_legacy_database_gets_upsert_unique_index(tmp_path):
         source_event_id="src-old",
         adapter_version="v0",
     )
-    with sqlite3.connect(db) as connection:
+    with sqlite_connection(db) as connection:
         names = {r[1] for r in connection.execute("PRAGMA index_list(odds_snapshots)")}
     assert "idx_odds_snapshots_unique_key" in names
     assert repo.save_snapshots([row]) == 1
@@ -141,7 +141,7 @@ def test_legacy_database_gets_upsert_unique_index(tmp_path):
 def test_legacy_database_with_duplicate_keys_migrates(tmp_path):
     db = tmp_path / "duplicates.sqlite"
     _create_pre_line_key_database(db)
-    with sqlite3.connect(db) as connection:
+    with sqlite_connection(db) as connection:
         connection.executemany(
             """
             INSERT INTO odds_snapshots (
@@ -158,7 +158,7 @@ def test_legacy_database_with_duplicate_keys_migrates(tmp_path):
     repo = Repository(str(db))
     repo.last_snapshots("dup")
 
-    with sqlite3.connect(db) as connection:
+    with sqlite_connection(db) as connection:
         names = {r[1] for r in connection.execute("PRAGMA index_list(odds_snapshots)")}
         rows = connection.execute(
             "SELECT id, odds_decimal FROM odds_snapshots WHERE event_uid = 'dup'"

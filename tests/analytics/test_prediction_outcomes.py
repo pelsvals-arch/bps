@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from _sqlite import sqlite_connection
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes, prediction_outcomes
 from betdash.db.repository import Repository
 
@@ -147,3 +148,16 @@ def test_prediction_outcome_skips_malformed_rows(tmp_path):
         conn.execute("UPDATE canonical_events SET participant_ids='not json' WHERE event_uid='e1'")
 
     assert backfill_prediction_outcomes(repo)["skipped"] == 1
+
+
+def test_backfill_updates_prediction_actual_outcome(tmp_path):
+    repo = _seed(tmp_path / "actual.db")
+
+    backfill_prediction_outcomes(repo)
+
+    with sqlite_connection(str(tmp_path / "actual.db")) as conn:
+        row = conn.execute(
+            "SELECT actual_outcome FROM predictions WHERE prediction_id='p1id'"
+        ).fetchone()
+    assert row is not None
+    assert row[0] == 1

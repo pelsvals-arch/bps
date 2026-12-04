@@ -1,6 +1,6 @@
 import json
-import sqlite3
 
+from _sqlite import sqlite_connection
 from betdash.analytics.prediction_links import link_prediction_results
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes
 from betdash.db.repository import SCHEMA_PATH, Repository, init_db
@@ -49,7 +49,7 @@ def test_link_prediction_results_scores_outcome_when_uids_differ(tmp_path):
 def test_legacy_db_gains_link_table_from_init_db(tmp_path):
     db = tmp_path / "legacy.db"
     init_db(str(db))
-    with sqlite3.connect(db) as conn:
+    with sqlite_connection(db) as conn:
         conn.execute("DROP TABLE prediction_result_links")
     repo = Repository(str(db))
     with repo.connection() as conn:

@@ -88,6 +88,7 @@ def test_markov_uses_server_hold_rates(monkeypatch):
         return {((6, 4), (6, 3)): 1.0}
 
     monkeypatch.setattr(trainer, "markov_score_distribution", fake_markov)
+    monkeypatch.setattr(trainer, "exact_score_distribution", fake_markov)
 
     trainer.build_score_distribution_rows(
         event, FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)

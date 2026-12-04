@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import sqlite3
-
+from _sqlite import sqlite_connection
 from betdash.db.repository import Repository
 
 NEW_COLUMNS = {
@@ -13,7 +12,7 @@ NEW_COLUMNS = {
 
 
 def _create_legacy_database(path) -> None:
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.execute(
             """
             CREATE TABLE predictions (

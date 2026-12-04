@@ -33,10 +33,11 @@ class Settings(BaseSettings):
     poll_seconds: int = 90
     bookmaker_hosts: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_BOOKMAKER_HOSTS))
     checkpoint_dir: str = "data/checkpoints"
-    enable_catboost: bool = False
     enable_tabpfn_v2: bool = False
     tabpfn_v2_model_path: str | None = None
     model_backend: str = "auto"
+    simulation_comparison_simulations: int = 2000
+    simulation_comparison_seed: int = 7
     max_daily_loss: float = float("inf")
     max_predictions: int = 2000
     tennis_prediction_horizon_hours: int = 72

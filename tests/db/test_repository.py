@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timedelta, timezone
 
+from _sqlite import sqlite_connection
 from betdash.db.repository import (
     AdapterHealth,
     Repository,
@@ -47,7 +47,7 @@ def test_init_db_creates_tables(tmp_path):
     init_db(str(db))
 
     assert db.exists()
-    with sqlite3.connect(db) as conn:
+    with sqlite_connection(db) as conn:
         names = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
@@ -58,7 +58,7 @@ def test_init_db_enables_wal(tmp_path):
     db = tmp_path / "bet.sqlite"
     init_db(str(db))
 
-    with sqlite3.connect(db) as conn:
+    with sqlite_connection(db) as conn:
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
 
     assert mode.lower() == "wal"
@@ -69,7 +69,7 @@ def test_init_db_is_idempotent(tmp_path):
     init_db(str(db))
     init_db(str(db))
 
-    with sqlite3.connect(db) as conn:
+    with sqlite_connection(db) as conn:
         count = conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'odds_snapshots'"
         ).fetchone()[0]

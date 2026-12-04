@@ -36,12 +36,16 @@ def test_auto_backend_ignores_booster_below_minimum_samples(monkeypatch, tmp_pat
         {"features": {"elo_p1": 0.1 if i % 2 == 0 else 0.9}, "actual": i % 2} for i in range(10)
     ]
     monkeypatch.setattr(
-        "betdash.models.trainer.compare_backends",
+        "betdash.models.trainer.collect_backend_oof",
         lambda rows, names, window=5: {
-            "catboost": {"n": 10.0, "log_loss": 0.10, "brier": 0.05},
-            "hist_gb": {"n": 30.0, "log_loss": 0.50, "brier": 0.20},
-            "logreg": {"n": 30.0, "log_loss": 0.55, "brier": 0.24},
+            "lightgbm": [(0.9, 1, {})] * 10,
+            "hist_gb": [(0.6, 1, {})] * 15 + [(0.4, 0, {})] * 15,
+            "logreg": [(0.55, 1, {})] * 15 + [(0.45, 0, {})] * 15,
         },
+    )
+    monkeypatch.setattr(
+        "betdash.models.trainer.compare_backends_by_simulation",
+        lambda oof, **kwargs: {},
     )
 
     fitted = trainer._fit_model(rows)
@@ -49,16 +53,20 @@ def test_auto_backend_ignores_booster_below_minimum_samples(monkeypatch, tmp_pat
     assert fitted["type"] in {"logreg", "hist_gb"}
 
 
-def test_auto_backend_breaks_log_loss_tie_with_brier(monkeypatch, tmp_path):
+def test_auto_backend_selects_best_log_loss(monkeypatch, tmp_path):
     trainer = Trainer(Repository(str(tmp_path / "tie.sqlite")), Settings(model_backend="auto"))
     rows = [dict(row) for row in _ROWS]
     monkeypatch.setattr(
-        "betdash.models.trainer.compare_backends",
+        "betdash.models.trainer.collect_backend_oof",
         lambda rows, names, window=5: {
-            "catboost": {"n": 30.0, "log_loss": 0.50, "brier": 0.20},
-            "hist_gb": {"n": 30.0, "log_loss": 0.50, "brier": 0.30},
-            "logreg": {"n": 30.0, "log_loss": 0.55, "brier": 0.24},
+            "lightgbm": [(0.8, 1, {})] * 15 + [(0.2, 0, {})] * 15,
+            "hist_gb": [(0.7, 1, {})] * 15 + [(0.3, 0, {})] * 15,
+            "logreg": [(0.6, 1, {})] * 15 + [(0.4, 0, {})] * 15,
         },
+    )
+    monkeypatch.setattr(
+        "betdash.models.trainer.compare_backends_by_simulation",
+        lambda oof, **kwargs: {},
     )
     monkeypatch.setattr(
         "betdash.models.trainer.fit_backend",
@@ -67,7 +75,7 @@ def test_auto_backend_breaks_log_loss_tie_with_brier(monkeypatch, tmp_path):
 
     fitted = trainer._fit_model(rows)
 
-    assert fitted["type"] == "catboost"
+    assert fitted["type"] == "lightgbm"
 
 
 def test_trainer_predicts_with_lightgbm_backend(monkeypatch):

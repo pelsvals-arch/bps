@@ -14,10 +14,10 @@ def test_pytest_is_not_a_runtime_dependency():
     assert "pytest" not in runtime
 
 
-def test_catboost_is_declared_as_optional_dependency():
+def test_lightgbm_is_declared_as_optional_dependency():
     text = Path("pyproject.toml").read_text()
 
-    assert "catboost = [" in text
+    assert "lightgbm = [" in text
 
 
 def test_release_version_is_1_0():

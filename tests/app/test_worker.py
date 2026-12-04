@@ -61,7 +61,7 @@ def test_worker_starts_and_stops_owned_components():
     assert scheduler.calls[-1] == ("shutdown", False)
 
 
-def test_run_worker_returns_after_stop_event(monkeypatch):
+def test_run_worker_returns_after_stop_event(tmp_path, monkeypatch):
     event = threading.Event()
     event.set()
     collector = FakeCollector()
@@ -74,7 +74,9 @@ def test_run_worker_returns_after_stop_event(monkeypatch):
     monkeypatch.setattr(worker_module, "Trainer", lambda *a, **k: trainer)
     monkeypatch.setattr(worker_module, "BackgroundScheduler", lambda *a, **k: scheduler)
 
-    worker_module.run_worker(Settings(poll_seconds=60), stop_event=event)
+    worker_module.run_worker(
+        Settings(poll_seconds=60, db_path=str(tmp_path / "test.db")), stop_event=event
+    )
 
     assert collector.calls == ["start", "stop"]
     assert trainer.calls == ["start", "stop"]

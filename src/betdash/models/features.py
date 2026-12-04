@@ -80,12 +80,16 @@ def _norm_pid(value: str) -> str:
 
 
 _SACKMANN_PLAYER_ALIAS_MAP: dict[str, str] | None = None
+_SACKMANN_RESOLVER: Any = None
+_SACKMANN_RESOLVER_DB: str | None = None
 
 
 def clear_sackmann_alias_cache() -> None:
     """Drop cached player aliases after the alias file changes."""
-    global _SACKMANN_PLAYER_ALIAS_MAP
+    global _SACKMANN_PLAYER_ALIAS_MAP, _SACKMANN_RESOLVER, _SACKMANN_RESOLVER_DB
     _SACKMANN_PLAYER_ALIAS_MAP = None
+    _SACKMANN_RESOLVER = None
+    _SACKMANN_RESOLVER_DB = None
 
 
 def _sackmann_player_alias_map() -> dict[str, str]:
@@ -103,12 +107,41 @@ def _sackmann_player_alias_map() -> dict[str, str]:
     return _SACKMANN_PLAYER_ALIAS_MAP
 
 
-def _sackmann_canonical_name(value: str) -> str:
-    normalized = _norm_pid(value)
+def _sackmann_resolver(repo: Repository | None = None):
+    global _SACKMANN_RESOLVER, _SACKMANN_RESOLVER_DB
+    db_path = str(getattr(repo, "path", "") or "") if repo is not None else None
+    if _SACKMANN_RESOLVER is not None and (db_path is None or db_path == _SACKMANN_RESOLVER_DB):
+        return _SACKMANN_RESOLVER
+    if not db_path:
+        return _SACKMANN_RESOLVER
+    try:
+        from betdash.normalize.name_resolver import SackmannNameResolver
+        _SACKMANN_RESOLVER = SackmannNameResolver.from_db(db_path)
+        _SACKMANN_RESOLVER_DB = db_path
+    except Exception:
+        logger.debug("SackmannNameResolver load failed", exc_info=True)
+    return _SACKMANN_RESOLVER
+
+
+def _sackmann_canonical_name(value: str, repo: Repository | None = None) -> str:
+    raw = str(value or "")
+    normalized = _norm_pid(raw)
     if not normalized:
         return normalized
     canonical = _sackmann_player_alias_map().get(normalized)
-    return normalized if canonical is None else normalize_name(canonical)
+    if canonical is not None:
+        return normalize_name(canonical)
+    resolver = _sackmann_resolver(repo)
+    if resolver is not None:
+        # try raw and stripped prefixes
+        probe = raw
+        for pfx in ("name:", "unresolved:", "ambiguous:", "resolved:"):
+            if probe.startswith(pfx):
+                probe = probe[len(pfx):]
+        resolved = resolver.resolve(probe)
+        if resolved is not None:
+            return normalize_name(resolved.canonical_name)
+    return normalized
 
 
 SACKMANN_CACHE_MAX_ENTRIES = 8
@@ -141,8 +174,8 @@ def _sackmann_aliases(name: str) -> set[str]:
 def _tennis_sackmann_features(
     repo: Repository, p1: str, p2: str, start_at: datetime, best_of: int | None = None
 ) -> dict[str, Any]:
-    p1 = _sackmann_canonical_name(p1)
-    p2 = _sackmann_canonical_name(p2)
+    p1 = _sackmann_canonical_name(p1, repo)
+    p2 = _sackmann_canonical_name(p2, repo)
     cutoff = start_at.strftime("%Y%m%d")
     window_start = (start_at - timedelta(days=5 * 365)).strftime("%Y%m%d")
     cutoff_ord = start_at.date().toordinal()
@@ -425,11 +458,14 @@ def build_features(
     repo: Repository,
     as_of: datetime | None = None,
     cached_results: list[dict[str, Any]] | None = None,
+    *,
+    include_sackmann: bool = True,
 ) -> dict[str, float]:
     """Build a numeric feature dict for an event.
 
     Uses only data observed before ``event.start_at`` and before ``as_of``
-    when provided, preventing future leakage.
+    when provided, preventing future leakage. Set ``include_sackmann=False``
+    for live/recent-only training where the historical archive is stale.
     """
     start_at = _to_dt(event.start_at)
     if start_at is None:
@@ -577,7 +613,7 @@ def build_features(
         "market_p1_consensus": float(p1_consensus),
         "coverage_count": float(len({str(r["bookmaker"]) for r in pre_start})),
     }
-    if str(event.sport).lower() == "tennis":
+    if str(event.sport).lower() == "tennis" and include_sackmann:
         tennis_feats = _tennis_sackmann_features(
             repo, p1, p2, start_at, best_of=getattr(event, "best_of", None)
         )

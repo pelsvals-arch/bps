@@ -202,7 +202,8 @@ def test_main_runs_with_explicit_paths(tmp_path, capsys):
     from betdash.db.tennis_migration import main
 
     db = tmp_path / "db.sqlite"
-    _db(db)
+    connection = _db(db)
+    connection.close()
     checkpoint = tmp_path / "trainer_checkpoint.json"
     checkpoint.write_text(
         json.dumps({"elo": {"tennis": {}, "basketball": {}}, "glicko": {"tennis": {}}}),

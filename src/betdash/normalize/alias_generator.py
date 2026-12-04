@@ -33,7 +33,8 @@ def sackmann_alias_variants(name: str) -> set[str]:
 
 
 def _sackmann_player_counts(repo: Repository) -> list[tuple[str, int]]:
-    with sqlite3.connect(repo.path) as conn:
+    conn = sqlite3.connect(repo.path)
+    try:
         rows = conn.execute(
             """
             SELECT name, COUNT(*) FROM (
@@ -43,6 +44,8 @@ def _sackmann_player_counts(repo: Repository) -> list[tuple[str, int]]:
             GROUP BY name ORDER BY COUNT(*) DESC, name
             """
         ).fetchall()
+    finally:
+        conn.close()
     return [(str(name).strip(), int(count)) for name, count in rows]
 
 
