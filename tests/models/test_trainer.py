@@ -228,6 +228,71 @@ def test_trainer_fit_model_ignores_tabpfn_when_disabled(tmp_path, monkeypatch):
     assert model["type"] == "logreg"
 
 
+def test_fit_model_skips_comparison_and_uses_preferred_backend(tmp_path, monkeypatch):
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="auto"),
+    )
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6}},
+        {"actual": 1, "features": {"elo_p1": 0.4}},
+    ]
+    calls: list[str] = []
+
+    def fail_comparison(*args, **kwargs):
+        raise AssertionError("collect_backend_oof must not run")
+
+    def fake_fit(name, X, y, **kwargs):
+        calls.append(name)
+        return "fake-model"
+
+    monkeypatch.setattr("betdash.models.trainer.collect_backend_oof", fail_comparison)
+    monkeypatch.setattr("betdash.models.trainer.fit_backend", fake_fit)
+
+    model = trainer._fit_model(rows, skip_comparison=True, preferred_backend="hist_gb")
+
+    assert model == {
+        "type": "hist_gb",
+        "model": "fake-model",
+        "features": ["elo_p1"],
+    }
+    assert calls == ["hist_gb"]
+    assert trainer._state["model_backend"] == "hist_gb"
+
+
+def test_fit_model_falls_back_to_logreg_when_preferred_backend_fails(tmp_path, monkeypatch):
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="auto"),
+    )
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6}},
+        {"actual": 1, "features": {"elo_p1": 0.4}},
+    ]
+
+    def fake_fit(name, X, y, **kwargs):
+        if name == "hist_gb":
+            raise RuntimeError("backend unavailable")
+        return "fake-logreg"
+
+    monkeypatch.setattr("betdash.models.trainer.fit_backend", fake_fit)
+
+    model = trainer._fit_model(rows, skip_comparison=True, preferred_backend="hist_gb")
+
+    assert model is not None
+    assert model["type"] == "logreg"
+    assert trainer._state["model_backend"] == "logreg"
+
+
+def test_fit_model_returns_none_for_empty_rows(tmp_path):
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="auto"),
+    )
+
+    assert trainer._fit_model([]) is None
+
+
 def test_build_metrics_records_tabpfn_v2_backend_metadata(tmp_path, monkeypatch):
     import tabpfn
 

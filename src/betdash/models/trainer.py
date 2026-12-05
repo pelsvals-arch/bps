@@ -539,7 +539,13 @@ class Trainer:
             return {"type": "constant", "p": model.get("p", sum(y) / len(y)), "features": feature_names}
         return {"type": "logreg", "model": model, "features": feature_names}
 
-    def _fit_model(self, rows: list[dict[str, Any]], *, skip_comparison: bool = False) -> Any:
+    def _fit_model(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        skip_comparison: bool = False,
+        preferred_backend: str | None = None,
+    ) -> Any:
         if not rows:
             return None
         numeric = [_numeric_features(r["features"]) for r in rows]
@@ -561,8 +567,8 @@ class Trainer:
                         device="cuda" if torch.cuda.is_available() else "cpu",
                     )
                     classifier.fit(X, y)
+                    self._state["model_backend"] = "tabpfn_v2"
                     if not skip_comparison:
-                        self._state["model_backend"] = "tabpfn_v2"
                         self._state["backend_comparison"] = {}
                     return {"type": "tabpfn_v2", "model": classifier, "features": feature_names}
             except Exception:
@@ -637,7 +643,14 @@ class Trainer:
             candidates = [name for _, _, _, name in sorted(scored)]
             candidates.extend(name for name in ("logreg",) if name not in candidates)
         elif requested == "auto":
-            candidates = ["tabpfn_v2"] if self.settings.enable_tabpfn_v2 else ["logreg"]
+            if preferred_backend:
+                candidates = [preferred_backend]
+            else:
+                candidates = (
+                    ["tabpfn_v2"] if self.settings.enable_tabpfn_v2 else ["logreg"]
+                )
+            if "logreg" not in candidates:
+                candidates.append("logreg")
         else:
             candidates = [requested, "logreg"]
 
@@ -653,16 +666,16 @@ class Trainer:
                 logger.warning("Trainer backend %s failed; trying fallback", name, exc_info=True)
                 continue
             backend_type = str(model.get("type")) if isinstance(model, dict) else name
+            self._state["model_backend"] = backend_type
             if not skip_comparison:
-                self._state["model_backend"] = backend_type
                 self._state["backend_comparison"] = comparison
             return {
                 "type": backend_type,
                 "model": model,
                 "features": feature_names,
             }
+        self._state["model_backend"] = "logreg"
         if not skip_comparison:
-            self._state["model_backend"] = "logreg"
             self._state["backend_comparison"] = comparison
         return None
 
