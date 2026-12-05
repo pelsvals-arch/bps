@@ -381,6 +381,68 @@ def test_step_skips_comparison_between_intervals(tmp_path, monkeypatch):
     assert seen["preferred_backend"] == "logreg"
 
 
+def test_step_auto_reuses_backend_selected_by_comparison(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    repo = _seed_repo(tmp_path)
+    _add_result_event(repo, uid="e2", p1="p3", p2="p4", winner="p4")
+
+    def fake_oof(rows, names, window=5):
+        good = [(0.9, 1, {}), (0.1, 0, {})] * 15
+        weak = [(0.5, 1, {}), (0.5, 0, {})] * 15
+        return {"hist_gb": good, "logreg": weak}
+
+    monkeypatch.setattr(trainer_module, "collect_backend_oof", fake_oof)
+    monkeypatch.setattr(
+        trainer_module,
+        "compare_backends_by_simulation",
+        lambda *args, **kwargs: {},
+    )
+    trainer = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="auto"),
+    )
+
+    trainer.step()
+
+    checkpoint = json.loads((tmp_path / "ckpt" / "trainer_checkpoint.json").read_text())
+    assert checkpoint["model_backend"] == "hist_gb"
+
+    _add_result_event(repo, uid="e3", p1="p5", p2="p6")
+    calls: list[dict[str, object]] = []
+    original = trainer._fit_model
+
+    def spy(rows, **kwargs):
+        calls.append(kwargs)
+        return original(rows, **kwargs)
+
+    monkeypatch.setattr(trainer, "_fit_model", spy)
+    trainer.step()
+
+    assert any(
+        call.get("preferred_backend") == "hist_gb" and call.get("skip_comparison") is True
+        for call in calls
+    )
+    checkpoint = json.loads((tmp_path / "ckpt" / "trainer_checkpoint.json").read_text())
+    assert checkpoint["model_backend"] == "hist_gb"
+
+
+def test_build_metrics_does_not_overwrite_selected_backend(tmp_path):
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="auto"),
+    )
+    trainer._state["model_backend"] = "hist_gb"
+    rows = [
+        {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
+        {"actual": 1, "features": {"elo_p1": 0.4, "elo_p2": 0.6}},
+    ]
+
+    trainer._build_metrics(rows, rows, {}, oof_rows=[])
+
+    assert trainer._state["model_backend"] == "hist_gb"
+
+
 def test_build_metrics_records_tabpfn_v2_backend_metadata(tmp_path, monkeypatch):
     import tabpfn
 

@@ -550,6 +550,7 @@ class Trainer:
         *,
         skip_comparison: bool = False,
         preferred_backend: str | None = None,
+        record_state: bool = True,
     ) -> Any:
         if not rows:
             return None
@@ -572,9 +573,10 @@ class Trainer:
                         device="cuda" if torch.cuda.is_available() else "cpu",
                     )
                     classifier.fit(X, y)
-                    self._state["model_backend"] = "tabpfn_v2"
-                    if not skip_comparison:
-                        self._state["backend_comparison"] = {}
+                    if record_state:
+                        self._state["model_backend"] = "tabpfn_v2"
+                        if not skip_comparison:
+                            self._state["backend_comparison"] = {}
                     return {"type": "tabpfn_v2", "model": classifier, "features": feature_names}
             except Exception:
                 logger.exception("TabPFN v2 training failed; falling back to available backend")
@@ -628,12 +630,16 @@ class Trainer:
                 )
                 for name, sim in simulation.items():
                     comparison.setdefault(name, {})["simulation"] = sim
-                self._state["backend_simulation_summary"] = summarize_backend_simulation(simulation)
-                self._state["backend_simulation_config"] = sim_config
+                if record_state:
+                    self._state["backend_simulation_summary"] = summarize_backend_simulation(
+                        simulation
+                    )
+                    self._state["backend_simulation_config"] = sim_config
             except Exception:
                 logger.exception("backend simulation comparison failed")
-                self._state["backend_simulation_summary"] = {}
-                self._state["backend_simulation_config"] = {}
+                if record_state:
+                    self._state["backend_simulation_summary"] = {}
+                    self._state["backend_simulation_config"] = {}
             scored = [
                 (
                     float(scores["log_loss"]),
@@ -671,17 +677,19 @@ class Trainer:
                 logger.warning("Trainer backend %s failed; trying fallback", name, exc_info=True)
                 continue
             backend_type = str(model.get("type")) if isinstance(model, dict) else name
-            self._state["model_backend"] = backend_type
-            if not skip_comparison:
-                self._state["backend_comparison"] = comparison
+            if record_state:
+                self._state["model_backend"] = backend_type
+                if not skip_comparison:
+                    self._state["backend_comparison"] = comparison
             return {
                 "type": backend_type,
                 "model": model,
                 "features": feature_names,
             }
-        self._state["model_backend"] = "logreg"
-        if not skip_comparison:
-            self._state["backend_comparison"] = comparison
+        if record_state:
+            self._state["model_backend"] = "logreg"
+            if not skip_comparison:
+                self._state["backend_comparison"] = comparison
         return None
 
     @staticmethod
@@ -972,7 +980,7 @@ class Trainer:
             # (draws / unparsed scores) would leak into training targets.
             # In-sample diagnostic only; skip backend comparison (not needed
             # here and would be O(n^2) via nested OOF comparison).
-            model = self._fit_model(rows, skip_comparison=True)
+            model = self._fit_model(rows, skip_comparison=True, record_state=False)
             if isinstance(model, dict):
                 model_type = str(model.get("type")) if model.get("type") is not None else None
             probs: list[float] = []
