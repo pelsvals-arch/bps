@@ -94,6 +94,7 @@ LINE_MARKETS = TENNIS_MARKETS - {"match_winner"}
 # With test_window=1 the trainer does O(n) model fits per step, which is
 # impractical for large histories (especially with CatBoost).
 DEFAULT_TEST_WINDOW = 25
+BACKEND_COMPARISON_RUN_INTERVAL = 10
 
 
 def build_score_distribution_rows(
@@ -538,6 +539,10 @@ class Trainer:
         if isinstance(model, dict) and model.get("type") == "constant":
             return {"type": "constant", "p": model.get("p", sum(y) / len(y)), "features": feature_names}
         return {"type": "logreg", "model": model, "features": feature_names}
+
+    @staticmethod
+    def _should_compare_backends(runs: int, selected_backend: str | None) -> bool:
+        return selected_backend is None or runs % BACKEND_COMPARISON_RUN_INTERVAL == 0
 
     def _fit_model(
         self,
@@ -1567,6 +1572,7 @@ class Trainer:
                 "calibration_breakpoints": self._state.get("calibration_breakpoints"),
                 "runs": self._state.get("runs", 0),
                 "predictions_count": self._state.get("predictions_count", 0),
+                "model_backend": self._state.get("model_backend"),
             }
 
         processed_rows = state_snapshot["processed_rows"]
@@ -1602,7 +1608,7 @@ class Trainer:
         new_rows = self._collect_new_rows(elo_next, glicko_next, processed_uids)
 
         if not new_rows:
-            model_next = self._fit_model(processed_rows)
+            model_next = self._model if self._model is not None else self._fit_model(processed_rows)
             if state_snapshot["last_run_id"] is None:
                 run = ModelRun(
                     run_id=str(uuid4()),
@@ -1662,6 +1668,7 @@ class Trainer:
                     # (e.g. new sports/players), otherwise they would be lost.
                     self._elo = elo_next
                     self._glicko = glicko_next
+                    self._model = model_next
                     self._state["predictions_count"] = len(preds)
                     self._state["last_snapshot_id"] = snap_id
                     self._state["last_result_id"] = result_id
@@ -1708,7 +1715,15 @@ class Trainer:
 
         oof_rows = self._walk_forward_oof_rows(processed_rows)
         wf = self._walk_forward_summary_from_oof_rows(oof_rows)
-        model_next = self._fit_model(processed_rows)
+        selected_backend = str(state_snapshot.get("model_backend") or "") or None
+        should_compare = self._should_compare_backends(
+            int(state_snapshot.get("runs") or 0), selected_backend
+        )
+        model_next = self._fit_model(
+            processed_rows,
+            skip_comparison=not should_compare,
+            preferred_backend=selected_backend,
+        )
         run = ModelRun(
             run_id=str(uuid4()),
             features_version=FEATURES_VERSION,

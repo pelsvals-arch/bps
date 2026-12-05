@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -46,6 +46,32 @@ def _seed_repo(tmp_path) -> Repository:
         ),
     )
     return repo
+
+
+def _add_result_event(repo, uid="e2", p1="p3", p2="p4", winner=None):
+    start = START + timedelta(days=1)
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid=uid,
+            sport="tennis",
+            league="ATP",
+            participant_ids=(p1, p2),
+            start_at=start,
+            mapping_confidence=0.99,
+        )
+    )
+    winner = winner or p1
+    loser = p2 if winner == p1 else p1
+    repo.save_result(
+        uid,
+        ResultRow(
+            participant_a=winner,
+            participant_b=loser,
+            date="2026-01-11",
+            score="2-0",
+            league="ATP",
+        ),
+    )
 
 
 def test_trainer_resumes_after_restart(tmp_path):
@@ -291,6 +317,68 @@ def test_fit_model_returns_none_for_empty_rows(tmp_path):
     )
 
     assert trainer._fit_model([]) is None
+
+
+def test_step_reuses_model_when_no_new_rows(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    trainer.step()
+    assert trainer._model is not None
+
+    monkeypatch.setattr(
+        trainer,
+        "_fit_model",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("_fit_model must not run when a model exists and no rows arrived")
+        ),
+    )
+
+    trainer.step()
+
+
+def test_step_fits_when_model_is_not_loaded_after_restart(tmp_path):
+    repo = _seed_repo(tmp_path)
+    first = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    first.step()
+
+    restarted = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    assert restarted._model is None
+
+    restarted.step()
+
+    assert restarted._model is not None
+
+
+def test_should_compare_backends_cadence(tmp_path):
+    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    assert trainer._should_compare_backends(0, None) is True
+    assert trainer._should_compare_backends(1, "logreg") is False
+    assert trainer._should_compare_backends(10, "logreg") is True
+
+
+def test_step_skips_comparison_between_intervals(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    trainer = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="logreg"),
+    )
+    _add_result_event(repo, uid="e2", p1="p3", p2="p4", winner="p4")
+    trainer.step()
+    _add_result_event(repo, uid="e3", p1="p5", p2="p6")
+
+    seen: dict[str, object] = {}
+    original = trainer._fit_model
+
+    def spy(rows, **kwargs):
+        seen.update(kwargs)
+        return original(rows, **kwargs)
+
+    monkeypatch.setattr(trainer, "_fit_model", spy)
+    trainer.step()
+
+    assert seen["skip_comparison"] is True
+    assert seen["preferred_backend"] == "logreg"
 
 
 def test_build_metrics_records_tabpfn_v2_backend_metadata(tmp_path, monkeypatch):
