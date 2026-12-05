@@ -65,6 +65,8 @@ def _get(row: dict[str, str], *keys: str) -> str:
             if value:
                 return value
         for k, v in row.items():
+            if not isinstance(k, str):
+                continue
             if k.strip().lower() == key.strip().lower() and v is not None:
                 value = str(v).strip()
                 if value:
