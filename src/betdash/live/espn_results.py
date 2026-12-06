@@ -3,6 +3,7 @@
 The feed is used to train/evaluate on current matches instead of relying only
 on the historical Sackmann archive. No API key is required.
 """
+
 from __future__ import annotations
 
 import json

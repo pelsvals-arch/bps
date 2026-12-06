@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
+# ruff: noqa: E402
 """Evaluate today's matches and show tomorrow's predictions for all available models."""
+
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,8 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
+
+import sqlite3
 
 from betdash.config import Settings
 from betdash.db.repository import Repository
@@ -30,13 +34,20 @@ from betdash.models.trainer import (
 )
 from betdash.normalize.name_resolver import SackmannNameResolver
 from betdash.normalize.registry import EntityRegistry, normalize_event
-import sqlite3
-
 
 _PLAYER_HISTORY_CACHE: dict[str, dict[str, Any]] = {}
 
 
-def _player_history(repo: Repository, resolver: SackmannNameResolver | None, name: str, limit: int = 5) -> dict[str, Any] | None:
+def _repo_path(repo: Repository) -> str:
+    path = getattr(repo, "path", None) or getattr(repo, "db_path", None)
+    if not path:
+        raise AttributeError("repository has no path")
+    return str(path)
+
+
+def _player_history(
+    repo: Repository, resolver: SackmannNameResolver | None, name: str, limit: int = 5
+) -> dict[str, Any] | None:
     raw = str(name or "").strip()
     if not raw:
         return None
@@ -47,7 +58,7 @@ def _player_history(repo: Repository, resolver: SackmannNameResolver | None, nam
     if not resolved or resolved.score < 0.75:
         _PLAYER_HISTORY_CACHE[key] = None
         return None
-    pname = resolved.name
+    pname = resolved.canonical_name
     db_path = getattr(repo, "db_path", None) or getattr(repo, "path", None)
     try:
         connection = sqlite3.connect(str(db_path))
@@ -74,15 +85,17 @@ def _player_history(repo: Repository, resolver: SackmannNameResolver | None, nam
         won = str(r["winner_name"]) == pname
         wins += 1 if won else 0
         losses += 0 if won else 1
-        recent.append({
-            "date": r["tourney_date"],
-            "tournament": r["tourney_name"],
-            "surface": r["surface"],
-            "round": r["round"],
-            "result": "W" if won else "L",
-            "score": r["score"],
-            "opponent": str(r["loser_name"] if won else r["winner_name"]),
-        })
+        recent.append(
+            {
+                "date": r["tourney_date"],
+                "tournament": r["tourney_name"],
+                "surface": r["surface"],
+                "round": r["round"],
+                "result": "W" if won else "L",
+                "score": r["score"],
+                "opponent": str(r["loser_name"] if won else r["winner_name"]),
+            }
+        )
     out = {
         "resolved_name": pname,
         "resolve_score": round(resolved.score, 3),
@@ -132,7 +145,9 @@ def _settled_rows(repo: Repository, day_start: datetime, day_end: datetime) -> l
                 "predictions": event_preds,
             }
         )
-    rows.sort(key=lambda r: _to_dt(r["event"].start_at) or datetime.min.replace(tzinfo=timezone.utc))
+    rows.sort(
+        key=lambda r: _to_dt(r["event"].start_at) or datetime.min.replace(tzinfo=timezone.utc)
+    )
     return rows
 
 
@@ -155,7 +170,11 @@ def evaluate_today(repo: Repository, settings: Settings) -> dict[str, Any]:
     for row in rows:
         event = row["event"]
         result = row["result"]
-        preds = [p for p in row["predictions"] if p.get("market") == "match_winner" and p.get("outcome") in {"p1", "p2"}]
+        preds = [
+            p
+            for p in row["predictions"]
+            if p.get("market") == "match_winner" and p.get("outcome") in {"p1", "p2"}
+        ]
         p1 = next((p for p in preds if p.get("outcome") == "p1"), None)
         p2 = next((p for p in preds if p.get("outcome") == "p2"), None)
         actual = _actual_for_event(trainer, event, result)
@@ -240,7 +259,10 @@ def _bookmaker_tomorrow_events(
             uid = str(getattr(canonical, "event_uid", ""))
             if uid:
                 events[uid] = canonical
-    return sorted(events.values(), key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=timezone.utc))
+    return sorted(
+        events.values(),
+        key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=timezone.utc),
+    )
 
 
 def _training_rows(trainer: Trainer) -> list[dict[str, Any]]:
@@ -250,15 +272,18 @@ def _training_rows(trainer: Trainer) -> list[dict[str, Any]]:
     return []
 
 
-def _sackmann_training_rows(repo: Repository, since: str = "2024-01-01", limit: int = 5000) -> list[dict[str, Any]]:
+def _sackmann_training_rows(
+    repo: Repository, since: str = "2024-01-01", limit: int = 5000
+) -> list[dict[str, Any]]:
     try:
         from train_sackmann_forecast import load_sackmann_training_rows
+
         from betdash.models.baseline import EloRating, GlickoRating
         from betdash.normalize.models import CanonicalEvent
     except Exception:
         return []
     try:
-        sack_rows = load_sackmann_training_rows(str(repo.db_path), since, limit)
+        sack_rows = load_sackmann_training_rows(_repo_path(repo), since, limit)
     except Exception:
         return []
     if not sack_rows:
@@ -269,8 +294,12 @@ def _sackmann_training_rows(repo: Repository, since: str = "2024-01-01", limit: 
     for row in sack_rows:
         sport = "tennis"
         event = CanonicalEvent(
-            event_uid=row.event_uid, sport=sport, league=row.tour.upper(),
-            participant_ids=(row.p1, row.p2), start_at=row.start_at, mapping_confidence=1.0,
+            event_uid=row.event_uid,
+            sport=sport,
+            league=row.tour.upper(),
+            participant_ids=(row.p1, row.p2),
+            start_at=row.start_at,
+            mapping_confidence=1.0,
         )
         er = elo.setdefault(sport, EloRating())
         gr = glicko.setdefault(sport, GlickoRating())
@@ -282,14 +311,20 @@ def _sackmann_training_rows(repo: Repository, since: str = "2024-01-01", limit: 
         p2n = row.p2.replace("name:", "")
         feats["elo_p1"] = float(er.probability(p1n, p2n)) if p1n and p2n else 0.5
         feats["glicko_p1"] = float(gr.probability(p1n, p2n)) if p1n and p2n else 0.5
-        feats = {k: float(v) for k, v in feats.items() if isinstance(v, (int, float)) and math.isfinite(float(v))}
+        feats = {
+            k: float(v)
+            for k, v in feats.items()
+            if isinstance(v, (int, float)) and math.isfinite(float(v))
+        }
         out.append({"features": feats, "actual": int(row.actual)})
         er.update(p1n, p2n, score_a=float(row.actual))
         gr.update(p1n, p2n, score_a=float(row.actual))
     return out
 
 
-def _fit_for_backend(rows: list[dict[str, Any]], backend: str, settings: Settings) -> dict[str, Any] | None:
+def _fit_for_backend(
+    rows: list[dict[str, Any]], backend: str, settings: Settings
+) -> dict[str, Any] | None:
     if not rows:
         return None
     numeric = [_numeric_features(r["features"]) for r in rows]
@@ -323,27 +358,91 @@ def _is_real_match_event(event: Any) -> bool:
 def _market_prediction(event: Any, repo: Repository) -> dict[str, Any]:
     """Market consensus probability baseline (works without training data)."""
     try:
-        snaps = [s for s in repo.last_snapshots(event.event_uid) if str(getattr(s, "market", "")) == "match_winner"]
-    except Exception as exc:
+        snaps = [
+            s
+            for s in repo.last_snapshots(event.event_uid)
+            if str(getattr(s, "market", "")) == "match_winner"
+        ]
+    except Exception:
         snaps = []
     if not snaps:
-        return {"p1": 0.5, "p2": 0.5, "coverage": 0, "source": "neutral_prior", "reason": "no odds snapshots"}
+        return {
+            "p1": 0.5,
+            "p2": 0.5,
+            "coverage": 0,
+            "source": "neutral_prior",
+            "reason": "no odds snapshots",
+        }
     p1, coverage = consensus_prob(snaps, "p1")
     if coverage < 1 or not math.isfinite(float(p1)) or p1 <= 0 or p1 >= 1:
-        odds_p1 = [float(s.odds_decimal) for s in snaps if str(getattr(s, "outcome", "")) == "p1" and float(getattr(s, "odds_decimal", 0) or 0) > 1]
-        odds_p2 = [float(s.odds_decimal) for s in snaps if str(getattr(s, "outcome", "")) == "p2" and float(getattr(s, "odds_decimal", 0) or 0) > 1]
+        odds_p1 = [
+            float(s.odds_decimal)
+            for s in snaps
+            if str(getattr(s, "outcome", "")) == "p1"
+            and float(getattr(s, "odds_decimal", 0) or 0) > 1
+        ]
+        odds_p2 = [
+            float(s.odds_decimal)
+            for s in snaps
+            if str(getattr(s, "outcome", "")) == "p2"
+            and float(getattr(s, "odds_decimal", 0) or 0) > 1
+        ]
         if odds_p1 and odds_p2:
             imp1, imp2 = 1 / max(odds_p1), 1 / max(odds_p2)
             total = imp1 + imp2
             p1 = imp1 / total if total > 0 else 0.5
             coverage = 1
         else:
-            return {"p1": 0.5, "p2": 0.5, "coverage": 0, "source": "neutral_prior", "reason": "no market probability"}
+            return {
+                "p1": 0.5,
+                "p2": 0.5,
+                "coverage": 0,
+                "source": "neutral_prior",
+                "reason": "no market probability",
+            }
     p1 = min(max(float(p1), 1e-6), 1 - 1e-6)
     return {"p1": p1, "p2": 1.0 - p1, "coverage": int(coverage), "source": "market_consensus"}
 
 
-def _predict_event(model_info: dict[str, Any], event: Any, repo: Repository) -> dict[str, Any] | None:
+def _feature_coverage(vector: list[float]) -> dict[str, float | int | bool]:
+    total = len(vector)
+    nonzero = sum(1 for v in vector if abs(float(v)) > 1e-12)
+    ratio = (nonzero / total) if total else 0.0
+    return {"feature_total": total, "feature_nonzero": nonzero, "feature_coverage": ratio}
+
+
+def _blend_with_market(
+    p_model: float, market: dict[str, Any], coverage: dict[str, Any]
+) -> tuple[float, str, str | None]:
+    market_p1 = market.get("p1")
+    has_market = (
+        market_p1 is not None
+        and str(market.get("source") or "") != "neutral_prior"
+        and math.isfinite(float(market_p1))
+        and 0.0 < float(market_p1) < 1.0
+    )
+    ratio = float(coverage.get("feature_coverage") or 0.0)
+    degenerate = p_model <= 0.001 or p_model >= 0.999
+    low_coverage = ratio < 0.35
+    if degenerate or low_coverage:
+        if has_market:
+            return float(market_p1), "market_fallback", "degenerate_model_or_low_feature_coverage"
+        return 0.5, "neutral_fallback", "degenerate_model_or_low_feature_coverage"
+    if has_market:
+        # Conservative blend: market remains anchor until live feature quality is proven.
+        alpha = 0.25 if ratio < 0.6 else 0.4
+        p = alpha * p_model + (1 - alpha) * float(market_p1)
+        return min(max(p, 1e-6), 1 - 1e-6), "blend_market_model", None
+    return p_model, "model_only", "no_market"
+
+
+def _predict_event(
+    model_info: dict[str, Any],
+    event: Any,
+    repo: Repository,
+    *,
+    market: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     if model_info is None:
         return {"error": "no training data"}
     if "error" in model_info:
@@ -361,7 +460,18 @@ def _predict_event(model_info: dict[str, Any], event: Any, repo: Repository) -> 
     except Exception as exc:
         return {"error": str(exc)}
     prob = min(max(prob, 1e-6), 1 - 1e-6)
-    return {"p1": prob, "p2": 1.0 - prob}
+    coverage = _feature_coverage(vector)
+    p_final, decision, warning = _blend_with_market(prob, market or {}, coverage)
+    out: dict[str, Any] = {
+        "p1": p_final,
+        "p2": 1.0 - p_final,
+        "p_model": prob,
+        "decision": decision,
+        **coverage,
+    }
+    if warning:
+        out["warning"] = warning
+    return out
 
 
 def predict_tomorrow_all_models(
@@ -403,13 +513,16 @@ def predict_tomorrow_all_models(
             models[backend] = _fit_for_backend(rows, backend, settings)
     else:
         with ThreadPoolExecutor(max_workers=jobs) as pool:
-            futs = {pool.submit(_fit_for_backend, rows, backend, settings): backend for backend in backends}
+            futs = {
+                pool.submit(_fit_for_backend, rows, backend, settings): backend
+                for backend in backends
+            }
             for fut in as_completed(futs):
                 models[futs[fut]] = fut.result()
 
     out_events: list[dict[str, Any]] = []
     try:
-        _resolver = SackmannNameResolver.from_db(repo.db_path)
+        _resolver = SackmannNameResolver.from_db(_repo_path(repo))
     except Exception:
         _resolver = None
     for event in events:
@@ -417,8 +530,12 @@ def predict_tomorrow_all_models(
         market = _market_prediction(event, repo)
         per_model["market"] = market
         for backend, model_info in models.items():
-            pred = _predict_event(model_info, event, repo)
-            if isinstance(pred, dict) and pred.get("error") == "no training data" and "error" not in market:
+            pred = _predict_event(model_info, event, repo, market=market)
+            if (
+                isinstance(pred, dict)
+                and pred.get("error") == "no training data"
+                and "error" not in market
+            ):
                 pred = {**market, "fallback": "market", "reason": "no training data"}
             per_model[backend] = pred
         p1n = event.participant_ids[0] if len(event.participant_ids) > 0 else None
@@ -461,7 +578,7 @@ def _fmt_pct(value: float | None) -> str:
 
 def render_report(today: dict[str, Any], tomorrow: dict[str, Any]) -> str:
     lines: list[str] = []
-    lines.append(f"# Прогнозы BetDash")
+    lines.append("# Прогнозы BetDash")
     lines.append("")
     lines.append(f"Сгенерировано: {today.get('generated_at')}")
     lines.append("")
@@ -486,7 +603,7 @@ def render_report(today: dict[str, Any], tomorrow: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"## Завтра ({tomorrow['date']}) — прогнозы всеми моделями")
     lines.append(
-        f"Матчей: {tomorrow['matches']}, источник: {tomorrow.get('source','db')}, training_rows: {tomorrow['training_rows']}, модели: {', '.join(tomorrow['backends'])}"
+        f"Матчей: {tomorrow['matches']}, источник: {tomorrow.get('source', 'db')}, training_rows: {tomorrow['training_rows']}, модели: {', '.join(tomorrow['backends'])}"
     )
     if tomorrow.get("note"):
         lines.append(f"Примечание: {tomorrow['note']}")
@@ -509,7 +626,8 @@ def render_report(today: dict[str, Any], tomorrow: dict[str, Any]) -> str:
 
 def _repo_without_sackmann(db_path: str) -> tuple[Repository, Path]:
     """Copy DB to temp and drop Sackmann tables for no-sackmann evaluation."""
-    import sqlite3, tempfile
+    import sqlite3
+    import tempfile
 
     tmp = Path(tempfile.mkdtemp(prefix="betdash-nosack-")) / "nosackmann.sqlite"
     src = sqlite3.connect(db_path)
@@ -540,8 +658,16 @@ def main() -> int:
         help="Also fetch tomorrow matches from live bookmaker lines",
     )
     parser.add_argument("--jobs", type=int, default=4, help="Parallel backend fit jobs")
-    parser.add_argument("--no-sackmann", action="store_true", help="Evaluate without Sackmann tables (uses temp DB copy)")
-    parser.add_argument("--train-sackmann", action="store_true", help="Allow training ML backends on Sackmann history when checkpoint rows are empty (off by default; Sackmann is stale for many current players)")
+    parser.add_argument(
+        "--no-sackmann",
+        action="store_true",
+        help="Evaluate without Sackmann tables (uses temp DB copy)",
+    )
+    parser.add_argument(
+        "--train-sackmann",
+        action="store_true",
+        help="Allow training ML backends on Sackmann history when checkpoint rows are empty (off by default; Sackmann is stale for many current players)",
+    )
     args = parser.parse_args()
 
     settings = Settings()
@@ -565,7 +691,11 @@ def main() -> int:
         if args.no_sackmann:
             payload["mode"] = "no_sackmann"
 
-        text = json.dumps(payload, ensure_ascii=False, indent=2, default=str) if args.json else render_report(today, tomorrow)
+        text = (
+            json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+            if args.json
+            else render_report(today, tomorrow)
+        )
         if args.out:
             Path(args.out).write_text(text, encoding="utf-8")
         print(text)

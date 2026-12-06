@@ -340,5 +340,7 @@ def test_fetch_snapshot_timeout_with_no_frames_marks_degraded(monkeypatch):
     assert sent == list(INIT_MESSAGES)
     health = adapter.health()
     assert health.status == "degraded"
-    assert health.error_count == 1
+    assert health.last_error == "empty_snapshot"
+    # No-data is degraded visibility, but should not inflate failure counters.
+    assert health.error_count == 0
     assert health.last_success is None

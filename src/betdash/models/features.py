@@ -116,6 +116,7 @@ def _sackmann_resolver(repo: Repository | None = None):
         return _SACKMANN_RESOLVER
     try:
         from betdash.normalize.name_resolver import SackmannNameResolver
+
         _SACKMANN_RESOLVER = SackmannNameResolver.from_db(db_path)
         _SACKMANN_RESOLVER_DB = db_path
     except Exception:
@@ -137,7 +138,7 @@ def _sackmann_canonical_name(value: str, repo: Repository | None = None) -> str:
         probe = raw
         for pfx in ("name:", "unresolved:", "ambiguous:", "resolved:"):
             if probe.startswith(pfx):
-                probe = probe[len(pfx):]
+                probe = probe[len(pfx) :]
         resolved = resolver.resolve(probe)
         if resolved is not None:
             return normalize_name(resolved.canonical_name)

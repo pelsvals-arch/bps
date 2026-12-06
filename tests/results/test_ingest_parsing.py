@@ -61,7 +61,7 @@ def test_parse_tennis_results_xlsx_reads_shared_and_inline_strings(tmp_path):
         "6-4 6-4",
         "ATP",
     ]
-    shared = "".join(f'<si><t>{value}</t></si>' for value in strings)
+    shared = "".join(f"<si><t>{value}</t></si>" for value in strings)
     cells = "".join(f'<c r="{chr(65 + i)}1" t="s"><v>{i}</v></c>' for i in range(5))
     row_cells = "".join(f'<c r="{chr(65 + i)}2" t="s"><v>{5 + i}</v></c>' for i in range(5))
     sheet = (
@@ -100,8 +100,7 @@ def test_ingest_creates_missing_events_and_counts_duplicates(tmp_path):
     repo = Repository(str(tmp_path / "bet.sqlite"))
     path = tmp_path / "results.csv"
     path.write_text(
-        "Date,Winner,Loser,Score,Tournament\n"
-        "01/03/2026,Player A,Player B,6-4 6-4,ATP\n",
+        "Date,Winner,Loser,Score,Tournament\n01/03/2026,Player A,Player B,6-4 6-4,ATP\n",
         encoding="utf-8",
     )
 

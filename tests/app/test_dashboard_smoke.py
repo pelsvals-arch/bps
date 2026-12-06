@@ -27,7 +27,6 @@ def test_streamlit_runtime_start_workers_is_idempotent(tmp_path):
     settings.poll_seconds = 90
     settings.max_daily_loss = 100.0
     settings.checkpoint_dir = str(tmp_path / "ck")
-    settings.betboom_line_path = "/siteapi/line/line"
     settings.bookmaker_hosts = {}
 
     collector = MagicMock()

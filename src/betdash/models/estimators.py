@@ -208,7 +208,4 @@ def compare_backends(
 ) -> dict[str, dict[str, float]]:
     """Compare backends on chronological walk-forward folds."""
     oof = collect_backend_oof(rows, names, window)
-    return {
-        name: _scores([(p, actual) for p, actual, _ in pairs])
-        for name, pairs in oof.items()
-    }
+    return {name: _scores([(p, actual) for p, actual, _ in pairs]) for name, pairs in oof.items()}

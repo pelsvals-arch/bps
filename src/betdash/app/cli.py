@@ -134,7 +134,7 @@ def doctor_cmd() -> None:
             warnings.append(f"stale_snapshots_minutes={age}")
         if warnings:
             checks["warnings"] = warnings
-    except Exception as exc:  # pragma: no cover - defensive
+    except Exception as exc:
         logger.warning("doctor: status check failed", exc_info=True)
         checks["ok"] = False
         checks["db_error"] = f"{type(exc).__name__}: {exc}"

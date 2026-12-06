@@ -11,10 +11,10 @@ setup:
 	$(PYTHON) -m pre_commit install || true
 
 lint:
-	$(VENV)/bin/ruff check src tests
+	$(VENV)/bin/ruff check src tests scripts
 
 format:
-	$(VENV)/bin/ruff format src tests
+	$(VENV)/bin/ruff format src tests scripts
 
 typecheck:
 	PYRIGHT_PYTHON_FORCE_VERSION=latest $(VENV)/bin/pyright

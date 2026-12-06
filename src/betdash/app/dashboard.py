@@ -1360,8 +1360,12 @@ class StreamlitRuntime:
                         "total_sets_ll": (markets.get("total_sets") or {}).get("log_loss"),
                         "game_handicap_ll": (markets.get("game_handicap") or {}).get("log_loss"),
                         "set_handicap_ll": (markets.get("set_handicap") or {}).get("log_loss"),
-                        "set1_game_hcp_ll": (markets.get("set1_game_handicap") or {}).get("log_loss"),
-                        "set2_game_hcp_ll": (markets.get("set2_game_handicap") or {}).get("log_loss"),
+                        "set1_game_hcp_ll": (markets.get("set1_game_handicap") or {}).get(
+                            "log_loss"
+                        ),
+                        "set2_game_hcp_ll": (markets.get("set2_game_handicap") or {}).get(
+                            "log_loss"
+                        ),
                     }
                 )
         if sim_rows:

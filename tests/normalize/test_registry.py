@@ -23,7 +23,7 @@ from betdash.normalize import (
 
 FIXTURE = "tests/normalize/fixtures/aliases.json"
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
-BOOKMAKERS = ("winline", "pari", "fonbet", "marathon", "betboom", "bettery")
+BOOKMAKERS = ("winline", "pari", "fonbet", "marathon", "bettery")
 CANONICAL_LABELS = {
     "match_winner": "П1",
     "set_handicap": "Фора по сетам",

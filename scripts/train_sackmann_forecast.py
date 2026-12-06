@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
+# ruff: noqa: E402
 from __future__ import annotations
 
 import argparse
 import json
 import logging
 import math
-import os
 import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -72,7 +72,9 @@ def _to_dt(v: Any) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def load_sackmann_training_rows(db_path: str, since: str, limit: int | None = None) -> list[SackmannRow]:
+def load_sackmann_training_rows(
+    db_path: str, since: str, limit: int | None = None
+) -> list[SackmannRow]:
     conn = sqlite3.connect(db_path)
     try:
         conn.row_factory = sqlite3.Row
@@ -107,7 +109,9 @@ def load_sackmann_training_rows(db_path: str, since: str, limit: int | None = No
     return out
 
 
-def build_training_dataset(repo: Repository, rows: list[SackmannRow]) -> tuple[list[list[float]], list[int], list[str]]:
+def build_training_dataset(
+    repo: Repository, rows: list[SackmannRow]
+) -> tuple[list[list[float]], list[int], list[str]]:
     elo: dict[str, EloRating] = {}
     glicko: dict[str, GlickoRating] = {}
     feat_rows: list[dict[str, float]] = []
@@ -132,7 +136,11 @@ def build_training_dataset(repo: Repository, rows: list[SackmannRow]) -> tuple[l
         p2n = row.p2.replace("name:", "")
         feats["elo_p1"] = float(er.probability(p1n, p2n)) if p1n and p2n else 0.5
         feats["glicko_p1"] = float(gr.probability(p1n, p2n)) if p1n and p2n else 0.5
-        feats = {k: float(v) for k, v in feats.items() if isinstance(v, (int, float)) and math.isfinite(float(v))}
+        feats = {
+            k: float(v)
+            for k, v in feats.items()
+            if isinstance(v, (int, float)) and math.isfinite(float(v))
+        }
         feat_rows.append(feats)
         y.append(int(row.actual))
         er.update(p1n, p2n, score_a=float(row.actual))
@@ -158,7 +166,14 @@ def tomorrow_events(repo: Repository) -> list[CanonicalEvent]:
     return events
 
 
-def predict_tomorrow(repo: Repository, model: Any, backend: str, elo: dict[str, EloRating], glicko: dict[str, GlickoRating], feature_names: list[str]) -> list[dict[str, Any]]:
+def predict_tomorrow(
+    repo: Repository,
+    model: Any,
+    backend: str,
+    elo: dict[str, EloRating],
+    glicko: dict[str, GlickoRating],
+    feature_names: list[str],
+) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
     out = []
     for event in tomorrow_events(repo):
@@ -174,20 +189,26 @@ def predict_tomorrow(repo: Repository, model: Any, backend: str, elo: dict[str, 
             feats = {}
         feats["elo_p1"] = float(er.probability(p1, p2))
         feats["glicko_p1"] = float(gr.probability(p1, p2))
-        feats = {k: float(v) for k, v in feats.items() if isinstance(v, (int, float)) and math.isfinite(float(v))}
+        feats = {
+            k: float(v)
+            for k, v in feats.items()
+            if isinstance(v, (int, float)) and math.isfinite(float(v))
+        }
         try:
             p1p = float(predict_backend(model, _vector(feats, feature_names)))
         except Exception as e:
             out.append({"event_uid": event.event_uid, "error": str(e)})
             continue
-        out.append({
-            "event_uid": event.event_uid,
-            "start_at": str(getattr(event, "start_at", "")),
-            "p1": p1,
-            "p2": p2,
-            "p1_prob": p1p,
-            "p2_prob": 1.0 - p1p,
-        })
+        out.append(
+            {
+                "event_uid": event.event_uid,
+                "start_at": str(getattr(event, "start_at", "")),
+                "p1": p1,
+                "p2": p2,
+                "p1_prob": p1p,
+                "p2_prob": 1.0 - p1p,
+            }
+        )
     return out
 
 
@@ -219,7 +240,12 @@ def main() -> int:
 
     backends = [b for b in available_backends() if settings.enable_tabpfn_v2 or b != "tabpfn_v2"]
     jobs = max(1, min(int(args.jobs), len(backends))) if backends else 1
-    report: dict[str, Any] = {"training_rows": len(X), "backends": backends, "jobs": jobs, "predictions": {}}
+    report: dict[str, Any] = {
+        "training_rows": len(X),
+        "backends": backends,
+        "jobs": jobs,
+        "predictions": {},
+    }
 
     def _run_backend(backend: str):
         model = fit_backend(backend, X, y)
@@ -248,7 +274,11 @@ def main() -> int:
                     report["predictions"][backend] = {"error": str(e)}
                     logger.exception("backend %s failed", backend)
 
-    text = json.dumps(report, ensure_ascii=False, indent=2) if args.json else json.dumps(report, ensure_ascii=False, indent=2)
+    text = (
+        json.dumps(report, ensure_ascii=False, indent=2)
+        if args.json
+        else json.dumps(report, ensure_ascii=False, indent=2)
+    )
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
     print(text)

@@ -11,14 +11,21 @@ PAYLOAD = {
             "name": "Open Angers",
             "groupings": [
                 {
-                    "grouping": {"id": "2", "slug": "womens-singles", "displayName": "Women's Singles"},
+                    "grouping": {
+                        "id": "2",
+                        "slug": "womens-singles",
+                        "displayName": "Women's Singles",
+                    },
                     "competitions": [
                         {
                             "id": "186854",
                             "date": "2026-11-30T09:05Z",
                             "status": {"type": {"completed": True, "name": "STATUS_FINAL"}},
                             "notes": [
-                                {"text": "Elena Pridankina (RUS) bt Valentina Ryser (SUI) 6-2 6-0", "type": "event"}
+                                {
+                                    "text": "Elena Pridankina (RUS) bt Valentina Ryser (SUI) 6-2 6-0",
+                                    "type": "event",
+                                }
                             ],
                             "competitors": [
                                 {

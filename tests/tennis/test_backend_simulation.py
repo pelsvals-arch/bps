@@ -1,4 +1,3 @@
-
 from betdash.tennis.evaluation import simulation_markets_report
 from betdash.tennis.markets import ScoreAtom
 

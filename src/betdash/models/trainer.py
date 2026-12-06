@@ -537,7 +537,11 @@ class Trainer:
                 return {"type": "constant", "p": sum(y) / len(y), "features": feature_names}
             return None
         if isinstance(model, dict) and model.get("type") == "constant":
-            return {"type": "constant", "p": model.get("p", sum(y) / len(y)), "features": feature_names}
+            return {
+                "type": "constant",
+                "p": model.get("p", sum(y) / len(y)),
+                "features": feature_names,
+            }
         return {"type": "logreg", "model": model, "features": feature_names}
 
     @staticmethod
@@ -606,11 +610,14 @@ class Trainer:
                 n = len(pairs)
                 if n:
                     brier = sum((min(max(p, 1e-12), 1 - 1e-12) - a) ** 2 for p, a, _ in pairs) / n
-                    log_loss = -sum(
-                        (a * math.log(min(max(p, 1e-12), 1 - 1e-12)))
-                        + ((1 - a) * math.log(1 - min(max(p, 1e-12), 1 - 1e-12)))
-                        for p, a, _ in pairs
-                    ) / n
+                    log_loss = (
+                        -sum(
+                            (a * math.log(min(max(p, 1e-12), 1 - 1e-12)))
+                            + ((1 - a) * math.log(1 - min(max(p, 1e-12), 1 - 1e-12)))
+                            for p, a, _ in pairs
+                        )
+                        / n
+                    )
                 else:
                     brier = log_loss = math.nan
                 comparison[name] = {"n": n, "brier": brier, "log_loss": log_loss}
@@ -657,9 +664,7 @@ class Trainer:
             if preferred_backend:
                 candidates = [preferred_backend]
             else:
-                candidates = (
-                    ["tabpfn_v2"] if self.settings.enable_tabpfn_v2 else ["logreg"]
-                )
+                candidates = ["tabpfn_v2"] if self.settings.enable_tabpfn_v2 else ["logreg"]
             if "logreg" not in candidates:
                 candidates.append("logreg")
         else:
@@ -1230,7 +1235,9 @@ class Trainer:
             )
         else:
             label = str(model_type) if model_type else "model"
-            reasons.append(f"Оценка модели ({label}): {prob_pct:.1f}% P1 / {100 - prob_pct:.1f}% P2")
+            reasons.append(
+                f"Оценка модели ({label}): {prob_pct:.1f}% P1 / {100 - prob_pct:.1f}% P2"
+            )
 
         def _f(key: str) -> float | None:
             val = features.get(key)
@@ -1257,7 +1264,9 @@ class Trainer:
             label = f" {surface}" if surface else ""
             diff = surf_p1 - surf_p2
             fav = "P1" if diff >= 0 else "P2"
-            context.append(f"Surface Elo{label} {surf_p1:.0f} vs {surf_p2:.0f} ({fav} +{abs(diff):.0f})")
+            context.append(
+                f"Surface Elo{label} {surf_p1:.0f} vs {surf_p2:.0f} ({fav} +{abs(diff):.0f})"
+            )
 
         rank_p1 = _f("p1_rank")
         rank_p2 = _f("p2_rank")
@@ -1368,7 +1377,9 @@ class Trainer:
             p1_prob = self._predict_with_model(model, features)
             reason_model = model
             if model is None:
-                rt_elo = (float(features.get("elo_p1", 0.5)) + float(features.get("glicko_p1", 0.5))) / 2.0
+                rt_elo = (
+                    float(features.get("elo_p1", 0.5)) + float(features.get("glicko_p1", 0.5))
+                ) / 2.0
                 s1 = features.get("p1_elo_blend")
                 s2 = features.get("p2_elo_blend")
                 if s1 is None or s2 is None:

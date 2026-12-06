@@ -1,8 +1,6 @@
 import sys
 from pathlib import Path
 
-import pytest
-
 from betdash.analytics.calibration import apply_blend, fit_blend_alpha
 from betdash.config import Settings
 from betdash.db.repository import Repository
@@ -78,13 +76,9 @@ def test_blend_repository_lookup_is_indexed_by_event_uid():
 
 
 def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, monkeypatch):
-    try:
-        import tabpfn
-    except Exception:
-        for key in list(sys.modules):
-            if key == "torch" or key.startswith("torch."):
-                sys.modules.pop(key, None)
-        pytest.skip("tabpfn unavailable/broken in this environment")
+    import types
+
+    tabpfn = types.ModuleType("tabpfn")
 
     class FakeTabPFNModel:
         def fit(self, X, y):
@@ -98,7 +92,11 @@ def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, m
         def create_default_for_version(cls, *args, **kwargs):
             return FakeTabPFNModel()
 
-    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+    tabpfn.TabPFNClassifier = FakeTabPFNClassifier
+    constants = types.ModuleType("tabpfn.constants")
+    constants.ModelVersion = types.SimpleNamespace(V2="v2")
+    monkeypatch.setitem(sys.modules, "tabpfn", tabpfn)
+    monkeypatch.setitem(sys.modules, "tabpfn.constants", constants)
 
     trainer = Trainer(
         Repository(str(tmp_path / "oof.db")),

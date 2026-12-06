@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 
@@ -12,10 +11,6 @@ from betdash.adapters.winline import WinlineAdapter
 from betdash.config import Settings
 from betdash.normalize.models import RawOdd
 
-HAS_BETBOOM = importlib.util.find_spec("betdash.adapters.betboom") is not None
-if HAS_BETBOOM:
-    from betdash.adapters.betboom import BetBoomAdapter
-
 FIXTURES = {
     "pari": json.loads(
         (Path(__file__).parent / "fixtures/json_family_sample.json").read_text("utf-8")
@@ -23,16 +18,10 @@ FIXTURES = {
     "marathon": (Path(__file__).parent / "fixtures/marathon_ssr.html").read_text("utf-8"),
     "winline": (Path(__file__).parent / "fixtures/winline_frame.bin").read_bytes(),
 }
-if HAS_BETBOOM:
-    FIXTURES["betboom"] = json.loads(
-        (Path(__file__).parent / "fixtures/betboom_line.json").read_text("utf-8")
-    )
 
 
 def _adapter(name: str):
     settings = Settings()
-    if name == "betboom" and HAS_BETBOOM:
-        return BetBoomAdapter(settings)
     if name == "pari":
         return JsonFamilyAdapter("pari", settings)
     if name == "marathon":
@@ -42,7 +31,7 @@ def _adapter(name: str):
     raise AssertionError(name)
 
 
-ADAPTER_NAMES = ["pari", "marathon", "winline"] + (["betboom"] if HAS_BETBOOM else [])
+ADAPTER_NAMES = ["pari", "marathon", "winline"]
 
 
 @pytest.mark.parametrize("name", ADAPTER_NAMES)

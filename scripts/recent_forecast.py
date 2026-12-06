@@ -7,6 +7,7 @@ for it. It fetches completed current matches, builds features from the
 canonical events/results tables, trains every available backend, and maps
 bookmaker participants to the recent-player vocabulary before predicting.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -26,6 +27,13 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+from daily_forecast import (
+    _is_real_match_event,
+    _local_day_bounds,
+    _market_prediction,
+    _tomorrow_events,
+)
+
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.live import espn_results, tennis_explorer
@@ -34,7 +42,6 @@ from betdash.models.estimators import available_backends, fit_backend, predict_b
 from betdash.models.trainer import Trainer, _to_dt
 from betdash.normalize.name_resolver import SackmannNameResolver, resolve_event_ids
 from betdash.normalize.registry import normalize_name
-from daily_forecast import _is_real_match_event, _local_day_bounds, _market_prediction, _tomorrow_events
 
 
 def _numeric(features: dict[str, Any]) -> dict[str, float]:
@@ -240,10 +247,15 @@ def build_training_rows(
                     "actual": int(actual),
                 }
             )
-        games = _score_games(str(results_by_uid[str(event.event_uid)].get("score", "")), actual == 1)
+        games = _score_games(
+            str(results_by_uid[str(event.event_uid)].get("score", "")), actual == 1
+        )
         if games is None:
             games = (0, 0)
-        for player, won, gw, gl in ((p1, actual == 1, games[0], games[1]), (p2, actual == 0, games[1], games[0])):
+        for player, won, gw, gl in (
+            (p1, actual == 1, games[0], games[1]),
+            (p2, actual == 0, games[1], games[0]),
+        ):
             state = history.setdefault(player, {"recent": deque(maxlen=20), "last": None})
             state["recent"].append((start_at.date(), won, gw, gl))
             state["last"] = start_at.date()
@@ -258,7 +270,11 @@ def build_training_rows(
         er.update(p1, p2, score_a=float(actual))
         gr.update(p1, p2, score_a=float(actual))
         if index and index % 5000 == 0:
-            print(f"elo processed {index}/{len(candidates)}, rows={len(rows)}", file=sys.stderr, flush=True)
+            print(
+                f"elo processed {index}/{len(candidates)}, rows={len(rows)}",
+                file=sys.stderr,
+                flush=True,
+            )
     return rows, elo, glicko, history, h2h
 
 
@@ -319,8 +335,7 @@ def _evaluate_backends(
         try:
             model = fit_backend(backend, X_train, y_train)
             probs = [
-                min(max(float(predict_backend(model, vector)), 1e-9), 1 - 1e-9)
-                for vector in X_test
+                min(max(float(predict_backend(model, vector)), 1e-9), 1 - 1e-9) for vector in X_test
             ]
             correct = sum(1 for p, y in zip(probs, y_test) if (p >= 0.5) == bool(y))
             brier = sum((p - y) ** 2 for p, y in zip(probs, y_test)) / len(y_test)
@@ -374,10 +389,16 @@ def _predict_event(
     if resolved is None:
         out["mapping_error"] = "participants_not_matched_to_recent_results"
         for backend in models:
-            out["models"][backend] = {**market, "fallback": "market", "reason": out["mapping_error"]}
+            out["models"][backend] = {
+                **market,
+                "fallback": "market",
+                "reason": out["mapping_error"],
+            }
         return out
     p1, p2 = resolved.participant_ids
-    feats = _fast_features(p1, p2, history, h2h, elo, glicko, now, str(getattr(event, "league", "")))
+    feats = _fast_features(
+        p1, p2, history, h2h, elo, glicko, now, str(getattr(event, "league", ""))
+    )
     vector = _vector(_numeric(feats), feature_names)
     out["resolved_p1"] = p1
     out["resolved_p2"] = p2

@@ -1,7 +1,3 @@
-from importlib.util import find_spec
-
-import pytest
-
 from betdash.models.estimators import (
     available_backends,
     compare_backends,
@@ -38,9 +34,27 @@ def test_lightgbm_uses_conservative_small_data_params():
     assert model.get_params()["verbose"] == -1
 
 
-@pytest.mark.skipif(find_spec("xgboost") is None, reason="xgboost is not installed")
-def test_xgboost_disables_verbosity_without_unused_params():
-    model = fit_backend("xgboost", [[0.0], [1.0]], [0, 1])
+def test_xgboost_disables_verbosity_without_unused_params(monkeypatch):
+    from betdash.models import estimators
+
+    class FakeXGB:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def fit(self, X, y):
+            self.fitted = True
+            return self
+
+        def get_params(self):
+            return dict(self.kwargs)
+
+    monkeypatch.setattr(
+        estimators.importlib.util, "find_spec", lambda name: object() if name == "xgboost" else None
+    )
+    monkeypatch.setitem(
+        __import__("sys").modules, "xgboost", type("M", (), {"XGBClassifier": FakeXGB})
+    )
+    model = estimators.fit_backend("xgboost", [[0.0], [1.0]], [0, 1])
     params = model.get_params()
     assert params["verbosity"] == 0
     assert "suppress_warnings" not in params

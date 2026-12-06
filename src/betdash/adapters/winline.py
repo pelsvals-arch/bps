@@ -159,7 +159,7 @@ class WinlineAdapter:
                     # A clean run with no market frames is a degraded snapshot,
                     # not a broken connection: retrying would only send the init
                     # sequence twice without adding information.
-                    self._mark_failure()
+                    self._mark_empty()
                     return []
                 self._mark_success()
                 self.snapshot_generation += 1
@@ -201,6 +201,16 @@ class WinlineAdapter:
             last_success=self._health.last_success,
             error_count=self._health.error_count + 1,
             adapter_version=ADAPTER_VERSION,
+        )
+
+    def _mark_empty(self) -> None:
+        self._health = AdapterHealth(
+            bookmaker=self.bookmaker,
+            status="degraded",
+            last_success=self._health.last_success,
+            error_count=self._health.error_count,
+            adapter_version=ADAPTER_VERSION,
+            last_error="empty_snapshot",
         )
 
 

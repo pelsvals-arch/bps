@@ -1,4 +1,5 @@
 """Resolve bookmaker participant names to canonical player names."""
+
 from __future__ import annotations
 
 import re
@@ -12,20 +13,55 @@ from typing import Any
 from betdash.normalize.registry import normalize_name
 
 _CYR_TO_LAT = {
-    "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ё":"e","ж":"zh","з":"z","и":"i","й":"y",
-    "к":"k","л":"l","м":"m","н":"n","о":"o","п":"p","р":"r","с":"s","т":"t","у":"u","ф":"f",
-    "х":"kh","ц":"ts","ч":"ch","ш":"sh","щ":"shch","ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya",
-    "і":"i","ї":"yi","є":"ye","ґ":"g",
+    "а": "a",
+    "б": "b",
+    "в": "v",
+    "г": "g",
+    "д": "d",
+    "е": "e",
+    "ё": "e",
+    "ж": "zh",
+    "з": "z",
+    "и": "i",
+    "й": "y",
+    "к": "k",
+    "л": "l",
+    "м": "m",
+    "н": "n",
+    "о": "o",
+    "п": "p",
+    "р": "r",
+    "с": "s",
+    "т": "t",
+    "у": "u",
+    "ф": "f",
+    "х": "kh",
+    "ц": "ts",
+    "ч": "ch",
+    "ш": "sh",
+    "щ": "shch",
+    "ъ": "",
+    "ы": "y",
+    "ь": "",
+    "э": "e",
+    "ю": "yu",
+    "я": "ya",
+    "і": "i",
+    "ї": "yi",
+    "є": "ye",
+    "ґ": "g",
 }
 _LAT_TO_CYR = {
     # common reverse hints for matching; not used for generation, but for token normalization
 }
+
 
 def translit_cyrillic(text: str) -> str:
     out = []
     for ch in str(text).lower():
         out.append(_CYR_TO_LAT.get(ch, ch))
     return "".join(out)
+
 
 def _clean_name(value: str) -> str:
     text = str(value or "").strip()
@@ -34,29 +70,50 @@ def _clean_name(value: str) -> str:
             return text[len(pfx) :].strip()
     return text
 
+
 def _norm_forms(text: str) -> list[str]:
     t = normalize_name(text)
     t = translit_cyrillic(t)
     t = re.sub(r"[^a-z0-9 ]+", " ", t)
     forms = {t}
     base = t
-    for a,b in [("dzh","j"),("dzh","dj"),("kh","h"),("zh","j"),("ts","c"),("ch","c"),("sh","s"),("yo","io"),("yu","iu"),("ya","ia"),("ya","ja"),("ya","j"),("yu","ju"),("yo","jo"),("iy","i"),("yy","y"),("v","w"),("w","v")]:
-        forms.add(base.replace(a,b))
+    for a, b in [
+        ("dzh", "j"),
+        ("dzh", "dj"),
+        ("kh", "h"),
+        ("zh", "j"),
+        ("ts", "c"),
+        ("ch", "c"),
+        ("sh", "s"),
+        ("yo", "io"),
+        ("yu", "iu"),
+        ("ya", "ia"),
+        ("ya", "ja"),
+        ("ya", "j"),
+        ("yu", "ju"),
+        ("yo", "jo"),
+        ("iy", "i"),
+        ("yy", "y"),
+        ("v", "w"),
+        ("w", "v"),
+    ]:
+        forms.add(base.replace(a, b))
     # second pass
     f2 = set()
     for f in list(forms):
-        f2.add(f.replace("c","k").replace("z","s").replace("v","f"))
-        f2.add(f.replace("j","i").replace("y","i"))
-        f2.add(f.replace("dzh","dj").replace("kh","h").replace("ch","c"))
+        f2.add(f.replace("c", "k").replace("z", "s").replace("v", "f"))
+        f2.add(f.replace("j", "i").replace("y", "i"))
+        f2.add(f.replace("dzh", "dj").replace("kh", "h").replace("ch", "c"))
     forms |= f2
     out = []
     seen = set()
     for f in forms:
-        f = re.sub(r"\s+"," ",f).strip()
+        f = re.sub(r"\s+", " ", f).strip()
         if f and f not in seen:
             seen.add(f)
             out.append(f)
     return out
+
 
 def norm_tokens(text: str) -> list[str]:
     forms = _norm_forms(text)
@@ -64,8 +121,9 @@ def norm_tokens(text: str) -> list[str]:
     t = forms[0]
     return [p for p in t.split() if p]
 
+
 def _all_token_sets(text: str) -> list[set[str]]:
-    out=[]
+    out = []
     for f in _norm_forms(text):
         toks = [p for p in f.split() if p]
         if toks:
@@ -81,14 +139,16 @@ def _initial_compatible(a: str, b: str) -> bool:
     groups = ({"c", "k", "q"}, {"i", "j", "y"}, {"s", "z"}, {"v", "w"}, {"f", "p", "h"})
     return any(a[0] in group and b[0] in group for group in groups)
 
+
 def _surname_initial(toks: list[str]) -> tuple[str, str] | None:
     if len(toks) == 2:
-        a,b = toks
+        a, b = toks
         if len(b) == 1:
             return a, b
         if len(a) == 1:
             return b, a
     return None
+
 
 @dataclass(slots=True)
 class ResolvedPlayer:
@@ -96,11 +156,13 @@ class ResolvedPlayer:
     score: float
     method: str
 
+
 def _token_keys(tok: str) -> set[str]:
     keys = {tok, tok[:4], tok[:3]}
-    keys.add(tok.replace("z","s").replace("j","y").replace("c","k").replace("v","w"))
-    keys.add(tok.replace("dzh","dj").replace("kh","h"))
-    return {k for k in keys if len(k)>=3}
+    keys.add(tok.replace("z", "s").replace("j", "y").replace("c", "k").replace("v", "w"))
+    keys.add(tok.replace("dzh", "dj").replace("kh", "h"))
+    return {k for k in keys if len(k) >= 3}
+
 
 class SackmannNameResolver:
     def __init__(self, names: list[str]):
@@ -198,7 +260,7 @@ class SackmannNameResolver:
         name = str(raw_name or "")
         for pfx in ("name:", "unresolved:", "ambiguous:", "resolved:"):
             if name.startswith(pfx):
-                name = name[len(pfx):]
+                name = name[len(pfx) :]
         n = normalize_name(name)
         if not n:
             return None
@@ -263,11 +325,7 @@ class SackmannNameResolver:
                 matched_multi = sum(
                     1
                     for qt in multi_q
-                    if any(
-                        qt == ct
-                        or SequenceMatcher(None, qt, ct).ratio() >= 0.86
-                        for ct in cset
-                    )
+                    if any(qt == ct or SequenceMatcher(None, qt, ct).ratio() >= 0.86 for ct in cset)
                 )
                 if multi_q and matched_multi == 0:
                     continue
@@ -316,7 +374,9 @@ class SackmannNameResolver:
         return None
 
 
-def resolve_event_ids(event: Any, resolver: SackmannNameResolver, min_score: float = 0.72) -> Any | None:
+def resolve_event_ids(
+    event: Any, resolver: SackmannNameResolver, min_score: float = 0.72
+) -> Any | None:
     """Return a copy of ``event`` whose participant ids use canonical names.
 
     Returns None when either participant cannot be resolved, so callers never

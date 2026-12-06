@@ -54,6 +54,9 @@ def test_empty_adapter_marks_degraded_and_keeps_last_snapshot(tmp_path):
     assert collector.poll_once() == 0
     health = {h.bookmaker: h for h in collector.health()}
     assert health["pari"].status == "degraded"
+    assert health["pari"].last_error == "empty_snapshot"
+    # No-data polls should not inflate failure counters.
+    assert health["pari"].error_count == 0
     assert len(repo.last_snapshots("e1")) == 1
 
 
