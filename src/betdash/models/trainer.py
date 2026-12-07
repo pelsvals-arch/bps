@@ -10,6 +10,7 @@ import math
 import os
 import re
 import threading
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -1973,7 +1974,10 @@ class Trainer:
             deduped.append(row)
         processed_rows = deduped
 
+        phase_started = time.monotonic()
         oof_rows = self._walk_forward_oof_rows(processed_rows)
+        logger.info("trainer: walk-forward OOF took %.1fs", time.monotonic() - phase_started)
+        phase_started = time.monotonic()
         if self._stop_event.is_set():
             return self._stopped_run()
         wf = self._walk_forward_summary_from_oof_rows(oof_rows)
@@ -1986,6 +1990,8 @@ class Trainer:
             skip_comparison=not should_compare,
             preferred_backend=selected_backend,
         )
+        logger.info("trainer: model fit took %.1fs", time.monotonic() - phase_started)
+        phase_started = time.monotonic()
         if self._stop_event.is_set():
             return self._stopped_run()
         run = ModelRun(
@@ -2005,6 +2011,7 @@ class Trainer:
             alpha=float(metrics.get("blend_alpha") or 0.0),
             calibration_breaks=metrics.get("calibration_breakpoints"),
         )
+        logger.info("trainer: prediction generation took %.1fs", time.monotonic() - phase_started)
         if self._stop_event.is_set():
             return self._stopped_run()
         self.repo.save_predictions(preds)
