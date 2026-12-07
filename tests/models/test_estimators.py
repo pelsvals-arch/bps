@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+import betdash.models.estimators as estimators
 from betdash.models.estimators import (
     available_backends,
     compare_backends,
@@ -74,3 +77,44 @@ def test_compare_backends_reports_n_and_log_loss():
         assert "n" in report[name]
         assert "log_loss" in report[name]
         assert report[name]["n"] > 0
+
+
+def test_collect_backend_oof_passes_embargo_to_walk_forward(monkeypatch):
+    seen = []
+
+    def fake_windows(rows, window, embargo, row_time):
+        seen.append((window, embargo))
+        return iter(())
+
+    monkeypatch.setattr(estimators, "walk_forward_windows", fake_windows)
+
+    estimators.collect_backend_oof([], ["logreg"], window=5, embargo=timedelta(hours=4))
+
+    assert seen == [(5, timedelta(hours=4))]
+
+
+def test_collect_backend_oof_defaults_to_zero_embargo(monkeypatch):
+    seen = []
+
+    def fake_windows(rows, window, embargo, row_time):
+        seen.append(embargo)
+        return iter(())
+
+    monkeypatch.setattr(estimators, "walk_forward_windows", fake_windows)
+
+    estimators.collect_backend_oof([], ["logreg"])
+
+    assert seen == [timedelta(0)]
+
+
+def test_compare_backends_forwards_embargo(monkeypatch):
+    seen = []
+
+    def fake_oof(rows, names, window=5, embargo=timedelta(0)):
+        seen.append(embargo)
+        return {}
+
+    monkeypatch.setattr(estimators, "collect_backend_oof", fake_oof)
+
+    assert estimators.compare_backends([], ["logreg"], embargo=timedelta(hours=4)) == {}
+    assert seen == [timedelta(hours=4)]

@@ -16,7 +16,10 @@ FIXTURES = {
         (Path(__file__).parent / "fixtures/json_family_sample.json").read_text("utf-8")
     ),
     "marathon": (Path(__file__).parent / "fixtures/marathon_ssr.html").read_text("utf-8"),
-    "winline": (Path(__file__).parent / "fixtures/winline_frame.bin").read_bytes(),
+    "winline": [
+        (Path(__file__).parent / "fixtures/menu_tennis_491.bin.gz").read_bytes(),
+        (Path(__file__).parent / "fixtures/prematch_tennis_17341085.bin.gz").read_bytes(),
+    ],
 }
 
 
@@ -39,7 +42,7 @@ def test_adapter_parse_fixture_contract(name):
     adapter = _adapter(name)
     fixture = FIXTURES[name]
     if name == "winline":
-        rows = list(adapter.parse_frame(fixture))
+        rows = [row for frame in fixture for row in adapter.parse_frame(frame)]
     else:
         rows = list(adapter.parse_fixture(fixture))
     assert rows, f"{name} fixture should produce rows"

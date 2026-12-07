@@ -56,6 +56,11 @@ def _point_prob(p1_point: float, p2_point: float, server: int) -> float:
     return 1.0 - p2_point
 
 
+def server_after_games(first_server: int, games: int) -> int:
+    """Return the server after ``games`` completed games (they alternate)."""
+    return first_server if games % 2 == 0 else 3 - first_server
+
+
 def _simulate_game(
     rng: random.Random, p1_point: float, p2_point: float, server: int
 ) -> tuple[int, int]:
@@ -127,13 +132,16 @@ def markov_score_distribution(
     for _ in range(max(1, int(simulations))):
         p1_sets = p2_sets = 0
         sets: list[tuple[int, int]] = []
+        first_server = 1
         while p1_sets < wins_needed and p2_sets < wins_needed:
-            set_score = _simulate_set(rng, p1_point, p2_point, 1 + len(sets) % 2, tiebreak)
+            set_score = _simulate_set(rng, p1_point, p2_point, first_server, tiebreak)
             sets.append(set_score)
             if set_score[0] > set_score[1]:
                 p1_sets += 1
             else:
                 p2_sets += 1
+            # The first server of a set repeats after an even game count.
+            first_server = server_after_games(first_server, set_score[0] + set_score[1])
         atom: ScoreAtom = tuple(sets)
         counts[atom] = counts.get(atom, 0.0) + 1.0
     total = float(sum(counts.values()))

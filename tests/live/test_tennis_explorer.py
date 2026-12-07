@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from betdash.live.tennis_explorer import parse_matches_page
+from betdash.live.tennis_explorer import _set_games, parse_matches_page
 
 HTML = """
 <table class="result">
@@ -54,3 +54,38 @@ def test_parse_matches_page_uses_winner_row_even_when_second_row_won_more_sets()
     assert second.participant_a == "Andrade Da Silva L."
     assert second.participant_b == "Rodriguez Rodriguez J."
     assert second.score == "6-4 6-7 4-6"
+
+
+def test_set_games_keeps_two_digit_tiebreak_totals():
+    assert _set_games("10") == 10
+    assert _set_games("12") == 12
+    assert _set_games("1210") == 1210
+
+
+def test_set_games_collapses_only_plausible_game_scores():
+    assert _set_games("6") == 6
+    assert _set_games("65") == 6
+    assert _set_games("66") == 6
+    assert _set_games("76") == 7
+
+
+SUPER_TIEBREAK_HTML = """
+<table class="result">
+<tr id="r20" class="one">
+  <td class="first time">20:00</td>
+  <td class="t-name">Winner W.</td>
+  <td class="result">2</td><td class="score">6</td><td class="score">10</td>
+</tr>
+<tr id="r20b" class="one">
+  <td class="t-name">Loser L.</td>
+  <td class="result">0</td><td class="score">4</td><td class="score">8</td>
+</tr>
+</table>
+"""
+
+
+def test_parse_matches_page_keeps_super_tiebreak_scores():
+    rows = parse_matches_page(SUPER_TIEBREAK_HTML, day=date(2026, 12, 1), tour="atp")
+
+    assert len(rows) == 1
+    assert rows[0].score == "6-4 10-8"

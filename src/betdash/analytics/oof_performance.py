@@ -35,6 +35,11 @@ def _clean_rows(rows: Sequence[Row]) -> list[Row]:
             continue
         if not math.isfinite(model_p) or not math.isfinite(market_p) or actual not in (0, 1):
             continue
+        # A missing market prior used to be stored as 0.0. Scoring it as a real
+        # 0% market produces enormous market log loss and a fake model edge, so
+        # only genuine probabilities participate.
+        if not 0.0 < market_p < 1.0:
+            continue
         clean.append(row)
     return clean
 

@@ -63,7 +63,8 @@ class TrayController:
     status_poll_seconds: float = 5.0
     _icon: Any = None
     _dashboard_process: subprocess.Popen[str] | None = None
-    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    # Reentrant: _refresh_icon_locked() re-enters via dashboard_running()/_icon_title().
+    _lock: Any = field(default_factory=threading.RLock, repr=False)
     _stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     _monitor_thread: threading.Thread | None = None
     _on_status: Callable[[str], None] | None = None

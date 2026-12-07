@@ -117,7 +117,7 @@ def test_trainer_backend_comparison_includes_simulation(monkeypatch, tmp_path):
     ]
     rows = rows * 8  # 32 rows
 
-    def fake_oof(rows, names, window=5):
+    def fake_oof(rows, names, window=5, embargo=None):
         return {
             name: [(0.7 if r["actual"] == 1 else 0.3, r["actual"], r) for r in rows[:32]]
             for name in names

@@ -8,12 +8,80 @@ import pytest
 
 from betdash.config import Settings
 from betdash.db.repository import Repository, Snapshot
-from betdash.models.trainer import Trainer
+from betdash.models.trainer import MAX_PROCESSED_ROWS, Trainer
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
 START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
+
+
+def _add_future_event(
+    repo: Repository,
+    uid: str = "f1",
+    *,
+    p1: str = "p5",
+    p2: str = "p6",
+    start: datetime | None = None,
+    observed_at: datetime | None = None,
+    bookmakers: tuple[str, ...] = ("b1", "b2"),
+    with_handicap: bool = False,
+) -> datetime:
+    now = datetime.now(timezone.utc)
+    start = start or (now + timedelta(hours=5))
+    observed_at = observed_at or (now - timedelta(minutes=5))
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid=uid,
+            sport="tennis",
+            league="ATP",
+            participant_ids=(p1, p2),
+            start_at=start,
+            mapping_confidence=0.99,
+        )
+    )
+    snapshots = []
+    for index, bookmaker in enumerate(bookmakers):
+        snapshots.extend(
+            [
+                Snapshot(
+                    uid, bookmaker, "match_winner", "p1", 2.0 + index * 0.1, observed_at, "s", "v1"
+                ),
+                Snapshot(
+                    uid, bookmaker, "match_winner", "p2", 2.0 - index * 0.1, observed_at, "s", "v1"
+                ),
+            ]
+        )
+        if with_handicap:
+            # Adapters persist the p1-perspective line for both outcomes.
+            snapshots.extend(
+                [
+                    Snapshot(
+                        uid,
+                        bookmaker,
+                        "game_handicap",
+                        "p1",
+                        1.9,
+                        observed_at,
+                        "s",
+                        "v1",
+                        line=-2.5,
+                    ),
+                    Snapshot(
+                        uid,
+                        bookmaker,
+                        "game_handicap",
+                        "p2",
+                        1.9,
+                        observed_at,
+                        "s",
+                        "v1",
+                        line=-2.5,
+                    ),
+                ]
+            )
+    repo.save_snapshots(snapshots)
+    return start
 
 
 def _seed_repo(tmp_path) -> Repository:
@@ -387,7 +455,7 @@ def test_step_auto_reuses_backend_selected_by_comparison(tmp_path, monkeypatch):
     repo = _seed_repo(tmp_path)
     _add_result_event(repo, uid="e2", p1="p3", p2="p4", winner="p4")
 
-    def fake_oof(rows, names, window=5):
+    def fake_oof(rows, names, window=5, embargo=None):
         good = [(0.9, 1, {}), (0.1, 0, {})] * 15
         weak = [(0.5, 1, {}), (0.5, 0, {})] * 15
         return {"hist_gb": good, "logreg": weak}
@@ -636,3 +704,307 @@ def test_walk_forward_oof_works_with_tabpfn_v2_backend(tmp_path, monkeypatch):
     oof = t._walk_forward_oof(rows, window=2)
     assert len(oof) == 9
     assert all(0.0 <= p <= 1.0 for p, _ in oof)
+
+
+def test_noop_refresh_keeps_prediction_ids_when_snapshots_change(tmp_path):
+    repo = _seed_repo(tmp_path)
+    _add_future_event(repo, "f1")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t.step()
+    run_id = t.last_run_id
+    assert run_id is not None
+    first = {
+        (r["event_uid"], r["market"], r["outcome"]): r["prediction_id"]
+        for r in repo.predictions_for_run(run_id)
+    }
+    assert first
+
+    # A new snapshot triggers a refresh of f1, but its prediction ids must not move.
+    _add_future_event(repo, "f1", observed_at=datetime.now(timezone.utc))
+    t.step()
+
+    second = {
+        (r["event_uid"], r["market"], r["outcome"]): r["prediction_id"]
+        for r in repo.predictions_for_run(run_id)
+    }
+    assert second == first
+
+
+def test_noop_refresh_clears_predictions_for_started_events(tmp_path):
+    repo = _seed_repo(tmp_path)
+    now = datetime.now(timezone.utc)
+    _add_future_event(repo, "f1", start=now + timedelta(hours=5))
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t.step()
+    run_id = t.last_run_id
+    assert run_id is not None
+    assert repo.predictions_for_run(run_id)
+
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="f1",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("p5", "p6"),
+            start_at=now - timedelta(hours=1),
+            mapping_confidence=0.99,
+        )
+    )
+    t.step()
+
+    assert repo.predictions_for_run(run_id) == []
+
+
+def test_handicap_p2_keeps_p1_perspective_line(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1", with_handicap=True)
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    preds = t._generate_predictions("run-1", None, {}, {})
+
+    handicap = [p for p in preds if p["market"] == "game_handicap"]
+    assert {p["outcome"] for p in handicap} == {"p1", "p2"}
+    assert {p["line"] for p in handicap} == {-2.5}
+    assert all(p["odds_decimal"] == 1.9 for p in handicap)
+
+
+def test_snapshot_freshness_uses_wall_clock_not_time_to_start(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    _add_future_event(
+        repo,
+        "f1",
+        start=now + timedelta(hours=7),
+        observed_at=now - timedelta(minutes=5),
+        with_handicap=True,
+    )
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    preds = t._generate_predictions("run-1", None, {}, {})
+
+    handicap = [p for p in preds if p["market"] == "game_handicap"]
+    assert handicap
+    assert all(p["odds_decimal"] == 1.9 for p in handicap)
+    winner = [p for p in preds if p["market"] == "match_winner"]
+    assert winner
+    assert all(p["odds_decimal"] is not None for p in winner)
+
+
+def test_stop_shuts_scheduler_down_without_waiting(tmp_path):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    waits: list[bool] = []
+
+    class FakeScheduler:
+        def shutdown(self, wait: bool = True) -> None:
+            waits.append(wait)
+
+    t._scheduler = FakeScheduler()  # type: ignore[assignment]
+    t.stop()
+
+    assert waits == [False]
+    assert t._scheduler is None
+    assert t._stop_event.is_set()
+
+
+def test_step_exits_between_phases_when_stopped(tmp_path, monkeypatch):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    def stop_during_oof(rows, window=None):
+        t.stop()
+        return []
+
+    monkeypatch.setattr(t, "_walk_forward_oof_rows", stop_during_oof)
+    monkeypatch.setattr(
+        t,
+        "_fit_model",
+        lambda *args, **kwargs: pytest.fail("must not fit after stop"),
+    )
+
+    run = t.step()
+
+    assert run.run_id
+
+
+def test_checkpoint_compacts_processed_rows(tmp_path):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t._state["processed_rows"] = [
+        {
+            "event_uid": f"e{i}",
+            "event_start_at": (base + timedelta(days=i)).isoformat(),
+            "features": {"x": i},
+            "actual": i % 2,
+        }
+        for i in range(MAX_PROCESSED_ROWS + 5)
+    ]
+
+    t._atomic_write_checkpoint()
+
+    data = json.loads((tmp_path / "ckpt" / "trainer_checkpoint.json").read_text())
+    assert len(data["processed_rows"]) == MAX_PROCESSED_ROWS
+    assert data["processed_rows"][-1]["event_uid"] == f"e{MAX_PROCESSED_ROWS + 4}"
+
+
+def test_checkpoint_skips_unchanged_rewrite(tmp_path, monkeypatch):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t._atomic_write_checkpoint()
+    calls: list[object] = []
+    monkeypatch.setattr(
+        "betdash.models.trainer.os.replace", lambda *args, **kwargs: calls.append(args)
+    )
+
+    t._atomic_write_checkpoint()
+
+    assert calls == []
+
+
+def test_metrics_model_version_uses_current_run_id(tmp_path):
+    repo = _seed_repo(tmp_path)
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    run = t.step()
+
+    with repo._connect() as conn:
+        row = conn.execute(
+            "SELECT metrics_json FROM model_runs WHERE run_id=?", (run.run_id,)
+        ).fetchone()
+    metrics = json.loads(row["metrics_json"])
+    assert metrics["model_version"].endswith(run.run_id[:8])
+
+
+def test_walk_forward_oof_reuses_cached_prefix(tmp_path, monkeypatch):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = [
+        {
+            "event_uid": f"e{i}",
+            "event_start_at": (base + timedelta(days=i)).isoformat(),
+            "actual": i % 2,
+            "features": {"f": float(i % 2)},
+        }
+        for i in range(60)
+    ]
+    first = t._walk_forward_oof_rows(rows, window=5)
+
+    fits: list[int] = []
+    original = t._fit_fold_model
+
+    def counting_fit(train_rows):
+        fits.append(len(train_rows))
+        return original(train_rows)
+
+    monkeypatch.setattr(t, "_fit_fold_model", counting_fit)
+    rows.extend(
+        {
+            "event_uid": f"e{i}",
+            "event_start_at": (base + timedelta(days=i)).isoformat(),
+            "actual": i % 2,
+            "features": {"f": float(i % 2)},
+        }
+        for i in range(60, 70)
+    )
+    second = t._walk_forward_oof_rows(rows, window=5)
+
+    assert [p for p, _, _ in second[: len(first)]] == [p for p, _, _ in first]
+    # Only the partially cached tail window and the two new windows need fits.
+    assert len(fits) == 3
+    fresh = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "fresh")))
+    assert [p for p, _, _ in second] == [
+        p for p, _, _ in fresh._walk_forward_oof_rows(rows, window=5)
+    ]
+
+
+def test_step_processes_new_rows_in_bounded_batches(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    monkeypatch.setattr(trainer_module, "MAX_NEW_ROWS_PER_STEP", 2)
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    for i in range(5):
+        _add_result_event(repo, uid=f"e{i}", p1=f"p{i}a", p2=f"p{i}b")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    t.step()
+    assert len(t._state["processed_event_uids"]) == 2
+    assert t._state["backlog"] is True
+    t.step()
+    assert len(t._state["processed_event_uids"]) == 4
+    assert t._state["backlog"] is True
+    t.step()
+    assert len(t._state["processed_event_uids"]) == 5
+    assert t._state["backlog"] is False
+
+
+def test_fit_model_passes_trainer_embargo_to_backend_oof(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="auto"),
+    )
+    trainer.embargo = timedelta(hours=4)
+    seen: dict[str, object] = {}
+
+    def fake_oof(rows, names, window=5, embargo=None):
+        seen["embargo"] = embargo
+        return {}
+
+    monkeypatch.setattr(trainer_module, "collect_backend_oof", fake_oof)
+    monkeypatch.setattr(
+        trainer_module, "compare_backends_by_simulation", lambda *args, **kwargs: {}
+    )
+    rows = [
+        {"actual": 0, "features": {"f": 1.0}},
+        {"actual": 1, "features": {"f": 0.0}},
+    ]
+
+    trainer._fit_model(rows)
+
+    assert seen["embargo"] == timedelta(hours=4)
+
+
+def test_processed_rows_store_none_for_missing_market_prior(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    repo.upsert_canonical_event(CanonicalEvent("e1", "tennis", "ATP", ("p1", "p2"), START, 0.99))
+    repo.save_snapshots(
+        [
+            Snapshot("e1", "b1", "match_winner", "p1", 2.0, NOW, "s1", "v1"),
+            Snapshot("e1", "b1", "match_winner", "p2", 2.0, NOW, "s1", "v1"),
+        ]
+    )
+    repo.save_result(
+        "e1",
+        ResultRow(
+            participant_a="p1",
+            participant_b="p2",
+            date="2026-01-10",
+            score="2-0",
+            league="ATP",
+        ),
+    )
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    t.step()
+
+    row = next(r for r in t._state["processed_rows"] if r["event_uid"] == "e1")
+    assert row["market_coverage"] == 1
+    assert row["market_p1"] is None
+
+
+def test_restart_without_training_rows_skips_prediction_rewrite(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1")
+    first = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    first.step()
+    run_id = first.last_run_id
+    ids = [r["prediction_id"] for r in repo.predictions_for_run(run_id)]
+
+    restarted = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(
+        restarted,
+        "_generate_predictions",
+        lambda *args, **kwargs: pytest.fail("nothing changed; predictions must not be rebuilt"),
+    )
+    restarted.step()
+
+    assert restarted.last_run_id == run_id
+    assert [r["prediction_id"] for r in repo.predictions_for_run(run_id)] == ids

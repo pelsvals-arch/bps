@@ -48,6 +48,8 @@ class Collector:
         self.registry = registry
         self._scheduler: BackgroundScheduler | None = None
         self._lock = Lock()
+        self._adapter_locks: dict[int, Lock] = {}
+        self._adapter_locks_guard = Lock()
         self._error_counts: dict[str, int] = {}
         self._last_success: dict[str, datetime | None] = {}
         self._adapter_versions: dict[str, str] = {}
@@ -258,36 +260,57 @@ class Collector:
             )
         return saved
 
+    def _adapter_lock(self, adapter: Any) -> Lock:
+        """Return the per-adapter fetch lock shared across polls."""
+        key = id(adapter)
+        with self._adapter_locks_guard:
+            lock = self._adapter_locks.get(key)
+            if lock is None:
+                lock = Lock()
+                self._adapter_locks[key] = lock
+            return lock
+
     def _fetch_with_retry(self, adapter: Any) -> tuple[Any, str, list[RawOdd] | None, str | None]:
         """Fetch one adapter, retrying transient failures without double backoff."""
         bookmaker = self._bookmaker(adapter)
-        handles_own_retry = bool(getattr(adapter, "handles_own_retry", False))
-        attempts = 1 if handles_own_retry else 3
-        rows: list[RawOdd] | None = None
-        error: str | None = None
-        for attempt in range(1, attempts + 1):
-            try:
-                rows = list(adapter.fetch_snapshot() or [])
-                error = None
-            except Exception as exc:
-                rows = None
-                error = f"{type(exc).__name__}: {exc}"
-                logger.warning(
-                    "collector: adapter fetch failed for %s (attempt %d/%d)",
-                    bookmaker,
-                    attempt,
-                    attempts,
-                    exc_info=True,
-                )
-            if rows is None and error is None:
-                error = "retry_exhausted"
-            if rows or attempt == attempts:
-                break
-            error_count = self._error_counts.get(bookmaker, 0) or attempt
-            _sleep(min(5.0, reconnect_delay(error_count)))
-        return adapter, bookmaker, rows, error
+        lock = self._adapter_lock(adapter)
+        if not lock.acquire(blocking=False):
+            # An abandoned fetch from an earlier poll is still running; two
+            # threads mutating the same adapter state would corrupt it.
+            logger.warning("collector: fetch already running for %s; skipping", bookmaker)
+            return adapter, bookmaker, None, "fetch_in_progress"
+        try:
+            handles_own_retry = bool(getattr(adapter, "handles_own_retry", False))
+            attempts = 1 if handles_own_retry else 3
+            rows: list[RawOdd] | None = None
+            error: str | None = None
+            for attempt in range(1, attempts + 1):
+                try:
+                    rows = list(adapter.fetch_snapshot() or [])
+                    error = None
+                except Exception as exc:
+                    rows = None
+                    error = f"{type(exc).__name__}: {exc}"
+                    logger.warning(
+                        "collector: adapter fetch failed for %s (attempt %d/%d)",
+                        bookmaker,
+                        attempt,
+                        attempts,
+                        exc_info=True,
+                    )
+                if rows is None and error is None:
+                    error = "retry_exhausted"
+                if rows or attempt == attempts:
+                    break
+                error_count = self._error_counts.get(bookmaker, 0) or attempt
+                _sleep(min(5.0, reconnect_delay(error_count)))
+            return adapter, bookmaker, rows, error
+        finally:
+            lock.release()
 
-    def _fetch_all_adapters(self) -> list[tuple[Any, str, list[RawOdd] | None, str | None]]:
+    def _fetch_all_adapters(
+        self, timeout: float = 120.0
+    ) -> list[tuple[Any, str, list[RawOdd] | None, str | None]]:
         """Fetch all adapters concurrently, preserving submission order."""
         if not self.adapters:
             return []
@@ -297,7 +320,7 @@ class Collector:
             future_map = {
                 pool.submit(self._fetch_with_retry, adapter): adapter for adapter in self.adapters
             }
-            done, not_done = wait(future_map.keys(), timeout=120.0)
+            done, not_done = wait(future_map.keys(), timeout=timeout)
             results: list[tuple[Any, str, list[RawOdd] | None, str | None]] = []
             for future, adapter in future_map.items():
                 bookmaker = self._bookmaker(adapter)
@@ -585,25 +608,29 @@ class Collector:
             parse_errors=self._parse_errors.get(bookmaker),
         )
         # Support brief interface and existing repository.
-        upsert = getattr(self.repository, "adapter_health_upsert", None)
-        if callable(upsert):
-            upsert(health)
-            return
-        upsert = getattr(self.repository, "upsert_adapter_health", None)
-        if callable(upsert):
-            upsert(health)
-            return
-        # brief-named method form
-        if callable(getattr(self.repository, "adapter_health", None)):
-            try:
-                # Try brief signature: adapter_health(bookmaker, status, last_success, error_count, adapter_version)
-                self.repository.adapter_health(
-                    bookmaker, status, last_success, error_count, adapter_version
-                )  # type: ignore[misc]
+        try:
+            upsert = getattr(self.repository, "adapter_health_upsert", None)
+            if callable(upsert):
+                upsert(health)
                 return
-            except TypeError:
-                pass
-        self.repository.upsert_adapter_health(health)
+            upsert = getattr(self.repository, "upsert_adapter_health", None)
+            if callable(upsert):
+                upsert(health)
+                return
+            # brief-named method form
+            if callable(getattr(self.repository, "adapter_health", None)):
+                try:
+                    # Try brief signature: adapter_health(bookmaker, status, last_success, error_count, adapter_version)
+                    self.repository.adapter_health(
+                        bookmaker, status, last_success, error_count, adapter_version
+                    )  # type: ignore[misc]
+                    return
+                except TypeError:
+                    pass
+            self.repository.upsert_adapter_health(health)
+        except Exception:
+            # Health telemetry must never take the poll loop down.
+            logger.exception("collector: failed to persist adapter health for %s", bookmaker)
 
     def _bookmaker(self, adapter: Any) -> str:
         try:

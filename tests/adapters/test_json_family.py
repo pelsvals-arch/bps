@@ -313,6 +313,46 @@ def test_discovery_uses_configured_bookmaker_host(make_adapter):
     assert seen_hosts[0] == "custom.pari.test"
 
 
+def test_discovery_sends_browser_headers(make_adapter):
+    """Public sites answer anti-bot HTML to the default httpx User-Agent."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/urls.json":
+            seen.append(request.headers.get("user-agent", ""))
+            return httpx.Response(200, json=DISCOVERY)
+        return httpx.Response(200, json=FIXTURE)
+
+    adapter = make_adapter(handler=handler)
+    assert adapter.fetch_snapshot()
+    assert seen
+    assert seen[0].startswith("Mozilla/5.0")
+
+
+def test_non_json_discovery_degrades_with_reason(make_adapter):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, text="<html>anti-bot</html>", headers={"content-type": "text/html"}
+        )
+
+    adapter = make_adapter(handler=handler)
+    assert adapter.fetch_snapshot() == []
+    health = adapter.health()
+    assert health.status == "degraded"
+    assert health.error_count == 1
+    assert health.last_error is not None
+    assert "not JSON" in health.last_error
+
+
+def test_discovery_without_line_hosts_degrades(make_adapter):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[f"//{CLIENTSAPI_HOST}"])
+
+    adapter = make_adapter(handler=handler)
+    assert adapter.fetch_snapshot() == []
+    assert adapter.health().last_error == "no line host discovered"
+
+
 def test_health_starts_degraded_and_becomes_ok_after_success(make_adapter):
     adapter = make_adapter(handler=line_handler(2300))
     assert isinstance(adapter, Adapter)

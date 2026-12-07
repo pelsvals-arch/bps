@@ -43,7 +43,6 @@ def test_known_unused_test_imports_are_removed():
     root = Path(__file__).resolve().parents[1]
     checks = {
         "tests/adapters/test_json_family.py": {"SCOPE_MARKETS"},
-        "tests/adapters/test_winline.py": {"pytest"},
         "tests/results/test_resolve.py": {"timezone"},
         "tests/backtest/test_engine.py": {"timedelta"},
         "tests/models/test_baseline.py": {"Settings"},

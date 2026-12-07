@@ -201,10 +201,11 @@ def resolve_tennis_market(
     outcome: str,
     score: TennisScore,
     participant_side: str,
+    set_index: int | None = None,
 ) -> float:
     """Return 1/0/0.5 for win/loss/push of one market outcome on a score."""
     canonical = _canonical_score(score, participant_side)
-    settlement = _resolve_outcome(market, line, canonical, None)
+    settlement = _resolve_outcome(market, line, canonical, set_index)
     wanted = str(outcome or "").strip().casefold()
     if settlement == "push":
         return 0.5

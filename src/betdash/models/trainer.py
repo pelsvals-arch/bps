@@ -95,6 +95,16 @@ LINE_MARKETS = TENNIS_MARKETS - {"match_winner"}
 # impractical for large histories (especially with CatBoost).
 DEFAULT_TEST_WINDOW = 25
 BACKEND_COMPARISON_RUN_INTERVAL = 10
+# Keep the checkpoint bounded: only the most recent resolved events need
+# their full feature dicts for warm-start metrics. All processed event uids
+# are still remembered separately so nothing is trained twice.
+MAX_PROCESSED_ROWS = 2000
+# Bound one step's work when a large backlog of results arrives; the rest is
+# picked up on the next poll because processed uids are persisted.
+MAX_NEW_ROWS_PER_STEP = 200
+# In-process cache of score distributions; they only depend on the event, the
+# model probability and the run, not on the latest odds.
+MAX_SCORE_CACHE_ENTRIES = 128
 
 
 def build_score_distribution_rows(
@@ -202,6 +212,9 @@ class Trainer:
         self.checkpoint_path = self.checkpoint_dir / "trainer_checkpoint.json"
         self._lock = threading.Lock()
         self._scheduler: BackgroundScheduler | None = None
+        self._stop_event = threading.Event()
+        self._checkpoint_digest: str | None = None
+        self._score_cache: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
         self._elo: dict[str, EloRating] = {}
         self._glicko: dict[str, GlickoRating] = {}
         self._model: Any | None = None
@@ -221,6 +234,17 @@ class Trainer:
     def last_run_id(self) -> str | None:
         value = self._state.get("last_run_id")
         return str(value) if value else None
+
+    def _stopped_run(self) -> ModelRun:
+        """Return the current run without committing any partial step work."""
+        return ModelRun(
+            run_id=self.last_run_id or str(uuid4()),
+            features_version=str(self._state.get("features_version") or FEATURES_VERSION),
+            created_at=str(
+                self._state.get("last_run_created_at")
+                or datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            ),
+        )
 
     def _load_checkpoint(self) -> None:
         if not self.checkpoint_path.exists():
@@ -252,6 +276,7 @@ class Trainer:
         self._state.setdefault("processed_count", 0)
         self._state.setdefault("processed_rows", [])
         self._state["features_version"] = FEATURES_VERSION
+        self._trim_processed_rows()
 
         try:
             self._restore_ratings()
@@ -259,6 +284,21 @@ class Trainer:
             logger.exception("Failed to restore ratings from checkpoint; resetting ratings")
             self._elo = {}
             self._glicko = {}
+
+    def _trim_processed_rows(self) -> None:
+        """Keep only the newest training rows; processed uids remain complete."""
+        rows = self._state.get("processed_rows")
+        if not isinstance(rows, list) or len(rows) <= MAX_PROCESSED_ROWS:
+            return
+        ordered = sorted(
+            rows,
+            key=lambda row: (
+                _to_dt(row.get("event_start_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                str(row.get("event_uid") or ""),
+            ),
+        )
+        self._state["processed_rows"] = ordered[-MAX_PROCESSED_ROWS:]
+        self._state["processed_count"] = len(self._state["processed_rows"])
 
     def _restore_ratings(self) -> None:
         elo_state = self._state.get("elo") or {}
@@ -308,14 +348,19 @@ class Trainer:
         )
 
     def _atomic_write_checkpoint(self) -> None:
+        self._trim_processed_rows()
         self._serialize_ratings()
         payload = json.dumps(self._state, ensure_ascii=False, sort_keys=True)
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        if digest == self._checkpoint_digest and self.checkpoint_path.exists():
+            return
         tmp_path = self.checkpoint_path.with_name(self.checkpoint_path.name + ".tmp")
         with tmp_path.open("w", encoding="utf-8") as f:
             f.write(payload)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, self.checkpoint_path)
+        self._checkpoint_digest = digest
 
     def _watermarks(self) -> tuple[int, int]:
         with self.repo.connection() as conn:
@@ -394,7 +439,7 @@ class Trainer:
     @staticmethod
     def _market_p1_from_snapshots(
         snapshots: list[Snapshot], start_at: datetime
-    ) -> tuple[float, int]:
+    ) -> tuple[float | None, int]:
         """De-vigged p1 prior from fresh, non-live, single-book pairs.
 
         Coverage is the number of qualifying bookmakers. Below two books the
@@ -412,7 +457,7 @@ class Trainer:
             fresh.append(snap)
         prob, coverage = consensus_prob(fresh, "p1")
         if coverage < 2:
-            return 0.0, coverage
+            return None, coverage
         return min(max(float(prob), 1e-6), 1 - 1e-6), coverage
 
     def _collect_new_rows(
@@ -420,6 +465,7 @@ class Trainer:
         elo: dict[str, EloRating],
         glicko: dict[str, GlickoRating],
         processed_uids: set[str],
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         events = self.repo.events_for_resolution()
         results_dict = {str(row["event_uid"]): row for row in self.repo.results()}
@@ -513,6 +559,8 @@ class Trainer:
                 weight = _welo_weight(score_margin(str(result.get("score") or "")))
                 er.update(p1, p2, float(actual), weight=weight)
                 gr.update(p1, p2, float(actual))
+            if limit is not None and len(new_rows) >= limit:
+                break
         return new_rows
 
     def _fit_fold_model(self, rows: list[dict[str, Any]]) -> Any:
@@ -605,7 +653,7 @@ class Trainer:
                 for name in available_backends()
                 if self.settings.enable_tabpfn_v2 or name != "tabpfn_v2"
             ]
-            oof_by_backend = collect_backend_oof(rows, names, window=5)
+            oof_by_backend = collect_backend_oof(rows, names, window=5, embargo=self.embargo)
             for name, pairs in oof_by_backend.items():
                 n = len(pairs)
                 if n:
@@ -885,7 +933,13 @@ class Trainer:
     def _walk_forward_oof_rows(
         self, rows: list[dict[str, Any]], window: int | None = None
     ) -> list[tuple[float, int, dict[str, Any]]]:
-        """Return out-of-fold (probability, actual, source row) triples. Each fold fits a fresh backend model; cached fitted backend objects are not persisted."""
+        """Return out-of-fold (probability, actual, source row) triples.
+
+        Each fold fits a fresh backend model. Because folds are prefixes of the
+        chronologically sorted rows, predictions for an unchanged prefix stay
+        valid when new rows are appended; they are cached in the checkpoint so
+        a step only fits the folds that actually contain new rows.
+        """
         test_window = int(window or DEFAULT_TEST_WINDOW)
 
         def _row_time(r: dict[str, Any]) -> tuple[datetime, str]:
@@ -898,18 +952,60 @@ class Trainer:
         )
         if test_window < 1 or not rows:
             return []
+
+        uids = [str(r.get("event_uid") or "") for r in rows]
+        cached_uids = self._state.get("oof_cache_uids")
+        cached_probs = self._state.get("oof_cache_probs")
+        cached_prob_values: list[Any] = []
+        prefix = 0
+        if (
+            self._state.get("oof_cache_window") == test_window
+            and isinstance(cached_uids, list)
+            and isinstance(cached_probs, list)
+        ):
+            cached_prob_values = cached_probs
+            for expected, cached in zip(uids, cached_uids):
+                if expected != str(cached):
+                    break
+                prefix += 1
+        cache: list[float | None] = [None] * prefix
+        for index in range(prefix):
+            value = cached_prob_values[index] if index < len(cached_prob_values) else None
+            if isinstance(value, (int, float)):
+                cache[index] = float(value)
+
+        positions = {id(row): index for index, row in enumerate(rows)}
         out: list[tuple[float, int, dict[str, Any]]] = []
-        windows = walk_forward_windows(
+        for train_rows, test_rows in walk_forward_windows(
             rows,
             test_window,
             self.embargo,
             lambda row: _row_time(row)[0],
-        )
-        for train_rows, test_rows in windows:
-            model = self._fit_fold_model(train_rows)
-            for row in test_rows:
-                p = self._predict_with_model(model, row.get("features") or {})
-                out.append((min(max(float(p), 1e-6), 1.0 - 1e-6), int(row["actual"]), row))
+        ):
+            offset = positions[id(test_rows[0])]
+            model: Any = None
+            fitted = False
+            for step_index, row in enumerate(test_rows):
+                index = offset + step_index
+                cached_p = cache[index] if index < len(cache) else None
+                if cached_p is not None:
+                    p = cached_p
+                else:
+                    if not fitted:
+                        model = self._fit_fold_model(train_rows)
+                        fitted = True
+                    p = self._predict_with_model(model, row.get("features") or {})
+                    p = min(max(float(p), 1e-6), 1.0 - 1e-6)
+                    while len(cache) <= index:
+                        cache.append(None)
+                    cache[index] = p
+                out.append((p, int(row["actual"]), row))
+
+        self._state["oof_cache_window"] = test_window
+        self._state["oof_cache_uids"] = uids[: len(cache)]
+        self._state["oof_cache_probs"] = [
+            cache[index] if index < len(cache) else None for index in range(len(cache))
+        ]
         return out
 
     def _walk_forward_oof(
@@ -966,6 +1062,7 @@ class Trainer:
         new_rows: list[dict[str, Any]],
         wf: dict[str, Any],
         oof_rows: list[tuple[float, int, dict[str, Any]]] | None = None,
+        run_id: str | None = None,
     ) -> dict[str, Any]:
         from math import log
 
@@ -1057,7 +1154,7 @@ class Trainer:
             )
         data_version = hashlib.sha256(repr(sorted(version_keys)).encode("utf-8")).hexdigest()[:12]
         model_backend = str(self._state.get("model_backend") or "logreg")
-        run_prefix = str(getattr(self, "last_run_id", None) or "run")[:8]
+        run_prefix = str(run_id or self.last_run_id or "run")[:8]
         model_version = f"{FEATURES_VERSION}:{model_backend}:{run_prefix}"
         perf = oof_performance_report(perf_rows, data_version, model_version)
         holdout = calibration_holdout_metrics(perf_rows)
@@ -1323,6 +1420,19 @@ class Trainer:
         reasons.append("Исследовательский прогноз, не рекомендация ставки.")
         return reasons
 
+    @staticmethod
+    def _prediction_id(
+        run_id: str,
+        event_uid: str,
+        market: str,
+        line: float | None,
+        outcome: str,
+    ) -> str:
+        """Stable id so a refresh cannot orphan bets/outcomes pointing at a row."""
+        line_key = "" if line is None else f"{float(line):g}"
+        key = "|".join((run_id, event_uid, market, line_key, outcome))
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+
     def _generate_predictions(
         self,
         run_id: str,
@@ -1332,6 +1442,7 @@ class Trainer:
         alpha: float = 0.0,
         calibration_breaks: Sequence[tuple[float, float, float]] | None = None,
         now: datetime | None = None,
+        event_uids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         events = self.repo.events_for_resolution()
         all_results = list(self.repo.results())
@@ -1340,6 +1451,11 @@ class Trainer:
         preds: list[dict[str, Any]] = []
         score_rows: list[dict[str, Any]] = []
         for event in events:
+            if event_uids is not None and event.event_uid not in event_uids:
+                continue
+            if self._stop_event.is_set():
+                logger.info("trainer: stop requested; generated %d predictions so far", len(preds))
+                break
             if event.event_uid in results:
                 continue
             if len(event.participant_ids) < 2:
@@ -1408,11 +1524,26 @@ class Trainer:
                 p1_prob = float(predict_isotonic(list(calibration_breaks), [p1_prob])[0])
                 p1_prob = min(max(p1_prob, 1e-6), 1 - 1e-6)
             event_score_rows: list[dict[str, Any]] = []
+            score_key = (
+                event.event_uid,
+                str(event.start_at),
+                round(float(p1_prob), 12),
+                run_id,
+                round(float(self._state.get("blend_weight") or 0.5), 12),
+                now.date().isoformat(),
+            )
+            cached_score_rows = self._score_cache.get(score_key)
             try:
-                event_score_rows = self._score_distribution_rows(
-                    event, p1_prob, run_id, now, cached_results=all_results
-                )
-                score_rows.extend(event_score_rows)
+                if cached_score_rows is not None:
+                    event_score_rows = [dict(row) for row in cached_score_rows]
+                else:
+                    event_score_rows = self._score_distribution_rows(
+                        event, p1_prob, run_id, now, cached_results=all_results
+                    )
+                    if len(self._score_cache) >= MAX_SCORE_CACHE_ENTRIES:
+                        self._score_cache.clear()
+                    self._score_cache[score_key] = [dict(row) for row in event_score_rows]
+                    score_rows.extend(event_score_rows)
             except Exception:
                 logger.exception(
                     "score distribution failed for event %s; keeping legacy predictions",
@@ -1434,7 +1565,7 @@ class Trainer:
                 if not bool(getattr(s, "is_live", False))
                 and (dt := _to_dt(getattr(s, "observed_at", None))) is not None
                 and dt < start_at
-                and (start_at - dt).total_seconds() <= MARKET_PRIOR_MAX_AGE_HOURS * 3600
+                and (now - dt).total_seconds() <= MARKET_PRIOR_MAX_AGE_HOURS * 3600
             ]
             decision_at = max(
                 (dt for s in snaps if (dt := _to_dt(getattr(s, "observed_at", None))) is not None),
@@ -1460,12 +1591,11 @@ class Trainer:
                 market = canonical_tennis_market(snap.market)
                 raw_line = getattr(snap, "line", None)
                 snap_line = float(raw_line) if raw_line is not None else None
-                handicap = market in {"game_handicap", "set_handicap", "set_game_handicap"}
-                if handicap and snap_line is not None:
-                    p1_line = snap_line if snap.outcome == "p1" else -snap_line
-                else:
-                    p1_line = snap_line
-                grouped.setdefault((market, p1_line), []).append((snap, snap_line))
+                # Adapters persist the p1-perspective line on both sides (e.g.
+                # p1=-2.5 and p2=-2.5), which is also what consensus and the
+                # dashboard expect. Negating p2 here split one book's pair into
+                # two one-sided markets.
+                grouped.setdefault((market, snap_line), []).append((snap, snap_line))
             by_market: dict[tuple[str, float | None], dict[str, tuple[float, str | None]]] = {}
             market_snaps_by_key: dict[tuple[str, float | None], list[Any]] = {}
             for (market, line), entries in grouped.items():
@@ -1523,6 +1653,9 @@ class Trainer:
                         )
                     preds.append(
                         {
+                            "prediction_id": self._prediction_id(
+                                run_id, event.event_uid, market, line, outcome
+                            ),
                             "model_run_id": run_id,
                             "event_uid": event.event_uid,
                             "market": market,
@@ -1577,11 +1710,16 @@ class Trainer:
         return kept
 
     def step(self) -> ModelRun:
+        if self._stop_event.is_set():
+            return self._stopped_run()
         snap_id, result_id = self._watermarks()
 
         with self._lock:
             state_snapshot = {
                 "processed_rows": [dict(r) for r in (self._state.get("processed_rows") or [])],
+                "processed_event_uids": [
+                    str(uid) for uid in (self._state.get("processed_event_uids") or [])
+                ],
                 "elo": copy.deepcopy(self._elo),
                 "glicko": copy.deepcopy(self._glicko),
                 "last_run_id": self.last_run_id,
@@ -1592,10 +1730,14 @@ class Trainer:
                 "runs": self._state.get("runs", 0),
                 "predictions_count": self._state.get("predictions_count", 0),
                 "model_backend": self._state.get("model_backend"),
+                "last_snapshot_id": int(self._state.get("last_snapshot_id") or 0),
+                "last_result_id": int(self._state.get("last_result_id") or 0),
+                "backlog": bool(self._state.get("backlog")),
             }
 
         processed_rows = state_snapshot["processed_rows"]
         processed_uids = {str(r.get("event_uid")) for r in processed_rows}
+        processed_uids.update(state_snapshot["processed_event_uids"])
         elo_next = state_snapshot["elo"]
         glicko_next = state_snapshot["glicko"]
 
@@ -1603,8 +1745,14 @@ class Trainer:
             (dt for r in processed_rows if (dt := _to_dt(r.get("event_start_at"))) is not None),
             default=None,
         )
+        watermarks_unchanged = (
+            state_snapshot["last_run_id"] is not None
+            and not state_snapshot["backlog"]
+            and snap_id == state_snapshot["last_snapshot_id"]
+            and result_id == state_snapshot["last_result_id"]
+        )
         rebuild_all = False
-        if max_processed_start is not None:
+        if not watermarks_unchanged and max_processed_start is not None:
             results_by_uid = {str(r.get("event_uid")): r for r in self.repo.results()}
             for event in self.repo.events_for_resolution():
                 uid = str(event.event_uid)
@@ -1623,11 +1771,28 @@ class Trainer:
             processed_uids = set()
             elo_next = {}
             glicko_next = {}
+            for cache_key in ("oof_cache_uids", "oof_cache_probs", "oof_cache_window"):
+                self._state.pop(cache_key, None)
 
-        new_rows = self._collect_new_rows(elo_next, glicko_next, processed_uids)
+        if watermarks_unchanged:
+            # No new snapshots or results: skip the full event/result scan and
+            # let the no-op branch below only prune stale predictions.
+            new_rows = []
+        else:
+            new_rows = self._collect_new_rows(
+                elo_next, glicko_next, processed_uids, limit=MAX_NEW_ROWS_PER_STEP
+            )
+        batch_full = len(new_rows) >= MAX_NEW_ROWS_PER_STEP
+        if self._stop_event.is_set():
+            return self._stopped_run()
 
         if not new_rows:
-            model_next = self._model if self._model is not None else self._fit_model(processed_rows)
+            model_loaded = self._model is not None
+            model_next = self._model if model_loaded else self._fit_model(processed_rows)
+            # Without any training rows the fallback model is deterministic, so
+            # existing predictions stay valid across restarts even though the
+            # fitted model object itself is not persisted.
+            incremental_refresh = model_loaded or not processed_rows
             if state_snapshot["last_run_id"] is None:
                 run = ModelRun(
                     run_id=str(uuid4()),
@@ -1640,6 +1805,7 @@ class Trainer:
                     [],
                     self._walk_forward_summary_from_oof_rows(oof_rows),
                     oof_rows=oof_rows,
+                    run_id=run.run_id,
                 )
                 metrics["no_op"] = True
                 self._write_model_run(run, metrics=metrics)
@@ -1651,6 +1817,8 @@ class Trainer:
                     alpha=float(metrics.get("blend_alpha") or 0.0),
                     calibration_breaks=metrics.get("calibration_breakpoints"),
                 )
+                if self._stop_event.is_set():
+                    return self._stopped_run()
                 self.repo.save_predictions(preds)
                 feedback = self._settled_prediction_feedback()
                 if feedback:
@@ -1669,19 +1837,82 @@ class Trainer:
                     self._state["predictions_count"] = len(preds)
                     self._state["last_snapshot_id"] = snap_id
                     self._state["last_result_id"] = result_id
+                    self._state["backlog"] = batch_full
                     self._atomic_write_checkpoint()
                 return run
 
+            last_run_id = str(state_snapshot["last_run_id"])
             try:
+                now = datetime.now(timezone.utc)
+                changed_uids: set[str] | None = None
+                if incremental_refresh and state_snapshot["last_snapshot_id"] > 0:
+                    changed_uids = self.repo.event_uids_with_snapshots_after(
+                        state_snapshot["last_snapshot_id"]
+                    )
+                existing = self.repo.predictions_for_run(last_run_id)
+                keep: list[dict[str, Any]] = []
+                if changed_uids is not None:
+                    resolved_uids = {str(row["event_uid"]) for row in self.repo.results()}
+                    current_starts = {
+                        str(event.event_uid): _to_dt(event.start_at)
+                        for event in self.repo.events_for_resolution()
+                    }
+                    for row in existing:
+                        start = _to_dt(row.get("event_start_at"))
+                        if start is not None and start < now:
+                            continue
+                        uid = str(row.get("event_uid"))
+                        current_start = current_starts.get(uid)
+                        if current_start is None or (
+                            start is not None and abs((current_start - start).total_seconds()) > 1.0
+                        ):
+                            # Event moved/disappeared since this prediction row
+                            # was written; regenerate it instead of keeping it.
+                            changed_uids.add(uid)
+                        if uid in changed_uids or uid in resolved_uids:
+                            continue
+                        keep.append(row)
+                    if not changed_uids and len(keep) == len(existing):
+                        if (
+                            snap_id != state_snapshot["last_snapshot_id"]
+                            or result_id != state_snapshot["last_result_id"]
+                            or state_snapshot["backlog"]
+                        ):
+                            # A backlog was fully drained without changing the
+                            # predictions; persist that once so the next step
+                            # can take the cheap path again.
+                            with self._lock:
+                                self._state["last_snapshot_id"] = snap_id
+                                self._state["last_result_id"] = result_id
+                                self._state["backlog"] = False
+                                self._atomic_write_checkpoint()
+                        # Nothing changed in the database and no prediction has
+                        # gone stale: rewriting the run would only churn ids.
+                        return ModelRun(
+                            run_id=last_run_id,
+                            features_version=str(state_snapshot["features_version"]),
+                            created_at=str(
+                                state_snapshot.get("last_run_created_at")
+                                or now.isoformat(timespec="microseconds")
+                            ),
+                        )
                 preds = self._generate_predictions(
-                    str(state_snapshot["last_run_id"]),
+                    last_run_id,
                     model_next,
                     elo_next,
                     glicko_next,
                     alpha=float(state_snapshot.get("blend_alpha") or 0.0),
                     calibration_breaks=state_snapshot.get("calibration_breakpoints"),
+                    now=now,
+                    event_uids=changed_uids,
                 )
-                self.repo.save_predictions(preds)
+                if changed_uids is not None:
+                    preds = keep + preds
+                if self._stop_event.is_set():
+                    return self._stopped_run()
+                # Always replace, even with an empty set, so predictions for
+                # started/resolved events cannot survive a refresh.
+                self.repo.replace_predictions(last_run_id, preds)
                 with self._lock:
                     # Persist ratings picked up during prediction generation
                     # (e.g. new sports/players), otherwise they would be lost.
@@ -1691,11 +1922,12 @@ class Trainer:
                     self._state["predictions_count"] = len(preds)
                     self._state["last_snapshot_id"] = snap_id
                     self._state["last_result_id"] = result_id
+                    self._state["backlog"] = False
                     self._atomic_write_checkpoint()
             except Exception:
                 logger.exception("No-op prediction refresh failed")
             return ModelRun(
-                run_id=str(state_snapshot["last_run_id"]),
+                run_id=last_run_id,
                 features_version=str(state_snapshot["features_version"]),
                 created_at=str(
                     state_snapshot.get("last_run_created_at")
@@ -1706,6 +1938,10 @@ class Trainer:
         for row in new_rows:
             observed_iso = _to_dt(row["observed_at"])
             start_iso = _to_dt(row["event_start_at"])
+            market_coverage = int(row.get("market_coverage") or 0)
+            market_p1 = row.get("market_p1")
+            if market_coverage < 2 or not market_p1:
+                market_p1 = None
             processed_rows.append(
                 {
                     "event_uid": row["event_uid"],
@@ -1716,8 +1952,8 @@ class Trainer:
                     "actual": int(row["actual"]),
                     "p1": row["p1"],
                     "p2": row["p2"],
-                    "market_p1": row.get("market_p1", 0.0),
-                    "market_coverage": int(row.get("market_coverage") or 0),
+                    "market_p1": market_p1,
+                    "market_coverage": market_coverage,
                     "offered_odds": row.get("offered_odds"),
                 }
             )
@@ -1733,6 +1969,8 @@ class Trainer:
         processed_rows = deduped
 
         oof_rows = self._walk_forward_oof_rows(processed_rows)
+        if self._stop_event.is_set():
+            return self._stopped_run()
         wf = self._walk_forward_summary_from_oof_rows(oof_rows)
         selected_backend = str(state_snapshot.get("model_backend") or "") or None
         should_compare = self._should_compare_backends(
@@ -1743,12 +1981,16 @@ class Trainer:
             skip_comparison=not should_compare,
             preferred_backend=selected_backend,
         )
+        if self._stop_event.is_set():
+            return self._stopped_run()
         run = ModelRun(
             run_id=str(uuid4()),
             features_version=FEATURES_VERSION,
             created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
         )
-        metrics = self._build_metrics(processed_rows, new_rows, wf, oof_rows=oof_rows)
+        metrics = self._build_metrics(
+            processed_rows, new_rows, wf, oof_rows=oof_rows, run_id=run.run_id
+        )
         self._write_model_run(run, metrics=metrics)
         preds = self._generate_predictions(
             run.run_id,
@@ -1758,6 +2000,8 @@ class Trainer:
             alpha=float(metrics.get("blend_alpha") or 0.0),
             calibration_breaks=metrics.get("calibration_breakpoints"),
         )
+        if self._stop_event.is_set():
+            return self._stopped_run()
         self.repo.save_predictions(preds)
         feedback = self._settled_prediction_feedback()
         if feedback:
@@ -1775,8 +2019,11 @@ class Trainer:
             self._state["calibration_breakpoints"] = metrics.get("calibration_breakpoints")
             self._state["last_snapshot_id"] = snap_id
             self._state["last_result_id"] = result_id
+            self._state["backlog"] = batch_full
             self._state["runs"] = int(state_snapshot["runs"]) + 1
-            self._state["processed_event_uids"] = [str(r.get("event_uid")) for r in processed_rows]
+            known_uids = set(processed_uids)
+            known_uids.update(str(r.get("event_uid")) for r in processed_rows)
+            self._state["processed_event_uids"] = sorted(known_uids)
             self._state["processed_rows"] = processed_rows
             self._state["processed_count"] = len(processed_rows)
             self._state["predictions_count"] = len(preds)
@@ -1787,6 +2034,7 @@ class Trainer:
     def start(self) -> None:
         if self._scheduler is not None:
             return
+        self._stop_event.clear()
         scheduler = BackgroundScheduler()
         interval = max(int(getattr(self.settings, "poll_seconds", 90)), 1)
         scheduler.add_job(
@@ -1801,8 +2049,9 @@ class Trainer:
         self._scheduler = scheduler
 
     def stop(self) -> None:
+        """Ask a running step to stop and shut the scheduler down without waiting."""
+        self._stop_event.set()
         scheduler = self._scheduler
-        if scheduler is None:
-            return
-        scheduler.shutdown(wait=True)
         self._scheduler = None
+        if scheduler is not None:
+            scheduler.shutdown(wait=False)

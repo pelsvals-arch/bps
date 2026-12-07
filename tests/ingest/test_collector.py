@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -264,6 +266,58 @@ def test_parallel_fetch_isolates_adapter_exception(tmp_path):
     assert fetched[1][3] is None
 
 
+class _BlockingAdapter:
+    bookmaker = "slow"
+    adapter_version = "fake/1"
+
+    def __init__(self):
+        self.calls = 0
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.finished = threading.Event()
+
+    def fetch_snapshot(self):
+        self.calls += 1
+        self.started.set()
+        self.release.wait(timeout=5)
+        self.finished.set()
+        return ["row"]
+
+    def health(self):
+        return AdapterHealth(
+            bookmaker=self.bookmaker,
+            status="ok",
+            last_success=None,
+            error_count=0,
+            adapter_version=self.adapter_version,
+        )
+
+
+def test_abandoned_fetch_does_not_overlap_next_poll(tmp_path):
+    repo = Repository(str(tmp_path / "slow.sqlite"))
+    adapter = _BlockingAdapter()
+    collector = Collector(Settings(), repo, [adapter], EntityRegistry({}))
+
+    first = collector._fetch_all_adapters(timeout=0.05)
+
+    assert first[0][3] == "fetch_timeout"
+    assert adapter.started.wait(timeout=1)
+    second = collector._fetch_all_adapters(timeout=0.05)
+    assert second[0][3] == "fetch_in_progress"
+    assert adapter.calls == 1
+
+    adapter.release.set()
+    assert adapter.finished.wait(timeout=1)
+    third = collector._fetch_all_adapters(timeout=1)
+    assert third[0][2] == ["row"]
+    assert adapter.calls == 2
+
+
+class _UnwritableHealthRepository(Repository):
+    def upsert_adapter_health(self, health):
+        raise sqlite3.OperationalError("database is locked")
+
+
 class RecordingRepository(Repository):
     def __init__(self, path):
         super().__init__(str(path))
@@ -423,3 +477,17 @@ def test_collector_persists_parse_telemetry(tmp_path):
     assert int(h.rows_parsed or 0) == 1
     assert int(h.rows_dropped or 0) == 2
     assert int(h.parse_errors or 0) == 0
+
+
+def test_poll_once_never_raises_when_health_persistence_fails(tmp_path):
+    repo = _UnwritableHealthRepository(str(tmp_path / "health.sqlite"))
+    registry = EntityRegistry({"Djokovic N.": "djokovic", "Sinner J.": "sinner"})
+    adapters = [
+        FakeAdapter(bookmaker="pari", raises=True),
+        FakeAdapter(bookmaker="fonbet", rows=[make_raw(bookmaker="fonbet")]),
+    ]
+    collector = Collector(Settings(), repo, adapters, registry)
+
+    # The degraded path for pari and the ok path for fonbet both fail to
+    # persist health, but the poll result must survive.
+    assert collector.poll_once() == 1

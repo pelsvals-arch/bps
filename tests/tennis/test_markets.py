@@ -58,3 +58,16 @@ def test_resolve_market_returns_push_for_void_totals():
     score = parse_tennis_score("6-4 3-2 RET", "retired")
 
     assert resolve_tennis_market("total_games", 10.5, "over", score, "p1") == 0.5
+
+
+def test_resolve_set_markets_honours_set_index():
+    score = parse_tennis_score("6-4 3-6", "")
+    assert score is not None
+
+    # Default stays on set 1 for backward compatibility.
+    assert resolve_tennis_market("set_total", 9.5, "over", score, "p1") == 1.0
+    assert resolve_tennis_market("set_total", 9.5, "over", score, "p1", set_index=2) == 0.0
+    assert resolve_tennis_market("set_game_handicap", 1.5, "p1", score, "p1") == 1.0
+    assert resolve_tennis_market("set_game_handicap", 1.5, "p1", score, "p1", set_index=2) == 0.0
+    # A set that was never played pushes.
+    assert resolve_tennis_market("set_total", 9.5, "over", score, "p1", set_index=3) == 0.5

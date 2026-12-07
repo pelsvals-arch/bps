@@ -37,7 +37,7 @@ def test_auto_backend_ignores_booster_below_minimum_samples(monkeypatch, tmp_pat
     ]
     monkeypatch.setattr(
         "betdash.models.trainer.collect_backend_oof",
-        lambda rows, names, window=5: {
+        lambda rows, names, window=5, embargo=None: {
             "lightgbm": [(0.9, 1, {})] * 10,
             "hist_gb": [(0.6, 1, {})] * 15 + [(0.4, 0, {})] * 15,
             "logreg": [(0.55, 1, {})] * 15 + [(0.45, 0, {})] * 15,
@@ -58,7 +58,7 @@ def test_auto_backend_selects_best_log_loss(monkeypatch, tmp_path):
     rows = [dict(row) for row in _ROWS]
     monkeypatch.setattr(
         "betdash.models.trainer.collect_backend_oof",
-        lambda rows, names, window=5: {
+        lambda rows, names, window=5, embargo=None: {
             "lightgbm": [(0.8, 1, {})] * 15 + [(0.2, 0, {})] * 15,
             "hist_gb": [(0.7, 1, {})] * 15 + [(0.3, 0, {})] * 15,
             "logreg": [(0.6, 1, {})] * 15 + [(0.4, 0, {})] * 15,

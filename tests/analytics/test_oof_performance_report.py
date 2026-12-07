@@ -88,3 +88,14 @@ def test_calibration_holdout_is_chronological_and_disjoint():
     assert metrics["holdout_log_loss"] is not None
     assert metrics["holdout_brier"] is not None
     assert metrics["holdout_blend_log_loss"] is not None
+
+
+def test_zero_market_probability_is_not_scored_as_a_real_market():
+    rows = [{"model_prob": 0.6, "market_prob": 0.0, "actual": 1, "coverage": 2}]
+
+    report = oof_performance_report(rows)
+
+    assert report["denominator"] == 0
+    assert report["market_log_loss"] is None
+    assert report["delta_log_loss"] is None
+    assert calibration_holdout_metrics(rows)["holdout_denominator"] == 0

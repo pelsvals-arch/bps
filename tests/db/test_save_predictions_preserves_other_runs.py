@@ -26,3 +26,14 @@ def test_save_predictions_keeps_rows_from_other_runs(tmp_path):
         runs = [r[0] for r in conn.execute("SELECT DISTINCT model_run_id FROM predictions")]
 
     assert set(runs) == {"run-old", "run-new"}
+
+
+def test_replace_predictions_clears_run_even_with_empty_rows(tmp_path):
+    repo = Repository(str(tmp_path / "predictions.sqlite"))
+    repo.save_predictions([_row("run-1", "e-old", 0.55)])
+    repo.save_predictions([_row("run-2", "e-keep", 0.65)])
+
+    repo.replace_predictions("run-1", [])
+
+    assert repo.predictions_for_run("run-1") == []
+    assert [r["event_uid"] for r in repo.predictions_for_run("run-2")] == ["e-keep"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from betdash.tennis.markets import ScoreAtom
-from betdash.tennis.markov import game_probability_from_point
+from betdash.tennis.markov import game_probability_from_point, server_after_games
 
 _EPSILON = 1e-12
 _ADVANTAGE_CAP = 24
@@ -68,7 +68,8 @@ def _advantage_set_distribution(
             return (((6 + a, 6 + b), 1.0),)
         if a + b >= _ADVANTAGE_CAP:
             return ()
-        server = _server(first_server, 12 + a + b)
+        # Games alternate serve after 6-6 (the tiebreak mod-4 rotation does not apply).
+        server = server_after_games(first_server, 12 + a + b)
         probability = game_probability[server]
         weights: dict[tuple[int, int], float] = {}
         for atom, value in finish(a + 1, b):
@@ -105,7 +106,7 @@ def _set_distribution(
                 probability = _tiebreak_win_probability(p1, p2, first_server)
                 return (((7, 6), probability), ((6, 7), 1.0 - probability))
             return tuple(_advantage_set_distribution(p1_hold, p2_hold, first_server).items())
-        server = first_server if (a + b) % 2 == 0 else 3 - first_server
+        server = server_after_games(first_server, a + b)
         probability = game_probability[server]
         weights: dict[tuple[int, int], float] = {}
         for atom, value in finish(a + 1, b):
@@ -136,23 +137,25 @@ def exact_score_distribution(
     def match(
         sets_a: int,
         sets_b: int,
-        set_index: int,
+        first_server: int,
     ) -> tuple[tuple[ScoreAtom, float], ...]:
         if sets_a >= wins_needed or sets_b >= wins_needed:
             return (((), 1.0),)
         weights: dict[ScoreAtom, float] = {}
-        for set_atom, set_probability in first_server_sets[set_index % 2].items():
+        for set_atom, set_probability in first_server_sets[first_server - 1].items():
             a, b = set_atom
+            # The first server repeats when the set had an even number of games.
+            next_server = server_after_games(first_server, a + b)
             for suffix, suffix_probability in match(
                 sets_a + (1 if a > b else 0),
                 sets_b + (1 if b > a else 0),
-                set_index + 1,
+                next_server,
             ):
                 atom: ScoreAtom = (set_atom,) + suffix
                 weights[atom] = weights.get(atom, 0.0) + set_probability * suffix_probability
         return tuple(weights.items())
 
-    distribution = dict(match(0, 0, 0))
+    distribution = dict(match(0, 0, 1))
     total = sum(distribution.values())
     if total <= 0:
         return {}

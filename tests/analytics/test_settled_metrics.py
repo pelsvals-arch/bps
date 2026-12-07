@@ -120,7 +120,7 @@ def test_missing_odds_keep_accuracy_rows_but_not_roi(tmp_path):
     assert report["settled_count"] == 2
     assert report["sample_count"] == 2
     assert report["brier"] == pytest.approx(0.125)
-    assert report["hit_rate"] == 0.5
+    assert report["hit_rate"] == 1.0  # both thresholded predictions were correct
     assert report["clv"] == pytest.approx(0.15)
     assert report["clv_sample_count"] == 2
     assert report["roi"] == pytest.approx(1.0)

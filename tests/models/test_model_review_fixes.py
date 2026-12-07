@@ -74,7 +74,7 @@ def test_market_prior_requires_fresh_nonlive_and_two_books():
     assert coverage == 2
     assert 0.0 < prob < 1.0
     one_book = [fresh[0], fresh[1]]
-    assert Trainer._market_p1_from_snapshots(one_book, START) == (0.0, 1)
+    assert Trainer._market_p1_from_snapshots(one_book, START) == (None, 1)
 
 
 def test_market_probs_uses_real_prior_only_with_coverage():

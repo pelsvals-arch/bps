@@ -12,6 +12,7 @@ import logging
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -144,6 +145,8 @@ class StreamlitRuntime:
     started: bool = False
     _start_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _atexit_registered: bool = field(default=False, repr=False)
+    _worker_lock_path: Path | None = field(default=None, repr=False)
+    _worker_lock_held: bool = field(default=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.repository is None:
@@ -157,6 +160,36 @@ class StreamlitRuntime:
         if self.trainer is None:
             self.trainer = Trainer(self.repository, self.settings)
 
+    def _acquire_worker_lock(self) -> bool:
+        # Local import: the worker module imports default_adapters from here.
+        from betdash.app.worker import acquire_worker_lock, worker_lock_path
+
+        lock_path = worker_lock_path(self.settings.db_path)
+        try:
+            acquired = acquire_worker_lock(lock_path)
+        except (OSError, RuntimeError):
+            logger.warning("dashboard: failed to acquire worker lock %s", lock_path, exc_info=True)
+            return False
+        if not acquired:
+            logger.info(
+                "dashboard: worker lock %s held by another process; workers stay off",
+                lock_path,
+            )
+            return False
+        self._worker_lock_path = lock_path
+        self._worker_lock_held = True
+        return True
+
+    def _release_worker_lock(self) -> None:
+        path = self._worker_lock_path
+        if not self._worker_lock_held or path is None:
+            return
+        from betdash.app.worker import release_worker_lock
+
+        release_worker_lock(path)
+        self._worker_lock_held = False
+        self._worker_lock_path = None
+
     def start_workers(self) -> None:
         """Start collector and trainer once. Safe to call repeatedly."""
 
@@ -165,10 +198,16 @@ class StreamlitRuntime:
         with self._start_lock:
             if self.started:
                 return
-            if self.collector is not None:
-                self.collector.start()
-            if self.trainer is not None:
-                self.trainer.start()
+            if not self._acquire_worker_lock():
+                return
+            try:
+                if self.collector is not None:
+                    self.collector.start()
+                if self.trainer is not None:
+                    self.trainer.start()
+            except Exception:
+                self._release_worker_lock()
+                raise
             self.started = True
             if not self._atexit_registered:
                 atexit.register(self.stop_workers)
@@ -177,14 +216,18 @@ class StreamlitRuntime:
     def stop_workers(self) -> None:
         with self._start_lock:
             if not self.started:
+                self._release_worker_lock()
                 return
             try:
                 if self.collector is not None:
                     self.collector.stop()
             finally:
-                if self.trainer is not None:
-                    self.trainer.stop()
-                self.started = False
+                try:
+                    if self.trainer is not None:
+                        self.trainer.stop()
+                finally:
+                    self._release_worker_lock()
+                    self.started = False
 
     # --- read models for screens / checks ---
 

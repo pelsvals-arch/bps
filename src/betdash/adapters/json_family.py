@@ -28,6 +28,15 @@ SCOPE_MARKETS: dict[str, int] = {"pari": 2300, "fonbet": 1600, "bettery": 501}
 _FACTOR_P1 = 921
 _FACTOR_P2 = 923
 _START_KEYS = ("startTime", "start_time", "startAt", "start_at")
+# The public sites reject the default httpx/python User-Agent with an
+# anti-bot HTML page instead of the JSON discovery document.
+_DISCOVERY_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+}
 
 
 class JsonFamilyAdapter:
@@ -156,9 +165,14 @@ class JsonFamilyAdapter:
         owns_client = self._client is None
         try:
             host = self.settings.bookmaker_hosts[self.bookmaker].rstrip("/")
-            response = client.get(f"{host}/urls.json?hash=")
+            response = client.get(f"{host}/urls.json?hash=", headers=_DISCOVERY_HEADERS)
             response.raise_for_status()
-            endpoints = _line_endpoints(response.json(), host)
+            try:
+                discovery = response.json()
+            except ValueError as exc:
+                content_type = response.headers.get("content-type", "unknown")
+                raise ValueError(f"urls.json is not JSON (content-type: {content_type})") from exc
+            endpoints = _line_endpoints(discovery, host)
             if not endpoints:
                 raise ValueError("no line host discovered")
 
@@ -168,9 +182,10 @@ class JsonFamilyAdapter:
                     self._mark_success()
                     return rows
             raise ValueError("no responding line host")
-        except Exception:
-            logger.warning("%s: fetch_snapshot failed", self.bookmaker, exc_info=True)
-            self._mark_failure()
+        except Exception as exc:
+            logger.warning("%s: fetch_snapshot failed: %s", self.bookmaker, exc)
+            logger.debug("%s: fetch_snapshot traceback", self.bookmaker, exc_info=True)
+            self._mark_failure(str(exc) or type(exc).__name__)
             return []
         finally:
             if owns_client:
@@ -237,13 +252,14 @@ class JsonFamilyAdapter:
             adapter_version=ADAPTER_VERSION,
         )
 
-    def _mark_failure(self) -> None:
+    def _mark_failure(self, reason: str | None = None) -> None:
         self._health = AdapterHealth(
             bookmaker=self.bookmaker,
             status="degraded",
             last_success=self._health.last_success,
             error_count=self._health.error_count + 1,
             adapter_version=ADAPTER_VERSION,
+            last_error=reason[:200] if reason else None,
         )
 
 

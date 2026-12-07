@@ -1,228 +1,45 @@
 from __future__ import annotations
 
 import gzip
-import io
 import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
-from betdash.adapters.base import Adapter
-from betdash.adapters.winline import ADAPTER_VERSION, INIT_MESSAGES, WS_PATH, WinlineAdapter
+import pytest
+
+from betdash.adapters.winline import (
+    ADAPTER_VERSION,
+    INIT_MESSAGES,
+    WS_PATH,
+    WinlineAdapter,
+    _ws_url,
+)
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
-from betdash.normalize import canon_market
 
-FIXTURE_BYTES = (Path(__file__).parent / "fixtures/winline_frame.bin").read_bytes()
+FIXTURES = Path(__file__).parent / "fixtures"
+MENU_FRAME = (FIXTURES / "menu_tennis_491.bin.gz").read_bytes()
+PREMATCH_FRAME = (FIXTURES / "prematch_tennis_17341085.bin.gz").read_bytes()
 
-
-def _build_frame(records: list[dict], *, compress: bool = True) -> bytes:
-    buf = io.BytesIO()
-
-    def put_str(s: str) -> None:
-        b = s.encode("utf-8")
-        buf.write(struct.pack("<H", len(b)))
-        buf.write(b)
-
-    buf.write(struct.pack("<H", len(records)))
-    for r in records:
-        put_str(r["event_id"])
-        buf.write(struct.pack("<B", r["sport"]))
-        put_str(r.get("league", ""))
-        put_str(r.get("p1", ""))
-        put_str(r.get("p2", ""))
-        buf.write(struct.pack("<H", r["market"]))
-        buf.write(struct.pack("<B", r["outcome"]))
-        buf.write(struct.pack("<H", r["odds"]))
-        buf.write(struct.pack("<B", r.get("live", 0)))
-        buf.write(struct.pack("<q", r.get("start", 0)))
-    payload = buf.getvalue()
-    return gzip.compress(payload) if compress else payload
+EVENT_ID = "17341085"
+START_AT = datetime.fromtimestamp(1796659800, timezone.utc)
 
 
-def test_decodes_market_0x0556_odds():
-    rows = WinlineAdapter(Settings()).parse_frame(FIXTURE_BYTES)
-    assert any(r.market == "match_winner" and r.odds_decimal == 2.5 for r in rows)
+def _adapter() -> WinlineAdapter:
+    return WinlineAdapter(Settings())
 
 
-def test_parse_frame_returns_canonical_match_winner_rows():
-    rows = WinlineAdapter(Settings()).parse_frame(FIXTURE_BYTES)
-    assert len(rows) == 2
-    assert all(r.bookmaker == "winline" for r in rows)
-    assert all(r.market == "match_winner" for r in rows)
-    assert all(canon_market(r.market, r.bookmaker) == r.market for r in rows)
-    assert {r.outcome for r in rows} == {"p1", "p2"}
-    by_outcome = {r.outcome: r for r in rows}
-    assert by_outcome["p1"].odds_decimal == 2.5
-    assert by_outcome["p2"].odds_decimal == 1.55
-
-
-def test_parse_frame_populates_metadata_and_start_at():
-    before = datetime.now(timezone.utc)
-    rows = WinlineAdapter(Settings()).parse_frame(FIXTURE_BYTES)
-    after = datetime.now(timezone.utc)
-
-    row = rows[0]
-    assert row.source_event_id == "1001"
-    assert row.sport == "tennis"
-    assert row.league == "ATP"
-    assert row.participants == ("Player A", "Player B")
-    assert row.is_live is False
-    assert row.start_at is None
-    assert before <= row.observed_at <= after
-
-
-def test_parse_frame_missing_start_at_is_none():
-    frame = _build_frame(
-        [
-            dict(
-                event_id="9",
-                sport=1,
-                league="ATP",
-                p1="A",
-                p2="B",
-                market=0x0556,
-                outcome=1,
-                odds=180,
-                live=0,
-                start=0,
-            )
-        ]
-    )
-    rows = WinlineAdapter(Settings()).parse_frame(frame)
-    assert len(rows) == 1
-    assert rows[0].start_at is None
-    assert rows[0].sport == "tennis"
-
-
-def test_parse_frame_preserves_is_live_and_filters_non_tennis_sports():
-    frame = _build_frame(
-        [
-            dict(
-                event_id="1",
-                sport=1,
-                league="ATP",
-                p1="A",
-                p2="B",
-                market=0x0556,
-                outcome=1,
-                odds=200,
-                live=1,
-                start=0,
-            ),
-            dict(
-                event_id="1",
-                sport=1,
-                league="ATP",
-                p1="A",
-                p2="B",
-                market=0x0556,
-                outcome=2,
-                odds=180,
-                live=1,
-                start=0,
-            ),
-            dict(
-                event_id="2",
-                sport=2,
-                league="NBA",
-                p1="T1",
-                p2="T2",
-                market=0x0556,
-                outcome=1,
-                odds=170,
-                live=0,
-                start=0,
-            ),
-            dict(
-                event_id="3",
-                sport=3,
-                league="ESL",
-                p1="T1",
-                p2="T2",
-                market=0x0556,
-                outcome=1,
-                odds=210,
-                live=0,
-                start=0,
-            ),
-            dict(
-                event_id="4",
-                sport=4,
-                league="BLAST",
-                p1="C1",
-                p2="C2",
-                market=0x0556,
-                outcome=1,
-                odds=160,
-                live=0,
-                start=0,
-            ),
-            dict(
-                event_id="5",
-                sport=99,
-                league="X",
-                p1="X",
-                p2="Y",
-                market=0x0556,
-                outcome=1,
-                odds=150,
-                live=0,
-                start=0,
-            ),
-        ]
-    )
-    rows = WinlineAdapter(Settings()).parse_frame(frame)
-    assert {r.sport for r in rows} == {"tennis"}
-    assert all(r.is_live for r in rows)
-    assert {r.source_event_id for r in rows} == {"1"}
-
-
-def test_parse_frame_ignores_unknown_market():
-    frame = _build_frame(
-        [
-            dict(
-                event_id="1",
-                sport=1,
-                league="ATP",
-                p1="A",
-                p2="B",
-                market=0x0999,
-                outcome=1,
-                odds=200,
-                live=0,
-                start=0,
-            ),
-        ]
-    )
-    assert WinlineAdapter(Settings()).parse_frame(frame) == []
-
-
-def test_parse_frame_accepts_uncompressed_payload():
-    frame = _build_frame(
-        [
-            dict(
-                event_id="1",
-                sport=1,
-                league="ATP",
-                p1="A",
-                p2="B",
-                market=0x0556,
-                outcome=1,
-                odds=200,
-                live=0,
-                start=0,
-            )
-        ],
-        compress=False,
-    )
-    rows = WinlineAdapter(Settings()).parse_frame(frame)
-    assert len(rows) == 1
-    assert rows[0].market == "match_winner"
+def _pack(*frames: bytes) -> bytes:
+    """Wrap several complete messages in one STEP_PACK frame."""
+    payload = struct.pack("<H", 20000)
+    for frame in frames:
+        message = gzip.decompress(frame)
+        payload += struct.pack("<I", len(message)) + message
+    return gzip.compress(payload)
 
 
 def test_health_starts_degraded():
-    adapter = WinlineAdapter(Settings())
-    assert isinstance(adapter, Adapter)
+    adapter = _adapter()
     assert adapter.health() == AdapterHealth(
         bookmaker="winline",
         status="degraded",
@@ -232,44 +49,134 @@ def test_health_starts_degraded():
     )
 
 
+def test_handles_own_retry():
+    assert getattr(WinlineAdapter, "handles_own_retry", False) is True
+
+
+def test_init_messages_match_reverse_engineered_handshake():
+    # The site bundle sends LOCALES.RU, which is base64 "AA==" (byte 0), not "ru".
+    assert INIT_MESSAGES == ("lang", "AA==", "data", "WINLINE", "getdate")
+    assert WS_PATH == "/data_ng?client=newsite&nb=true"
+
+
+def test_menu_frame_only_updates_dictionaries():
+    adapter = _adapter()
+    assert adapter.parse_frame(MENU_FRAME) == []
+    # The dictionary is now known, so the market decodes through the normal path.
+    assert len(adapter.parse_frame(PREMATCH_FRAME)) == 2
+
+
+def test_tennis_match_winner_extraction():
+    adapter = _adapter()
+    adapter.parse_frame(MENU_FRAME)
+    rows = adapter.parse_frame(PREMATCH_FRAME)
+
+    assert [r.outcome for r in rows] == ["p1", "p2"]
+    assert [r.odds_decimal for r in rows] == [3.25, 1.29]
+    row = rows[0]
+    assert row.bookmaker == "winline"
+    assert row.source_event_id == EVENT_ID
+    assert row.sport == "tennis"
+    assert row.league == "Копенгаген, Дания"
+    assert row.participants == ("Бобишон М.", "Ринкон Д.")
+    assert row.market == "match_winner"
+    assert row.is_live is False
+    assert row.start_at == START_AT
+    assert row.observed_at.tzinfo is not None
+
+
+def test_prematch_frame_without_menu_uses_match_winner_fallback():
+    # Market 491 is decodable without the dictionary; other markets are not,
+    # and the parser stops rather than desynchronising.
+    rows = _adapter().parse_frame(PREMATCH_FRAME)
+    assert [(r.outcome, r.odds_decimal) for r in rows] == [("p1", 3.25), ("p2", 1.29)]
+
+
+def test_step_pack_is_unwrapped():
+    rows = _adapter().parse_frame(_pack(MENU_FRAME, PREMATCH_FRAME))
+    assert [r.odds_decimal for r in rows] == [3.25, 1.29]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        b"",
+        b"\x00",
+        b"not-a-frame",
+        b"\x1f\x8b\x08\x00garbage",
+        gzip.compress(b"\x03\x00" + b"\x00" * 8),  # prematch header only
+        PREMATCH_FRAME[: len(PREMATCH_FRAME) // 2],  # truncated gzip member
+    ],
+)
+def test_malformed_frames_are_tolerated(frame):
+    assert _adapter().parse_frame(frame) == []
+
+
+def test_truncated_trailing_record_keeps_earlier_rows():
+    body = gzip.decompress(PREMATCH_FRAME)
+    line = body[-15:]  # the complete market-491 line record
+    truncated = gzip.compress(body + line[:-3])
+    rows = _adapter().parse_frame(truncated)
+    assert [r.odds_decimal for r in rows] == [3.25, 1.29]
+
+
+def test_ws_url_uses_configured_host():
+    assert _ws_url("https://winline.ru") == "wss://wss.winline.ru" + WS_PATH
+    assert _ws_url("https://winline.test") == "wss://winline.test" + WS_PATH
+
+
+class _FakeConn:
+    def __init__(self, frames: list[bytes]) -> None:
+        self._frames = list(frames)
+        self.sent: list[object] = []
+        self.closed = False
+
+    def send(self, message) -> None:
+        self.sent.append(message)
+
+    def recv(self, timeout=10):
+        if self._frames:
+            return self._frames.pop(0)
+        raise TimeoutError
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def test_fetch_snapshot_success_marks_ok(monkeypatch):
-    sent: list[object] = []
-
-    class FakeConn:
-        def __init__(self, *args, **kwargs):
-            self.url = args[0] if args else kwargs.get("uri")
-            self.closed = False
-
-        def send(self, msg):
-            sent.append(msg)
-
-        def recv(self, timeout=None):
-            if not hasattr(self, "_done"):
-                self._done = True
-                return FIXTURE_BYTES
-            raise TimeoutError()
-
-        def close(self):
-            self.closed = True
-
     import betdash.adapters.winline as winline_mod
 
-    monkeypatch.setattr(
-        winline_mod,
-        "_connect_ws",
-        lambda url, **kwargs: FakeConn(url, **kwargs),
-    )
+    conn = _FakeConn([MENU_FRAME, PREMATCH_FRAME])
+    monkeypatch.setattr(winline_mod, "_connect_ws", lambda url, **kwargs: conn)
 
-    adapter = WinlineAdapter(Settings())
+    adapter = _adapter()
     rows = adapter.fetch_snapshot()
 
     assert len(rows) == 2
-    assert sent == list(INIT_MESSAGES)
+    assert conn.sent == list(INIT_MESSAGES)
+    assert conn.closed is True
     health = adapter.health()
     assert health.status == "ok"
     assert health.error_count == 0
     assert health.last_success is not None
-    assert health.adapter_version == ADAPTER_VERSION
+    assert adapter.snapshot_generation == 1
+
+
+def test_fetch_snapshot_no_market_data_marks_empty(monkeypatch):
+    import betdash.adapters.winline as winline_mod
+
+    conn = _FakeConn([MENU_FRAME])
+    monkeypatch.setattr(winline_mod, "_connect_ws", lambda url, **kwargs: conn)
+
+    adapter = _adapter()
+    assert adapter.fetch_snapshot() == []
+    health = adapter.health()
+    assert health.status == "degraded"
+    assert health.last_error == "empty_snapshot"
+    # No-data is degraded visibility, but must not inflate failure counters.
+    assert health.error_count == 0
+    assert health.last_success is None
+    assert adapter.snapshot_generation == 0
 
 
 def test_fetch_snapshot_failure_marks_degraded(monkeypatch):
@@ -279,68 +186,11 @@ def test_fetch_snapshot_failure_marks_degraded(monkeypatch):
         raise OSError("offline")
 
     monkeypatch.setattr(winline_mod, "_connect_ws", boom)
+    monkeypatch.setattr(winline_mod.time, "sleep", lambda seconds: None)
 
-    adapter = WinlineAdapter(Settings())
+    adapter = _adapter()
     assert adapter.fetch_snapshot() == []
     health = adapter.health()
     assert health.status == "degraded"
     assert health.error_count == 1
-    assert health.last_success is None
-
-
-def test_fetch_snapshot_uses_configured_winline_host(monkeypatch):
-    seen = {}
-
-    class FakeConn:
-        def send(self, msg):
-            pass
-
-        def recv(self, timeout=None):
-            if not hasattr(self, "_done"):
-                self._done = True
-                return FIXTURE_BYTES
-            raise TimeoutError()
-
-        def close(self):
-            pass
-
-    import betdash.adapters.winline as winline_mod
-
-    def fake_connect(url, **kwargs):
-        seen["url"] = url
-        return FakeConn()
-
-    monkeypatch.setattr(winline_mod, "_connect_ws", fake_connect)
-    settings = Settings(bookmaker_hosts={"winline": "https://winline.test"})
-    adapter = WinlineAdapter(settings)
-    rows = adapter.fetch_snapshot()
-    assert rows
-    assert seen["url"] == "wss://winline.test" + WS_PATH
-
-
-def test_fetch_snapshot_timeout_with_no_frames_marks_degraded(monkeypatch):
-    sent: list[object] = []
-
-    class FakeConn:
-        def send(self, msg):
-            sent.append(msg)
-
-        def recv(self, timeout=None):
-            assert timeout == 10
-            raise TimeoutError()
-
-        def close(self):
-            pass
-
-    import betdash.adapters.winline as winline_mod
-
-    monkeypatch.setattr(winline_mod, "_connect_ws", lambda url, **kwargs: FakeConn())
-    adapter = WinlineAdapter(Settings())
-    assert adapter.fetch_snapshot() == []
-    assert sent == list(INIT_MESSAGES)
-    health = adapter.health()
-    assert health.status == "degraded"
-    assert health.last_error == "empty_snapshot"
-    # No-data is degraded visibility, but should not inflate failure counters.
-    assert health.error_count == 0
     assert health.last_success is None

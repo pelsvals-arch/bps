@@ -769,6 +769,15 @@ class Repository:
             rows = connection.execute(_LATEST_SNAPSHOTS, (event_uid,)).fetchall()
         return [_snapshot_from_row(row) for row in rows]
 
+    def event_uids_with_snapshots_after(self, snapshot_id: int) -> set[str]:
+        """Event uids that received at least one snapshot with id > snapshot_id."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT event_uid FROM odds_snapshots WHERE id > ?",
+                (int(snapshot_id),),
+            ).fetchall()
+        return {str(row["event_uid"]) for row in rows}
+
     def snapshot_history(
         self,
         event_uid: str,
@@ -797,10 +806,16 @@ class Repository:
         SELECT event_uid, bookmaker, market, outcome, line, odds_decimal, observed_at,
                source_event_id, source_url, adapter_version, is_live,
                payload_hash, market_version, correction_type, supersedes, run_id
-        FROM odds_snapshots
-        WHERE {" AND ".join(where)}
+        FROM (
+            SELECT event_uid, bookmaker, market, outcome, line, odds_decimal, observed_at,
+                   source_event_id, source_url, adapter_version, is_live,
+                   payload_hash, market_version, correction_type, supersedes, run_id, id
+            FROM odds_snapshots
+            WHERE {" AND ".join(where)}
+            ORDER BY observed_at DESC, id DESC
+            LIMIT ?
+        )
         ORDER BY observed_at ASC, id ASC
-        LIMIT ?
         """
         with self._connect() as connection:
             rows = connection.execute(sql, tuple(params)).fetchall()
@@ -1163,6 +1178,44 @@ class Repository:
             if name not in cols:
                 connection.execute(ddl)
 
+    @staticmethod
+    def _insert_predictions(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> int:
+        before = conn.total_changes
+        conn.executemany(
+            """
+            INSERT INTO predictions (
+                prediction_id, model_run_id, event_uid, market, outcome, line, model_prob,
+                odds_decimal, bookmaker, observed_at, decision_observed_at, event_start_at,
+                raw_model_prob, market_prob, market_coverage, market_observed_at, reasons_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    r.get("prediction_id") or str(__import__("uuid").uuid4()),
+                    r.get("model_run_id"),
+                    r["event_uid"],
+                    r.get("market", "match_winner"),
+                    r.get("outcome", "p1"),
+                    float(r["line"]) if r.get("line") is not None else None,
+                    float(r.get("model_prob", 0.5)),
+                    float(r["odds_decimal"]) if r.get("odds_decimal") is not None else None,
+                    r.get("bookmaker"),
+                    _to_iso(r.get("observed_at")) or _to_iso(datetime.now(timezone.utc)),
+                    _to_iso(r.get("decision_observed_at") or r.get("observed_at")),
+                    _to_iso(r.get("event_start_at")),
+                    float(r["raw_model_prob"]) if r.get("raw_model_prob") is not None else None,
+                    float(r["market_prob"]) if r.get("market_prob") is not None else None,
+                    int(r["market_coverage"]) if r.get("market_coverage") is not None else None,
+                    _to_iso(r.get("market_observed_at")),
+                    json.dumps(r.get("reasons", []), ensure_ascii=False)
+                    if not isinstance(r.get("reasons_json"), str)
+                    else r.get("reasons_json"),
+                )
+                for r in rows
+            ],
+        )
+        return conn.total_changes - before
+
     def save_predictions(self, rows: list[dict[str, Any]]) -> int:
         """Replace predictions for a model run in one transaction."""
         if not rows:
@@ -1172,41 +1225,38 @@ class Repository:
             self._ensure_prediction_columns(conn)
             for run_id in run_ids:
                 conn.execute("DELETE FROM predictions WHERE model_run_id = ?", (run_id,))
-            before = conn.total_changes
-            conn.executemany(
+            return self._insert_predictions(conn, rows)
+
+    def replace_predictions(self, run_id: str, rows: list[dict[str, Any]]) -> int:
+        """Atomically replace every prediction of ``run_id``, including with an empty set.
+
+        ``save_predictions([])`` cannot clear a run because an empty list carries
+        no run id; the trainer's no-op refresh needs that to drop stale rows.
+        """
+        with self._connect() as conn:
+            self._ensure_prediction_columns(conn)
+            conn.execute("DELETE FROM predictions WHERE model_run_id = ?", (run_id,))
+            if not rows:
+                return 0
+            return self._insert_predictions(conn, rows)
+
+    def predictions_for_run(self, run_id: str) -> list[dict[str, Any]]:
+        """Return stored prediction rows for one run, ready to be re-inserted."""
+        with self._connect() as conn:
+            self._ensure_prediction_columns(conn)
+            rows = conn.execute(
                 """
-                INSERT INTO predictions (
-                    prediction_id, model_run_id, event_uid, market, outcome, line, model_prob,
-                    odds_decimal, bookmaker, observed_at, decision_observed_at, event_start_at,
-                    raw_model_prob, market_prob, market_coverage, market_observed_at, reasons_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                SELECT prediction_id, model_run_id, event_uid, market, outcome, line,
+                       model_prob, odds_decimal, bookmaker, observed_at, decision_observed_at,
+                       event_start_at, raw_model_prob, market_prob, market_coverage,
+                       market_observed_at, reasons_json
+                FROM predictions
+                WHERE model_run_id = ?
+                ORDER BY id
                 """,
-                [
-                    (
-                        r.get("prediction_id") or str(__import__("uuid").uuid4()),
-                        r.get("model_run_id"),
-                        r["event_uid"],
-                        r.get("market", "match_winner"),
-                        r.get("outcome", "p1"),
-                        float(r["line"]) if r.get("line") is not None else None,
-                        float(r.get("model_prob", 0.5)),
-                        float(r["odds_decimal"]) if r.get("odds_decimal") is not None else None,
-                        r.get("bookmaker"),
-                        _to_iso(r.get("observed_at")) or _to_iso(datetime.now(timezone.utc)),
-                        _to_iso(r.get("decision_observed_at") or r.get("observed_at")),
-                        _to_iso(r.get("event_start_at")),
-                        float(r["raw_model_prob"]) if r.get("raw_model_prob") is not None else None,
-                        float(r["market_prob"]) if r.get("market_prob") is not None else None,
-                        int(r["market_coverage"]) if r.get("market_coverage") is not None else None,
-                        _to_iso(r.get("market_observed_at")),
-                        json.dumps(r.get("reasons", []), ensure_ascii=False)
-                        if not isinstance(r.get("reasons_json"), str)
-                        else r.get("reasons_json"),
-                    )
-                    for r in rows
-                ],
-            )
-            return conn.total_changes - before
+                (run_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def save_score_distribution(self, row: dict[str, Any]) -> None:
         """Store one provider's score distribution for an event and model run."""

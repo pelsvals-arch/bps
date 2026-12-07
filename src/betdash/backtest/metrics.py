@@ -53,10 +53,11 @@ def roi(predictions: list[PredictionRecord]) -> float:
 
 
 def hit_rate(predictions: list[PredictionRecord]) -> float:
+    """Share of resolved predictions the model classified correctly at 0.5."""
     rows = [p for p in predictions if p.actual is not None]
     if not rows:
         return 0.0
-    return sum(1 for p in rows if p.actual == 1) / len(rows)
+    return sum(1 for p in rows if (p.model_prob >= 0.5) == bool(p.actual)) / len(rows)
 
 
 def clv(predictions: list[PredictionRecord]) -> float:

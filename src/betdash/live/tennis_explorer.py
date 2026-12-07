@@ -105,9 +105,10 @@ def _set_games(text: str) -> int | None:
         return None
     value = match.group(1)
     # Tennis Explorer collapses "6 5" into "65" for a 6-5 tiebreak score.
-    # A set cannot have more than 7 games before a tiebreak; the first digit
-    # is the game count and the remaining digits are the tiebreak score.
-    if len(value) > 1 and int(value[0]) <= 9:
+    # Only a two-character score starting with a plausible game count (6/7)
+    # is such a concatenation; "10"/"12" are super-tiebreak totals and must
+    # stay two-digit.
+    if len(value) == 2 and value[0] in "67":
         return int(value[0])
     return int(value)
 

@@ -1,7 +1,7 @@
 import base64
 from pathlib import Path
 
-FIXTURE = Path("tests/adapters/fixtures/winline_frame.bin")
+FIXTURE = Path("tests/adapters/fixtures/menu_tennis_491.bin.gz")
 
 
 def test_binary_fixture_encodes_without_data_loss(tmp_path):

@@ -1,4 +1,7 @@
+import threading
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from betdash.app.tray import TrayController, _status_text
 from betdash.config import Settings
@@ -59,3 +62,17 @@ def test_build_icon_image_changes_by_state(tmp_path):
     stopped = tc._build_icon_image(running=False)
     running = tc._build_icon_image(running=True)
     assert stopped.tobytes() != running.tobytes()
+
+
+@pytest.mark.parametrize("action", ["refresh_icon", "start_dashboard", "stop_dashboard"])
+def test_tray_actions_do_not_deadlock_with_icon(tmp_path, action):
+    tc = TrayController(settings=_settings(tmp_path))
+    tc._icon = MagicMock()
+    with patch("betdash.app.tray.subprocess.Popen") as popen:
+        proc = MagicMock()
+        proc.poll.return_value = None
+        popen.return_value = proc
+        thread = threading.Thread(target=getattr(tc, action), daemon=True)
+        thread.start()
+        thread.join(timeout=3)
+        assert not thread.is_alive(), f"{action} deadlocked"
