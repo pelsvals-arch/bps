@@ -1785,8 +1785,14 @@ class Trainer:
             # let the no-op branch below only prune stale predictions.
             new_rows = []
         else:
+            collect_started = time.perf_counter()
             new_rows = self._collect_new_rows(
                 elo_next, glicko_next, processed_uids, limit=MAX_NEW_ROWS_PER_STEP
+            )
+            logger.info(
+                "trainer: backlog collection took %.1fs (%d rows)",
+                time.perf_counter() - collect_started,
+                len(new_rows),
             )
         batch_full = len(new_rows) >= MAX_NEW_ROWS_PER_STEP
         if self._stop_event.is_set():
@@ -1805,7 +1811,9 @@ class Trainer:
                     features_version=FEATURES_VERSION,
                     created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
                 )
+                oof_started = time.perf_counter()
                 oof_rows = self._walk_forward_oof_rows(processed_rows)
+                logger.info("trainer: initial OOF took %.1fs", time.perf_counter() - oof_started)
                 metrics = self._build_metrics(
                     processed_rows,
                     [],
