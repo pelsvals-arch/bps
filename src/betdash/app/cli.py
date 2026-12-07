@@ -32,6 +32,7 @@ from betdash.bets.signals import list_signals
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
+from betdash.live.live_odds import normalize_odds, value_signals
 from betdash.tennis.h2h import h2h_adjusted_probability, h2h_summary_from_flashscore
 from betdash.tennis.live_markets import find_match, forecast_from_flashscore
 from betdash.tennis.match_stats import serve_coverage, statistics_summary
@@ -365,6 +366,8 @@ def live_forecast_cmd(
         0.5, "--prob", min=0.01, max=0.99, help="Pre-match P(player 1 wins)."
     ),
     best_of: int = typer.Option(3, "--best-of", help="Best of 3 or 5."),
+    odds: bool = typer.Option(False, "--odds", help="Include bookmaker odds and value signals."),
+    min_edge: float = typer.Option(0.03, "--min-edge", help="Minimum edge for a value signal."),
 ) -> None:
     """Exact in-play probabilities for the five main tennis markets."""
     try:
@@ -399,6 +402,28 @@ def live_forecast_cmd(
         if stats_payload:
             report["statistics"] = statistics_summary(stats_payload)
         report["serve_coverage"] = serve_coverage(report.get("serve_observations") or {})
+        if odds:
+            try:
+                odds_payload = client.match_odds(match)
+            except FlashscoreError:
+                odds_payload = None
+            if odds_payload:
+                quotes = normalize_odds(odds_payload)
+                probabilities = {
+                    "match_winner": report["markets"]["match_winner"],
+                    "set_winner": report["markets"]["set_winner"],
+                }
+                signals = value_signals(
+                    quotes,
+                    probabilities,
+                    min_edge=min_edge,
+                    kelly_fraction=Settings().kelly_fraction,
+                )
+                report["odds"] = {
+                    "quote_count": len(quotes),
+                    "quotes": [quote.as_dict() for quote in quotes],
+                    "value_signals": [signal.as_dict() for signal in signals],
+                }
     except (FlashscoreError, ValueError) as exc:
         typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
         raise typer.Exit(code=1) from exc
