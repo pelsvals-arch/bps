@@ -20,6 +20,7 @@
 - Winline adapter decodes the real public WebSocket protocol (step-16 dictionaries, step-3 pre-match records, tennis match-winner market 491, odds `u16/100`) with real captured fixtures instead of a synthetic frame format.
 - Fonbet discovery sends browser headers (anti-bot HTML is triggered by the default httpx User-Agent) and degrades cleanly on non-JSON responses.
 - Trainer steps are incremental: deterministic prediction ids, no-op short-circuit, per-event regeneration, at most 200 new rows per step with persisted backlog, bounded checkpoint rows, cached OOF prefix and score distributions.
+- Trainer backlog candidates resolve their decision time lazily, so a bounded 200-row step no longer scans every historical event first.
 - Snapshot freshness for training uses wall-clock age; handicap grouping keeps the p1-perspective line for both outcomes.
 - Maintenance pruning waits and retries on a busy database, reports the actual rowcount and can skip `VACUUM` (`vacuum=False`).
 - Backtest `hit_rate` is thresholded accuracy, matching the trainer's OOF hit rate.
@@ -34,6 +35,7 @@
 - Collector health writes can no longer abort a poll; overlapping fetches are skipped per adapter.
 - Prediction refresh clears stale rows via `replace_predictions(run_id, rows)`.
 - Trainer/worker shutdown no longer blocks on a running training step.
+- The worker unit sets `TimeoutStopSec=30` so the bounded shutdown can finish instead of being SIGKILLed.
 - Tray AppIndicator backend/start-now behavior for KDE Wayland.
 - Autostart/systemd path quoting for paths with spaces.
 - Broad silent exception handlers replaced with logging in key paths.

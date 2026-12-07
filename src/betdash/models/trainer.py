@@ -471,7 +471,7 @@ class Trainer:
         results_dict = {str(row["event_uid"]): row for row in self.repo.results()}
         all_results = list(results_dict.values())
 
-        candidates: list[tuple[datetime, str, Any, dict[str, Any], datetime, int]] = []
+        candidates: list[tuple[datetime, str, Any, dict[str, Any], int]] = []
         for event in events:
             if event.event_uid in processed_uids:
                 continue
@@ -484,18 +484,19 @@ class Trainer:
             start_at = _to_dt(event.start_at)
             if start_at is None:
                 continue
-            observed_at = self._event_decision_time(event.event_uid, start_at)
-            if observed_at is None:
-                from datetime import timedelta
-
-                observed_at = start_at - timedelta(minutes=1)
-            candidates.append((start_at, event.event_uid, event, result, observed_at, int(actual)))
+            candidates.append((start_at, event.event_uid, event, result, int(actual)))
 
         candidates.sort(key=lambda x: (x[0], x[1]))
         new_rows: list[dict[str, Any]] = []
-        for start_at, _uid, event, result, observed_at, actual in candidates:
+        for start_at, _uid, event, result, actual in candidates:
             if str(event.sport) != TENNIS_ONLY_SPORT:
                 continue
+            # Resolve the decision time lazily: it is a per-event DB query, and
+            # doing it for every historical candidate made each bounded step
+            # scan the whole backlog before processing `limit` rows.
+            observed_at = self._event_decision_time(event.event_uid, start_at)
+            if observed_at is None:
+                observed_at = start_at - timedelta(minutes=1)
             sport = TENNIS_ONLY_SPORT
             p1 = event.participant_ids[0] if len(event.participant_ids) > 0 else ""
             p2 = event.participant_ids[1] if len(event.participant_ids) > 1 else ""

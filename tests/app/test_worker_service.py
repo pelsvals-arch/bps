@@ -67,6 +67,7 @@ def test_worker_unit_sets_memory_limits(monkeypatch, tmp_path):
     assert "MemoryHigh=4G\n" in unit
     assert "MemoryMax=6G\n" in unit
     assert "MemorySwapMax=1G\n" in unit
+    assert "TimeoutStopSec=30\n" in unit
 
 
 def test_dashboard_unit_has_no_memory_limits(monkeypatch, tmp_path):

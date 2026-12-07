@@ -97,6 +97,7 @@ MemorySwapMax=1G
 ExecStart="{py}" -m betdash.app --worker
 Restart=always
 RestartSec=10
+TimeoutStopSec=30
 StandardOutput=append:{log_dir / "betdash-worker.log"}
 StandardError=append:{log_dir / "betdash-worker.err.log"}
 
