@@ -14,6 +14,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from betdash.analytics.calibration import calibration_report
+from betdash.analytics.proper_scores import (
+    brier_decomposition,
+    calibration_slope_intercept,
+    roc_auc,
+)
 
 Row = dict[str, Any]
 Pair = tuple[float, int]
@@ -133,6 +138,10 @@ def evaluate_holdout(rows: Sequence[Row]) -> dict[str, Any]:
             if model_brier is None or market_brier is None
             else float(market_brier) - float(model_brier)
         ),
+        "auc": roc_auc(model_pairs),
+        "market_auc": roc_auc(market_pairs),
+        "brier_decomposition": brier_decomposition(model_pairs),
+        "calibration": calibration_slope_intercept(model_pairs),
     }
 
 
