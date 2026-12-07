@@ -65,9 +65,15 @@ def _walk_matches(node: Any, out: list[dict[str, Any]]) -> None:
             _walk_matches(value, out)
 
 
-def _entries(client: FlashscoreClient) -> dict[str, dict[str, Any]]:
+def _flashscore_client() -> FlashscoreClient:
+    return FlashscoreClient()
+
+
+def _entries(client: FlashscoreClient, *, days_back: int = 0) -> dict[str, dict[str, Any]]:
     found: list[dict[str, Any]] = []
-    for payload in (_safe(client.live_matches, "tennis"), _safe(client.matches, "tennis")):
+    payloads = [_safe(client.live_matches, "tennis"), _safe(client.matches, "tennis")]
+    payloads.extend(_safe(client.matches, "tennis", offset) for offset in range(1, days_back + 1))
+    for payload in payloads:
         _walk_matches(payload, found)
     return {str(entry["id"]): entry for entry in found}
 
@@ -84,7 +90,7 @@ def _match_prior(prob: float | None, quotes: list[OddsQuote]) -> tuple[float | N
 
 
 def record(args: argparse.Namespace) -> int:
-    client = FlashscoreClient()
+    client = _flashscore_client()
     settings = Settings()
     entries = _entries(client)
     existing = {
@@ -162,12 +168,12 @@ def _write_records(path: Path | str, records: list[PaperSignal]) -> None:
 
 
 def settle(args: argparse.Namespace) -> int:
-    client = FlashscoreClient()
+    client = _flashscore_client()
     records = load_signals(args.log)
     open_ids = {record.match_id for record in records if record.status == "open"}
     finals = {}
     if open_ids:
-        entries = _entries(client)
+        entries = _entries(client, days_back=getattr(args, "days_back", 0))
         for match_id in open_ids:
             entry = entries.get(match_id)
             if entry is None:
@@ -222,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     rec.set_defaults(func=record)
 
     stl = sub.add_parser("settle", help="settle open signals against final scores")
+    stl.add_argument("--days-back", type=int, default=0)
     stl.set_defaults(func=settle)
 
     rep = sub.add_parser("report", help="staking summary")
@@ -234,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     cyc.add_argument("--limit", type=int, default=5)
     cyc.add_argument("--min-edge", type=float, default=0.03)
     cyc.add_argument("--bankroll", type=float, default=1000.0)
+    cyc.add_argument("--days-back", type=int, default=0)
     cyc.set_defaults(func=cycle)
 
     args = parser.parse_args(argv)
