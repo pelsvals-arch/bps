@@ -8,13 +8,32 @@
 - CI quality gates: ruff check/format, pyright, pytest+coverage, pip-audit; pre-commit config.
 - Snapshot freshness in `status`/`doctor`; adapter degraded/error observability.
 - Root `README.md` and `docs/ops/quality-gates.md`; CI/Make lint+format cover `scripts/`.
+- Read-only MCP server (`betdash mcp`) exposing status/health/signals/predictions/snapshots/events, plus local bookmaker API-discovery tooling (`scripts/browser_capture.py`, `scripts/har_summary.py`, `docs/ops/bookmaker-api-discovery.md`).
+- Shared worker pid lock so the dashboard/tray and the worker service cannot run collectors/trainers twice.
+- Scheduled snapshot retention in the worker (`SNAPSHOT_KEEP_DAYS`, default 90; `SNAPSHOT_PRUNE_INTERVAL_HOURS`, default 24) with `vacuum=False`.
+- Worker RSS logging and systemd memory limits (`MemoryHigh=4G`, `MemoryMax=6G`, `MemorySwapMax=1G`).
 
 ### Changed
 - Median consensus over per-book de-vig probabilities.
 - Deterministic collector payload hash (sha256).
 - Repository `status()`/read-only connection support for non-mutating checks.
+- Winline adapter decodes the real public WebSocket protocol (step-16 dictionaries, step-3 pre-match records, tennis match-winner market 491, odds `u16/100`) with real captured fixtures instead of a synthetic frame format.
+- Fonbet discovery sends browser headers (anti-bot HTML is triggered by the default httpx User-Agent) and degrades cleanly on non-JSON responses.
+- Trainer steps are incremental: deterministic prediction ids, no-op short-circuit, per-event regeneration, at most 200 new rows per step with persisted backlog, bounded checkpoint rows, cached OOF prefix and score distributions.
+- Snapshot freshness for training uses wall-clock age; handicap grouping keeps the p1-perspective line for both outcomes.
+- Maintenance pruning waits and retries on a busy database, reports the actual rowcount and can skip `VACUUM` (`vacuum=False`).
+- Backtest `hit_rate` is thresholded accuracy, matching the trainer's OOF hit rate.
+- Backend-selection OOF uses the trainer's 4 h embargo.
 
 ### Fixed
+- Tray deadlock (non-reentrant lock re-entry) on Start/Stop/Quit.
+- Missing market prior stored as `None` instead of `0.0`, so it is no longer scored as a real 0% market.
+- `snapshot_history(limit)` returns the newest rows instead of the oldest.
+- `model_version` is attributed to the current run id.
+- `resolve_tennis_market` is set-aware; set-to-set serve rotation respects games parity; Tennis Explorer super-tiebreak scores are no longer truncated.
+- Collector health writes can no longer abort a poll; overlapping fetches are skipped per adapter.
+- Prediction refresh clears stale rows via `replace_predictions(run_id, rows)`.
+- Trainer/worker shutdown no longer blocks on a running training step.
 - Tray AppIndicator backend/start-now behavior for KDE Wayland.
 - Autostart/systemd path quoting for paths with spaces.
 - Broad silent exception handlers replaced with logging in key paths.

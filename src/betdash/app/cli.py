@@ -282,6 +282,21 @@ def signals_cmd(limit: int = 20, min_edge: float = 0.03) -> None:
     )
 
 
+@app.command("mcp")
+def mcp_cmd() -> None:
+    """Run read-only MCP server (stdio) for local agents.
+
+    Exposes status/health/signals/predictions/snapshots/events as tools.
+    Requires optional dependency: pip install -e '.[mcp]'
+    """
+    try:
+        from betdash.mcp_server import main as mcp_main
+    except Exception as exc:
+        typer.echo(json.dumps({"ok": False, "error": str(exc)}, default=str))
+        raise typer.Exit(code=1)
+    mcp_main()
+
+
 @app.command("bet")
 def bet_cmd(
     prediction_id: str,

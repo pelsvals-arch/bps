@@ -24,4 +24,9 @@ make typecheck
 make test
 ```
 
+## Optional integrations
+
+- Read-only MCP server for local agents: `.venv/bin/python -m betdash.app mcp` (install with `pip install -e '.[mcp]'`).
+- Snapshot retention runs daily in the worker: `SNAPSHOT_KEEP_DAYS` (default 90) and `SNAPSHOT_PRUNE_INTERVAL_HOURS` (default 24). Manual check: `.venv/bin/python -m betdash.app prune-snapshots --keep-days 90 --dry-run`.
+
 See `docs/RELEASE-1.0.md` for release scope/limitations and `docs/ops/` for operations.

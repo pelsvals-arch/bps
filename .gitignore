@@ -19,3 +19,12 @@ src/*.egg-info/
 coverage.xml
 htmlcov/
 .coverage
+
+# local API discovery captures (may contain cookies/tokens)
+captures/
+.browser-profile/
+*.har
+*.har.json
+*.har.jsonl
+*.ndjson
+*.jsonl
