@@ -140,8 +140,12 @@ def normalize_odds(payload: Mapping[str, Any]) -> list[OddsQuote]:
             market = _market_key(scope, bet_type, line)
             if market is None:
                 continue
+            raw1 = first.get("value")
+            raw2 = second.get("value")
+            if raw1 is None or raw2 is None:
+                continue
             try:
-                odds1, odds2 = float(first.get("value")), float(second.get("value"))
+                odds1, odds2 = float(raw1), float(raw2)
             except (TypeError, ValueError):
                 continue
             if odds1 <= 1.0 or odds2 <= 1.0:

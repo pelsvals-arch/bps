@@ -215,14 +215,23 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
     for item in settled:
         bucket = by_market.setdefault(item.market, {"n": 0, "wins": 0, "staked": 0.0, "pnl": 0.0})
         stake = item.kelly_fraction * bankroll
-        bucket["n"] = int(bucket["n"]) + 1
-        bucket["wins"] = int(bucket["wins"]) + (1 if item.status == "won" else 0)
-        bucket["staked"] = float(bucket["staked"]) + stake
-        bucket["pnl"] = float(bucket["pnl"]) + (
-            stake * (item.odds - 1.0) if item.status == "won" else -stake
+        n = bucket.get("n")
+        wins_n = bucket.get("wins")
+        staked_n = bucket.get("staked")
+        pnl_n = bucket.get("pnl")
+        bucket["n"] = int(n) + 1 if isinstance(n, (int, float)) else 1
+        bucket["wins"] = (int(wins_n) if isinstance(wins_n, (int, float)) else 0) + (
+            1 if item.status == "won" else 0
         )
+        bucket["staked"] = (float(staked_n) if isinstance(staked_n, (int, float)) else 0.0) + stake
+        pnl_value = float(pnl_n) if isinstance(pnl_n, (int, float)) else 0.0
+        bucket["pnl"] = pnl_value + (stake * (item.odds - 1.0) if item.status == "won" else -stake)
     for bucket in by_market.values():
-        bucket["roi"] = float(bucket["pnl"]) / float(bucket["staked"]) if bucket["staked"] else None
+        staked_v = bucket.get("staked")
+        pnl_v = bucket.get("pnl")
+        staked_f = float(staked_v) if isinstance(staked_v, (int, float)) else 0.0
+        pnl_f = float(pnl_v) if isinstance(pnl_v, (int, float)) else 0.0
+        bucket["roi"] = pnl_f / staked_f if staked_f else None
     edges = [item.edge for item in items]
     return {
         "signals": len(items),
