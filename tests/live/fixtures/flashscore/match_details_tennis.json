@@ -1,0 +1,65 @@
+{
+  "id": "bq37KF2L",
+  "link": "https://www.flashscore.com/match/bq37KF2L/",
+  "sport": {
+    "id": 2,
+    "name": "Tennis",
+    "slug": "tennis"
+  },
+  "status": "live",
+  "stage": "Set 2",
+  "stage_id": 18,
+  "start_time": "2026-12-07T06:50:00Z",
+  "date": "2026-12-07",
+  "updated_at": "2026-12-07T07:13:29Z",
+  "home_score": 1,
+  "away_score": 0,
+  "winner": null,
+  "available_tabs": [
+    "statistics",
+    "point_by_point",
+    "odds",
+    "h2h",
+    "top_scorers",
+    "draw",
+    "broadcasts"
+  ],
+  "competition": {
+    "name": "Nonthaburi 3, hard",
+    "link": "https://www.flashscore.com/tennis/challenger-men-singles/nonthaburi-3/",
+    "country": {
+      "id": 186,
+      "name": "Thailand"
+    }
+  },
+  "round": "1/16-finals",
+  "home": {
+    "id": "W2w9KWsg",
+    "name": "Malaszszak M.",
+    "short_name": "MAL",
+    "link": "https://www.flashscore.com/player/malaszszak-markus/W2w9KWsg/",
+    "logo": "https://static.flashscore.com/res/image/data/ADaQuKcM-2FnYrBG2.png",
+    "country": {
+      "id": 186,
+      "name": "Thailand"
+    },
+    "is_team": false
+  },
+  "away": {
+    "id": "vD2Ddcni",
+    "name": "Uchiyama Y.",
+    "short_name": "UCH",
+    "link": "https://www.flashscore.com/player/uchiyama-yasutaka/vD2Ddcni/",
+    "logo": "https://static.flashscore.com/res/image/data/rg7oV2fM-8dLsPJea.png",
+    "country": {
+      "id": 100,
+      "name": "Japan"
+    },
+    "is_team": false
+  },
+  "is_national": false,
+  "has_statistics": true,
+  "has_player_statistics": false,
+  "has_missing_players": false,
+  "audio_stream_link": null
+}

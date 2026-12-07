@@ -31,6 +31,7 @@ from betdash.bets.journal import BetJournal
 from betdash.bets.signals import list_signals
 from betdash.config import Settings
 from betdash.db.repository import Repository
+from betdash.live.flashscore import FlashscoreClient, FlashscoreError
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,10 @@ app = typer.Typer(help="betdash personal betting/research system")
 
 def _repo() -> Repository:
     return Repository(Settings().db_path)
+
+
+def _flashscore_client() -> FlashscoreClient:
+    return FlashscoreClient()
 
 
 @app.command("check")
@@ -289,6 +294,65 @@ def signals_cmd(limit: int = 20, min_edge: float = 0.03) -> None:
     typer.echo(
         json.dumps(list_signals(_repo(), limit=limit, min_edge=min_edge), indent=2, default=str)
     )
+
+
+@app.command("flashscore")
+def flashscore_cmd(
+    live: bool = typer.Option(False, "--live", help="Live tennis matches."),
+    search: Optional[str] = typer.Option(
+        None, "--search", metavar="NAME", help="Search teams, players or competitions."
+    ),
+    match: Optional[str] = typer.Option(None, "--match", metavar="ID", help="Flashscore match id."),
+    section: str = typer.Option(
+        "details",
+        "--section",
+        help="Match section: details, statistics, h2h, points, odds, summary.",
+    ),
+    rankings: bool = typer.Option(False, "--rankings", help="Tennis rankings."),
+) -> None:
+    """Query the local Flashscore sidecar (JSON output)."""
+    try:
+        client = _flashscore_client()
+        if live:
+            payload = client.live_matches("tennis")
+        elif search:
+            payload = client.search(search)
+        elif match:
+            sections = {
+                "details": "match_details",
+                "statistics": "match_statistics",
+                "h2h": "match_h2h",
+                "points": "match_point_by_point",
+                "odds": "match_odds",
+                "summary": "match_summary",
+            }
+            method = sections.get(section.casefold())
+            if method is None:
+                typer.echo(
+                    json.dumps(
+                        {
+                            "error": f"unknown section: {section}",
+                            "sections": sorted(sections),
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+                raise typer.Exit(code=2)
+            payload = getattr(client, method)(match)
+        elif rankings:
+            payload = client.rankings("tennis")
+        else:
+            typer.echo(
+                json.dumps(
+                    {"error": "pass one of --live, --search, --match or --rankings"},
+                    ensure_ascii=False,
+                )
+            )
+            raise typer.Exit(code=2)
+    except FlashscoreError as exc:
+        typer.echo(json.dumps({"error": str(exc), "status": exc.status}, ensure_ascii=False))
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(payload, indent=2, default=str, ensure_ascii=False))
 
 
 @app.command("mcp")

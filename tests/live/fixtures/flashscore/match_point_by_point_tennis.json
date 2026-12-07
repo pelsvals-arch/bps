@@ -1,0 +1,164 @@
+{
+  "id": "bq37KF2L",
+  "link": "https://www.flashscore.com/match/bq37KF2L/",
+  "sport": {
+    "id": 2,
+    "name": "Tennis",
+    "slug": "tennis"
+  },
+  "status": "live",
+  "stage": "Set 2",
+  "stage_id": 18,
+  "start_time": "2026-12-07T06:50:00Z",
+  "date": "2026-12-07",
+  "updated_at": "2026-12-07T07:13:29Z",
+  "home_score": 1,
+  "away_score": 0,
+  "winner": null,
+  "available_tabs": [
+    "statistics",
+    "point_by_point",
+    "h2h",
+    "top_scorers",
+    "draw",
+    "broadcasts"
+  ],
+  "set_count": 1,
+  "sets": [
+    {
+      "name": "Set 1",
+      "games": [
+        {
+          "home_games": 1,
+          "away_games": 0,
+          "server": "home",
+          "winner": "home",
+          "is_break": false,
+          "points": [
+            {
+              "score": "15:0",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "30:0",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "40:0",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            }
+          ]
+        },
+        {
+          "home_games": 1,
+          "away_games": 1,
+          "server": "away",
+          "winner": "away",
+          "is_break": false,
+          "points": [
+            {
+              "score": "0:15",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "15:15",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "15:30",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "15:40",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "30:40",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            }
+          ]
+        },
+        {
+          "home_games": 2,
+          "away_games": 1,
+          "server": "home",
+          "winner": "home",
+          "is_break": false,
+          "points": [
+            {
+              "score": "0:15",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "0:30",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "0:40",
+              "is_break_point": true,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "15:40",
+              "is_break_point": true,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "30:40",
+              "is_break_point": true,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "40:40",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            },
+            {
+              "score": "A:40",
+              "is_break_point": false,
+              "is_set_point": false,
+              "is_match_point": false
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "current_game": {
+    "name": "Current game",
+    "points": [
+      {
+        "side": "home",
+        "value": "0"
+      },
+      {
+        "side": "away",
+        "value": "0"
+      }
+    ]
+  }
+}

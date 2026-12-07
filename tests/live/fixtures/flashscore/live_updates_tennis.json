@@ -1,0 +1,42 @@
+{
+  "sport": {
+    "id": 2,
+    "name": "Tennis",
+    "slug": "tennis"
+  },
+  "count": 2,
+  "updates": [
+    {
+      "id": "YN2EbYu2",
+      "link": "https://www.flashscore.com/match/YN2EbYu2/",
+      "stage": "Set 1 - Tiebreak",
+      "stage_id": 47,
+      "status": "live",
+      "current_game": {
+        "home_points": "3",
+        "away_points": null,
+        "serving": "away"
+      }
+    },
+    {
+      "id": "bq37KF2L",
+      "link": "https://www.flashscore.com/match/bq37KF2L/",
+      "stage": "Set 2",
+      "stage_id": 18,
+      "status": "live",
+      "home_score": 1,
+      "current_game": {
+        "home_points": "0",
+        "away_points": "0",
+        "serving": "away"
+      },
+      "periods": [
+        {
+          "name": "Set 2",
+          "home": 0,
+          "away": 0
+        }
+      ]
+    }
+  ]
+}

@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     max_daily_exposure: float = 500.0
     alert_webhook_url: str | None = None
     alert_degraded_polls: int = 5
+    flashscore_api_url: str = "http://127.0.0.1:8000"
 
     @model_validator(mode="after")
     def _resolve_paths(self) -> "Settings":

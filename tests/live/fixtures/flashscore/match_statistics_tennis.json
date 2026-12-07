@@ -1,0 +1,92 @@
+{
+  "id": "bq37KF2L",
+  "link": "https://www.flashscore.com/match/bq37KF2L/",
+  "sport": {
+    "id": 2,
+    "name": "Tennis",
+    "slug": "tennis"
+  },
+  "status": "live",
+  "stage": "Set 2",
+  "stage_id": 18,
+  "start_time": "2026-12-07T06:50:00Z",
+  "date": "2026-12-07",
+  "updated_at": "2026-12-07T07:13:29Z",
+  "home_score": 1,
+  "away_score": 0,
+  "winner": null,
+  "available_tabs": [
+    "statistics",
+    "point_by_point",
+    "h2h",
+    "top_scorers",
+    "draw",
+    "broadcasts"
+  ],
+  "period_count": 1,
+  "periods": [
+    {
+      "period": "Match",
+      "groups": [
+        {
+          "category": "Service",
+          "statistics": [
+            {
+              "id": null,
+              "name": "Aces",
+              "home": "3",
+              "away": "1",
+              "home_value": 3.0,
+              "away_value": 1.0
+            },
+            {
+              "id": null,
+              "name": "Double Faults",
+              "home": "0",
+              "away": "0",
+              "home_value": 0.0,
+              "away_value": 0.0
+            },
+            {
+              "id": null,
+              "name": "1st serve percentage",
+              "home": "50%",
+              "away": "35%",
+              "home_value": 50.0,
+              "away_value": 35.0
+            }
+          ]
+        },
+        {
+          "category": "Return",
+          "statistics": [
+            {
+              "id": null,
+              "name": "1st return points won",
+              "home": "67% (4/6)",
+              "away": "36% (4/11)",
+              "home_value": 67.0,
+              "away_value": 36.0
+            },
+            {
+              "id": null,
+              "name": "2nd return points won",
+              "home": "55% (6/11)",
+              "away": "36% (4/11)",
+              "home_value": 55.0,
+              "away_value": 36.0
+            },
+            {
+              "id": null,
+              "name": "Break Points Converted",
+              "home": "2/3",
+              "away": "0/3",
+              "home_value": 2.0,
+              "away_value": 0.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
