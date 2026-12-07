@@ -26,7 +26,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from betdash.config import Settings
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
-from betdash.live.live_odds import normalize_odds, quote_probabilities, value_signals
+from betdash.live.live_odds import (
+    OddsQuote,
+    normalize_odds,
+    quote_probabilities,
+    value_signals,
+)
 from betdash.live.paper_trade import (
     PaperSignal,
     append_signals,
@@ -67,11 +72,25 @@ def _entries(client: FlashscoreClient) -> dict[str, dict[str, Any]]:
     return {str(entry["id"]): entry for entry in found}
 
 
+def _match_prior(prob: float | None, quotes: list[OddsQuote]) -> tuple[float | None, str]:
+    """Use the explicit probability, else the de-vigged live match-winner market."""
+    if prob is not None:
+        return prob, "manual"
+    winners = [quote for quote in quotes if quote.market == "match_winner" and quote.live]
+    if not winners:
+        return None, "none"
+    fair = [quote.fair_probabilities()[0] for quote in winners]
+    return sum(fair) / len(fair), "market"
+
+
 def record(args: argparse.Namespace) -> int:
     client = FlashscoreClient()
     settings = Settings()
     entries = _entries(client)
-    existing = {signal.key for signal in load_signals(args.log)}
+    existing = {
+        (signal.match_id, signal.market, signal.line, signal.side)
+        for signal in load_signals(args.log)
+    }
     recorded: list[PaperSignal] = []
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for match_id, entry in list(entries.items())[: args.limit]:
@@ -81,8 +100,11 @@ def record(args: argparse.Namespace) -> int:
         quotes = normalize_odds(_safe(client.match_odds, match_id))
         if not quotes:
             continue
+        prior, prior_source = _match_prior(args.prob, quotes)
+        if prior is None:
+            continue
         points = _safe(client.match_point_by_point, match_id)
-        report = forecast_from_flashscore(entry, points, args.prob, best_of=args.best_of)
+        report = forecast_from_flashscore(entry, points, prior, best_of=args.best_of)
         serve = report.get("serve_point_probability") or {}
         probabilities = quote_probabilities(
             state,
@@ -115,24 +137,28 @@ def record(args: argparse.Namespace) -> int:
                     "sets": [state.sets_p1, state.sets_p2],
                     "games": [state.games_p1, state.games_p2],
                     "points": [state.points_p1, state.points_p2],
+                    "prior": round(prior, 4),
+                    "prior_source": prior_source,
                 },
             )
-            if item.key in existing:
+            key = (item.match_id, item.market, item.line, item.side)
+            if key in existing:
                 continue
-            existing.add(item.key)
+            existing.add(key)
             recorded.append(item)
     written = append_signals(args.log, recorded)
     print(json.dumps({"ok": True, "recorded": written, "log": str(args.log)}, ensure_ascii=False))
     return 0
 
 
-def _write_records(path: Path, records: list[PaperSignal]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+def _write_records(path: Path | str, records: list[PaperSignal]) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
     with tmp.open("w", encoding="utf-8") as handle:
         for record in records:
             handle.write(json.dumps(record.as_dict(), ensure_ascii=False, default=str) + "\n")
-    os.replace(tmp, path)
+    os.replace(tmp, target)
 
 
 def settle(args: argparse.Namespace) -> int:
@@ -171,13 +197,25 @@ def report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cycle(args: argparse.Namespace) -> int:
+    """Record, settle and report in one timer-friendly run."""
+    record(args)
+    settle(args)
+    return report(args)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", default=str(DEFAULT_LOG), help="signal JSONL path")
     sub = parser.add_subparsers(dest="command", required=True)
 
     rec = sub.add_parser("record", help="record live value signals")
-    rec.add_argument("--prob", type=float, default=0.5, help="pre-match P(player 1 wins)")
+    rec.add_argument(
+        "--prob",
+        type=float,
+        default=None,
+        help="pre-match P(player 1 wins); default: live match-winner market",
+    )
     rec.add_argument("--best-of", type=int, default=3, choices=(3, 5))
     rec.add_argument("--limit", type=int, default=5)
     rec.add_argument("--min-edge", type=float, default=0.03)
@@ -189,6 +227,14 @@ def main(argv: list[str] | None = None) -> int:
     rep = sub.add_parser("report", help="staking summary")
     rep.add_argument("--bankroll", type=float, default=1000.0)
     rep.set_defaults(func=report)
+
+    cyc = sub.add_parser("cycle", help="record, settle and report once")
+    cyc.add_argument("--prob", type=float, default=None)
+    cyc.add_argument("--best-of", type=int, default=3, choices=(3, 5))
+    cyc.add_argument("--limit", type=int, default=5)
+    cyc.add_argument("--min-edge", type=float, default=0.03)
+    cyc.add_argument("--bankroll", type=float, default=1000.0)
+    cyc.set_defaults(func=cycle)
 
     args = parser.parse_args(argv)
     return int(args.func(args) or 0)
