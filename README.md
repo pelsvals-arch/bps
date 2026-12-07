@@ -24,6 +24,19 @@ make typecheck
 make test
 ```
 
+## Odds utilities
+
+Local conversion/value helpers (no paid APIs):
+
+```bash
+.venv/bin/python -m betdash.app odds convert --american -200
+.venv/bin/python -m betdash.app odds ev --odds 2.0 --probability 0.6 --stake 10
+.venv/bin/python -m betdash.app odds parlay --odds 2.0 --odds 1.5
+.venv/bin/python -m betdash.app odds arb --match <flashscore-id>
+```
+
+`odds arb` uses the local Flashscore sidecar; it reports best cross-book prices and informational arbitrage/middle windows only, never places bets.
+
 ## Optional integrations
 
 - Read-only MCP server for local agents: `.venv/bin/python -m betdash.app mcp` (install with `pip install -e '.[mcp]'`).

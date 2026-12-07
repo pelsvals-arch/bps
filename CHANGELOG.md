@@ -12,6 +12,7 @@
 - Shared worker pid lock so the dashboard/tray and the worker service cannot run collectors/trainers twice.
 - Scheduled snapshot retention in the worker (`SNAPSHOT_KEEP_DAYS`, default 90; `SNAPSHOT_PRUNE_INTERVAL_HOURS`, default 24) with `vacuum=False`.
 - Worker RSS logging and systemd memory limits (`MemoryHigh=4G`, `MemoryMax=6G`, `MemorySwapMax=1G`).
+- Local odds math module and CLI (`betdash odds convert|ev|parlay|arb`) plus informational live cross-book best-price/arbitrage checks from the Flashscore sidecar.
 
 ### Changed
 - Median consensus over per-book de-vig probabilities.
