@@ -148,3 +148,16 @@ def test_summarize_metrics() -> None:
     assert summary["pnl"] == pytest.approx(50.0)
     assert summary["roi"] == pytest.approx(50.0 / 150.0)
     assert summary["by_market"]["match_winner"]["n"] == 2
+
+
+def test_summarize_reports_max_drawdown_and_avg_odds() -> None:
+    records = [
+        _signal(status="won", odds=2.0, kelly_fraction=0.1),
+        _signal(status="lost", odds=2.0, kelly_fraction=0.2),
+        _signal(status="won", odds=3.0, kelly_fraction=0.1),
+    ]
+    summary = summarize(records, bankroll=1000.0)
+    # sequential P&L: +100, -200, +200 -> peak 100, trough -100
+    assert summary["max_drawdown"] == pytest.approx(200.0)
+    assert summary["max_drawdown_pct"] == pytest.approx(200.0 / 1100.0)
+    assert summary["avg_odds"] == pytest.approx(7.0 / 3.0)

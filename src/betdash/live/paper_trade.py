@@ -210,6 +210,14 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
         else -item.kelly_fraction * bankroll
         for item in settled
     )
+    equity = float(bankroll)
+    peak = equity
+    max_drawdown = 0.0
+    for item in settled:
+        stake = item.kelly_fraction * bankroll
+        equity += stake * (item.odds - 1.0) if item.status == "won" else -stake
+        peak = max(peak, equity)
+        max_drawdown = max(max_drawdown, peak - equity)
     wins = sum(1 for item in settled if item.status == "won")
     by_market: dict[str, dict[str, float | int | None]] = {}
     for item in settled:
@@ -242,6 +250,9 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
         "losses": len(settled) - wins,
         "hit_rate": wins / len(settled) if settled else None,
         "avg_edge": sum(edges) / len(edges) if edges else None,
+        "avg_odds": sum(item.odds for item in settled) / len(settled) if settled else None,
+        "max_drawdown": round(max_drawdown, 2),
+        "max_drawdown_pct": max_drawdown / peak if peak > 0 else None,
         "bankroll": bankroll,
         "staked": round(staked, 2),
         "pnl": round(pnl, 2),
