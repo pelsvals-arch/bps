@@ -473,6 +473,8 @@ class Trainer:
 
         candidates: list[tuple[datetime, str, Any, dict[str, Any], int]] = []
         for event in events:
+            if self._stop_event.is_set():
+                break
             if event.event_uid in processed_uids:
                 continue
             result = results_dict.get(event.event_uid)
@@ -489,6 +491,8 @@ class Trainer:
         candidates.sort(key=lambda x: (x[0], x[1]))
         new_rows: list[dict[str, Any]] = []
         for start_at, _uid, event, result, actual in candidates:
+            if self._stop_event.is_set():
+                break
             if str(event.sport) != TENNIS_ONLY_SPORT:
                 continue
             # Resolve the decision time lazily: it is a per-event DB query, and

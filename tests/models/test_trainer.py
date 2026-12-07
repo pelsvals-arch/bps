@@ -825,6 +825,19 @@ def test_step_exits_between_phases_when_stopped(tmp_path, monkeypatch):
     assert run.run_id
 
 
+def test_collect_new_rows_stops_before_inspecting_backlog(tmp_path, monkeypatch):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    class ExplodingEvent:
+        def __getattr__(self, name: str) -> object:
+            raise AssertionError(f"must not inspect events after stop ({name})")
+
+    monkeypatch.setattr(t.repo, "events_for_resolution", lambda: [ExplodingEvent()])
+    t._stop_event.set()
+
+    assert t._collect_new_rows({}, {}, set()) == []
+
+
 def test_checkpoint_compacts_processed_rows(tmp_path):
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
