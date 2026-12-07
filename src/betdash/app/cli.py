@@ -32,8 +32,9 @@ from betdash.bets.signals import list_signals
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
-from betdash.live.live_odds import normalize_odds, value_signals
+from betdash.live.live_odds import normalize_odds, quote_probabilities, value_signals
 from betdash.tennis.h2h import h2h_adjusted_probability, h2h_summary_from_flashscore
+from betdash.tennis.live import live_state_from_flashscore
 from betdash.tennis.live_markets import find_match, forecast_from_flashscore
 from betdash.tennis.match_stats import serve_coverage, statistics_summary
 
@@ -413,6 +414,17 @@ def live_forecast_cmd(
                     "match_winner": report["markets"]["match_winner"],
                     "set_winner": report["markets"]["set_winner"],
                 }
+                state = live_state_from_flashscore(entry)
+                if state is not None:
+                    serve = report.get("serve_point_probability") or {}
+                    probabilities.update(
+                        quote_probabilities(
+                            state,
+                            float(serve.get("p1", 0.62)),
+                            float(serve.get("p2", 0.62)),
+                            quotes,
+                        )
+                    )
                 signals = value_signals(
                     quotes,
                     probabilities,
