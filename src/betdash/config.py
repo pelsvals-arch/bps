@@ -44,6 +44,14 @@ class Settings(BaseSettings):
     max_predictions: int = 2000
     tennis_prediction_horizon_hours: int = 72
     dashboard_workers_enabled: bool = True
+    holdout_days: int = 60
+    calibration_min_samples: int = 100
+    kelly_fraction: float = 0.25
+    min_edge: float = 0.03
+    max_event_exposure: float = 100.0
+    max_daily_exposure: float = 500.0
+    alert_webhook_url: str | None = None
+    alert_degraded_polls: int = 5
 
     @model_validator(mode="after")
     def _resolve_paths(self) -> "Settings":
