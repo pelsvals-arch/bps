@@ -31,8 +31,19 @@ from betdash.bets.journal import BetJournal
 from betdash.bets.signals import list_signals
 from betdash.config import Settings
 from betdash.db.repository import Repository
+from betdash.live.arb import quote_report
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
 from betdash.live.live_odds import normalize_odds, quote_probabilities, value_signals
+from betdash.markets.odds_math import (
+    american_to_decimal,
+    breakeven_probability,
+    decimal_to_american,
+    decimal_to_fractional,
+    expected_value,
+    fractional_to_decimal,
+    implied_probability,
+    parlay_decimal,
+)
 from betdash.tennis.h2h import h2h_adjusted_probability, h2h_summary_from_flashscore
 from betdash.tennis.live import live_state_from_flashscore
 from betdash.tennis.live_markets import find_match, forecast_from_flashscore
@@ -41,6 +52,8 @@ from betdash.tennis.match_stats import serve_coverage, statistics_summary
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(help="betdash personal betting/research system")
+odds_app = typer.Typer(help="Local odds math and cross-book checks")
+app.add_typer(odds_app, name="odds")
 
 
 def _repo() -> Repository:
@@ -455,6 +468,93 @@ def live_forecast_cmd(
         typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
         raise typer.Exit(code=1) from exc
     typer.echo(json.dumps(report, indent=2, ensure_ascii=False, default=str))
+
+
+@odds_app.command("convert")
+def odds_convert_cmd(
+    american: Optional[float] = typer.Option(None, "--american", help="American odds."),
+    decimal: Optional[float] = typer.Option(None, "--decimal", help="Decimal odds."),
+    fractional: Optional[str] = typer.Option(
+        None, "--fractional", help="Fractional odds, e.g. 5/2."
+    ),
+) -> None:
+    """Convert odds formats."""
+    try:
+        if american is not None:
+            dec = american_to_decimal(american)
+        elif decimal is not None:
+            dec = decimal
+        elif fractional is not None:
+            dec = fractional_to_decimal(fractional)
+        else:
+            raise ValueError("pass one of --american, --decimal or --fractional")
+        if dec is None or dec <= 1.0:
+            raise ValueError("odds must be > 1.0")
+        payload = {
+            "decimal": round(dec, 6),
+            "american": decimal_to_american(dec),
+            "fractional": decimal_to_fractional(dec),
+        }
+    except ValueError as exc:
+        typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(payload, ensure_ascii=False))
+
+
+@odds_app.command("ev")
+def odds_ev_cmd(
+    odds: float = typer.Option(..., "--odds", help="Decimal odds."),
+    probability: float = typer.Option(..., "--probability", help="Model probability."),
+    stake: float = typer.Option(1.0, "--stake", help="Stake for currency EV."),
+) -> None:
+    """Expected value and break-even probability."""
+    try:
+        payload = {
+            "odds": odds,
+            "probability": probability,
+            "stake": stake,
+            "expected_value": round(expected_value(odds, probability, stake), 6),
+            "breakeven_probability": round(breakeven_probability(odds), 6),
+            "implied_probability": round(implied_probability(odds), 6),
+        }
+    except ValueError as exc:
+        typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(payload, ensure_ascii=False))
+
+
+@odds_app.command("parlay")
+def odds_parlay_cmd(
+    odds: list[float] = typer.Option(..., "--odds", help="Decimal leg (repeatable)."),
+) -> None:
+    """Multiply decimal legs into one parlay price."""
+    try:
+        payload = {"legs": odds, "decimal": round(parlay_decimal(odds), 6)}
+        payload["american"] = decimal_to_american(payload["decimal"])
+    except ValueError as exc:
+        typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(payload, ensure_ascii=False))
+
+
+@odds_app.command("arb")
+def odds_arb_cmd(
+    match: Optional[str] = typer.Option(None, "--match", metavar="ID", help="Flashscore match id."),
+    live_only: bool = typer.Option(True, "--live-only/--all", help="Only live bets."),
+) -> None:
+    """Cross-book best prices and arbitrage checks from Flashscore odds."""
+    try:
+        client = _flashscore_client()
+        if match:
+            payload = client.match_odds(match)
+        else:
+            payload = client.live_matches("tennis")
+        report = quote_report(normalize_odds(payload), live_only=live_only)
+        report = {"quote_count": len(normalize_odds(payload)), **report}
+    except (FlashscoreError, ValueError) as exc:
+        typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(report, indent=2, default=str, ensure_ascii=False))
 
 
 @app.command("mcp")
