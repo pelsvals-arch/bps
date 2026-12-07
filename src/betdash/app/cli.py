@@ -363,8 +363,12 @@ def flashscore_cmd(
 @app.command("live-forecast")
 def live_forecast_cmd(
     match: str = typer.Option(..., "--match", metavar="ID", help="Flashscore match id."),
-    prob: float = typer.Option(
-        0.5, "--prob", min=0.01, max=0.99, help="Pre-match P(player 1 wins)."
+    prob: Optional[float] = typer.Option(
+        None,
+        "--prob",
+        min=0.01,
+        max=0.99,
+        help="Pre-match P(player 1 wins); default: live match-winner market or 0.5.",
     ),
     best_of: int = typer.Option(3, "--best-of", help="Best of 3 or 5."),
     odds: bool = typer.Option(False, "--odds", help="Include bookmaker odds and value signals."),
@@ -383,7 +387,24 @@ def live_forecast_cmd(
             point_by_point = client.match_point_by_point(match)
         except FlashscoreError:
             point_by_point = None
-        report = forecast_from_flashscore(entry, point_by_point, prob, best_of=best_of)
+        try:
+            odds_payload = client.match_odds(match)
+        except FlashscoreError:
+            odds_payload = None
+        quotes = normalize_odds(odds_payload) if odds_payload else []
+        if prob is None:
+            winners = [q for q in quotes if q.market == "match_winner" and q.live]
+            if winners:
+                prior = sum(q.fair_probabilities()[0] for q in winners) / len(winners)
+                prior_source = "market"
+            else:
+                prior = 0.5
+                prior_source = "default"
+        else:
+            prior = prob
+            prior_source = "manual"
+        report = forecast_from_flashscore(entry, point_by_point, prior, best_of=best_of)
+        report["prior_source"] = prior_source
         home = str((entry.get("home") or {}).get("name") or "")
         away = str((entry.get("away") or {}).get("name") or "")
         try:
@@ -403,39 +424,33 @@ def live_forecast_cmd(
         if stats_payload:
             report["statistics"] = statistics_summary(stats_payload)
         report["serve_coverage"] = serve_coverage(report.get("serve_observations") or {})
-        if odds:
-            try:
-                odds_payload = client.match_odds(match)
-            except FlashscoreError:
-                odds_payload = None
-            if odds_payload:
-                quotes = normalize_odds(odds_payload)
-                probabilities = {
-                    "match_winner": report["markets"]["match_winner"],
-                    "set_winner": report["markets"]["set_winner"],
-                }
-                state = live_state_from_flashscore(entry)
-                if state is not None:
-                    serve = report.get("serve_point_probability") or {}
-                    probabilities.update(
-                        quote_probabilities(
-                            state,
-                            float(serve.get("p1", 0.62)),
-                            float(serve.get("p2", 0.62)),
-                            quotes,
-                        )
+        if odds and quotes:
+            probabilities = {
+                "match_winner": report["markets"]["match_winner"],
+                "set_winner": report["markets"]["set_winner"],
+            }
+            state = live_state_from_flashscore(entry)
+            if state is not None:
+                serve = report.get("serve_point_probability") or {}
+                probabilities.update(
+                    quote_probabilities(
+                        state,
+                        float(serve.get("p1", 0.62)),
+                        float(serve.get("p2", 0.62)),
+                        quotes,
                     )
-                signals = value_signals(
-                    quotes,
-                    probabilities,
-                    min_edge=min_edge,
-                    kelly_fraction=Settings().kelly_fraction,
                 )
-                report["odds"] = {
-                    "quote_count": len(quotes),
-                    "quotes": [quote.as_dict() for quote in quotes],
-                    "value_signals": [signal.as_dict() for signal in signals],
-                }
+            signals = value_signals(
+                quotes,
+                probabilities,
+                min_edge=min_edge,
+                kelly_fraction=Settings().kelly_fraction,
+            )
+            report["odds"] = {
+                "quote_count": len(quotes),
+                "quotes": [quote.as_dict() for quote in quotes],
+                "value_signals": [signal.as_dict() for signal in signals],
+            }
     except (FlashscoreError, ValueError) as exc:
         typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
         raise typer.Exit(code=1) from exc
