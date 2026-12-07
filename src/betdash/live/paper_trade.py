@@ -8,6 +8,7 @@ money is involved.
 from __future__ import annotations
 
 import json
+import random
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -199,6 +200,43 @@ def settle_records(
     return settled
 
 
+def _bootstrap_roi_ci(
+    settled: list[PaperSignal], bankroll: float, *, samples: int = 2000, seed: int = 7
+) -> tuple[float, float] | None:
+    """Percentile CI for ROI, resampling settled signals with a fixed seed."""
+    if not settled:
+        return None
+    rng = random.Random(seed)
+    values: list[float] = []
+    for _ in range(samples):
+        sample = [settled[rng.randrange(len(settled))] for _ in settled]
+        staked = sum(item.kelly_fraction * bankroll for item in sample)
+        pnl = sum(
+            item.kelly_fraction * bankroll * (item.odds - 1.0)
+            if item.status == "won"
+            else -item.kelly_fraction * bankroll
+            for item in sample
+        )
+        values.append(pnl / staked if staked else 0.0)
+    values.sort()
+    return values[int(0.025 * samples)], values[min(samples - 1, int(0.975 * samples))]
+
+
+def _bootstrap_hit_rate_ci(
+    settled: list[PaperSignal], *, samples: int = 2000, seed: int = 7
+) -> tuple[float, float] | None:
+    """Percentile CI for hit rate, resampling settled signals with a fixed seed."""
+    if not settled:
+        return None
+    rng = random.Random(seed)
+    values: list[float] = []
+    for _ in range(samples):
+        sample = [settled[rng.randrange(len(settled))] for _ in settled]
+        values.append(sum(1 for item in sample if item.status == "won") / len(sample))
+    values.sort()
+    return values[int(0.025 * samples)], values[min(samples - 1, int(0.975 * samples))]
+
+
 def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[str, Any]:
     """Staking summary: every settled signal risks ``kelly_fraction * bankroll``."""
     items = list(records)
@@ -317,6 +355,8 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
         "staked": round(staked, 2),
         "pnl": round(pnl, 2),
         "roi": pnl / staked if staked else None,
+        "roi_ci95": _bootstrap_roi_ci(settled, bankroll),
+        "hit_rate_ci95": _bootstrap_hit_rate_ci(settled),
         "by_market": by_market,
         "by_edge": by_edge,
         "by_prior_source": by_prior_source,

@@ -224,3 +224,19 @@ def test_summarize_reports_edge_buckets() -> None:
     high = by_edge[">=0.3"]
     assert high["n"] == 1
     assert high["pnl"] == pytest.approx(150.0)
+
+
+def test_summarize_reports_bootstrap_confidence_intervals() -> None:
+    records = [
+        _signal(status="won", odds=2.0, kelly_fraction=0.1),
+        _signal(status="lost", odds=2.0, kelly_fraction=0.1),
+        _signal(status="won", odds=3.0, kelly_fraction=0.1),
+    ]
+    summary = summarize(records, bankroll=1000.0)
+    roi_ci = summary["roi_ci95"]
+    hit_rate_ci = summary["hit_rate_ci95"]
+    assert roi_ci is not None
+    assert hit_rate_ci is not None
+    assert roi_ci[0] <= summary["roi"] <= roi_ci[1]
+    assert hit_rate_ci[0] <= summary["hit_rate"] <= hit_rate_ci[1]
+    assert summary["roi_ci95"] == summarize(records, bankroll=1000.0)["roi_ci95"]
