@@ -32,6 +32,7 @@ from betdash.bets.signals import list_signals
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
+from betdash.tennis.h2h import h2h_adjusted_probability, h2h_summary_from_flashscore
 from betdash.tennis.live_markets import find_match, forecast_from_flashscore
 
 logger = logging.getLogger(__name__)
@@ -378,6 +379,18 @@ def live_forecast_cmd(
         except FlashscoreError:
             point_by_point = None
         report = forecast_from_flashscore(entry, point_by_point, prob, best_of=best_of)
+        home = str((entry.get("home") or {}).get("name") or "")
+        away = str((entry.get("away") or {}).get("name") or "")
+        try:
+            h2h_payload = client.match_h2h(match)
+        except FlashscoreError:
+            h2h_payload = None
+        if h2h_payload and home and away:
+            summary = h2h_summary_from_flashscore(h2h_payload, home, away)
+            report["h2h"] = summary.as_dict()
+            winner = report["markets"]["match_winner"]
+            adjusted = h2h_adjusted_probability(float(winner["p1"]), summary)
+            winner["h2h_adjusted"] = {"p1": round(adjusted, 4), "p2": round(1 - adjusted, 4)}
     except (FlashscoreError, ValueError) as exc:
         typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
         raise typer.Exit(code=1) from exc
