@@ -175,7 +175,7 @@ def _fmt(value: Any) -> str:
 def _summary_line(label: str, entry: dict[str, Any]) -> str:
     return (
         f"  {label:<20} n={entry['n']:<5} log_loss={_fmt(entry['log_loss'])} "
-        f"brier={_fmt(entry['brier'])} ece={_fmt(entry['ece'])}"
+        f"brier={_fmt(entry['brier'])} ece={_fmt(entry['ece'])} auc={_fmt(entry.get('auc'))}"
     )
 
 
@@ -225,11 +225,21 @@ def render_report(report: dict[str, Any]) -> str:
         f"({report['holdout_rows']}/{report['rows']} rows, model={report['model_type'] or 'none'})",
         f"  n={holdout['n']} log_loss={_fmt(holdout['log_loss'])} "
         f"brier={_fmt(holdout['brier'])} accuracy={_fmt(holdout['accuracy'])} "
-        f"ece={_fmt(holdout['ece'])}",
+        f"ece={_fmt(holdout['ece'])} auc={_fmt(holdout.get('auc'))}",
         f"  market log_loss={_fmt(holdout['market_log_loss'])} "
         f"delta log_loss={_fmt(holdout['delta_log_loss'])} "
-        f"delta brier={_fmt(holdout['delta_brier'])}",
+        f"delta brier={_fmt(holdout['delta_brier'])} "
+        f"market auc={_fmt(holdout.get('market_auc'))}",
     ]
+    calibration = holdout.get("calibration") or {}
+    decomposition = holdout.get("brier_decomposition") or {}
+    lines.append(
+        f"  calibration slope={_fmt(calibration.get('slope'))} "
+        f"intercept={_fmt(calibration.get('intercept'))} | "
+        f"brier decomposition: reliability={_fmt(decomposition.get('reliability'))} "
+        f"resolution={_fmt(decomposition.get('resolution'))} "
+        f"uncertainty={_fmt(decomposition.get('uncertainty'))}"
+    )
     ci = report["bootstrap"]["delta_log_loss"]
     lines.append(
         f"  95% CI delta log-loss: [{_fmt(ci['lo'])}, {_fmt(ci['hi'])}] mean={_fmt(ci['mean'])}"
