@@ -60,6 +60,38 @@ def test_build_report_fits_only_on_pre_holdout_rows(tmp_path, monkeypatch):
     assert report["holdout_rows"] == 1
     assert report["holdout"]["n"] == 1
     assert report["bootstrap"]["resamples"] == 50
+    assert report["groups"]["match_winner"]["holdout_raw"]["n"] == 1
+    assert report["groups"]["total_games"]["holdout_raw"]["n"] == 0
+    assert report["groups"]["match_winner"]["holdout_raw"]["bins"][0]["direction"] in {
+        "over",
+        "under",
+        "none",
+    }
+
+
+def _group_entry(n: int = 0, bins: list[dict] | None = None) -> dict:
+    reliability = {
+        "n": n,
+        "log_loss": 0.5 if n else None,
+        "brier": 0.2 if n else None,
+        "ece": 0.1 if n else None,
+        "bins": bins or [],
+    }
+    return {
+        "pre_holdout_oof": dict(reliability),
+        "holdout_raw": dict(reliability),
+        "holdout_calibrated": dict(reliability),
+        "calibration": None,
+        "method_comparison": {
+            "min_samples": 100,
+            "folds": [],
+            "methods": {},
+            "best": None,
+            "reason": "insufficient pre-holdout samples",
+        }
+        if n
+        else None,
+    }
 
 
 def test_render_report_prints_holdout_metrics():
@@ -82,9 +114,30 @@ def test_render_report_prints_holdout_metrics():
         },
         "bootstrap": {"delta_log_loss": {"mean": 0.1, "lo": 0.0, "hi": 0.2}},
         "segments": {},
+        "groups": {
+            "match_winner": _group_entry(
+                1,
+                [
+                    {
+                        "bin_lo": 0.6,
+                        "bin_hi": 0.7,
+                        "count": 1.0,
+                        "avg_pred": 0.65,
+                        "avg_actual": 0.0,
+                        "gap": 0.65,
+                        "direction": "over",
+                    }
+                ],
+            ),
+            "total_games": _group_entry(),
+        },
     }
 
     text = module.render_report(report)
 
     assert "Holdout" in text
     assert "delta log-loss" in text
+    assert "Calibration by market group" in text
+    assert "match_winner" in text
+    assert "over" in text
+    assert "total_games: no rows" in text

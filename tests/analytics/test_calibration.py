@@ -35,6 +35,23 @@ def test_calibration_report_exposes_bin_gaps():
     assert any(abs(b["avg_pred"] - b["avg_actual"]) > 0.1 for b in report["bins"])
 
 
+def test_calibration_bins_partition_the_sample():
+    pairs = [(0.05, 0), (0.15, 0), (0.25, 1), (0.55, 1), (0.65, 0), (0.85, 1), (0.95, 1)]
+
+    report = calibration_report(pairs)
+
+    assert sum(int(bucket["count"]) for bucket in report["bins"]) == report["n"]
+    assert len(report["bins"]) <= 10
+
+
+def test_calibration_bins_expose_error_direction():
+    over = calibration_report([(0.9, 0)] * 5)
+    under = calibration_report([(0.1, 1)] * 5)
+
+    assert over["bins"][0]["direction"] == "over"
+    assert under["bins"][0]["direction"] == "under"
+
+
 def test_market_comparison_scores_model_against_devigged_market():
     rows = [
         (0.60, 0.55, 1),
@@ -45,6 +62,9 @@ def test_market_comparison_scores_model_against_devigged_market():
     result = market_comparison(rows)
 
     assert result["n"] == 4
+    assert result["log_loss_model"] is not None
+    assert result["log_loss_market"] is not None
+    assert result["delta_log_loss"] is not None
     assert result["log_loss_model"] < result["log_loss_market"]
     assert result["delta_log_loss"] > 0
 

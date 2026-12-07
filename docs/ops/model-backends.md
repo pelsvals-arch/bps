@@ -29,11 +29,42 @@ Reports:
 Both scripts read `processed_rows` from the trainer checkpoint
 (`data/checkpoints/trainer_checkpoint.json` by default).
 
-Latest holdout report (2026-12-07, 68-day window, model `hist_gb`): n=1074,
-log-loss 0.7546, Brier 0.2684, accuracy 0.5736, ECE 0.3226; no two-book market
-coverage. Segment log-loss: clay 0.7374 (n=533), hard 0.7712 (n=422), grass
-0.6955 (n=45), unknown 0.7893 (n=64), carpet 1.0160 (n=10). The high ECE means
-calibration on recent rows deserves review.
+Latest holdout report (2026-12-07, 68-day window, model `hist_gb`): n=1072,
+log-loss 0.7732, Brier 0.2756, accuracy 0.5700, ECE 0.1831; no two-book market
+coverage. Segment log-loss: clay 0.7468 (n=531), hard 0.7914 (n=422), grass
+0.7972 (n=45), unknown 0.8012 (n=64), carpet 1.1227 (n=10).
+
+## Calibration review (2026-12-07)
+
+The earlier ECE 0.3226 was inflated by a binning bug in
+`calibration_report`: the last bin used `p <= hi` as a fallback, so it also
+matched every probability already counted in earlier bins and the ECE
+denominator effectively saw the sample twice. Bins now partition the sample
+(counts sum to n) and carry an `over`/`under` direction per bin.
+
+Per market group (68-day holdout, model `hist_gb`):
+
+| group | pre-holdout OOF | holdout raw | holdout calibrated |
+|-------|-----------------|-------------|--------------------|
+| match_winner | n=102, ECE 0.2463, log-loss 2.0057 | n=1072, ECE 0.1831, log-loss 0.7732 | n=1072, ECE 0.0909, log-loss 0.6951 |
+| total_games / game_handicap / total_points / set_handicap | 0 rows | 0 rows | 0 rows (identity) |
+
+Diagnosis: the only group with OOF rows is `match_winner`; the line-market
+groups have no OOF pairs, so their calibration is identity by construction and
+cannot explain the ECE. The pre-holdout OOF ECE (0.2463) is the same order as
+the raw holdout ECE (0.1831), and the isotonic curve fitted on pre-holdout OOF
+*improves* the holdout check (ECE 0.0909, Brier 0.2509 vs 0.2756). The cause is
+genuine model miscalibration (over-confidence in the 0.4-1.0 bins, especially
+0.6-0.9), not an overfit per-market isotonic curve.
+
+Method choice was made on pre-holdout OOF only, with expanding time folds
+(`compare_calibration_methods`). With the configured
+`CALIBRATION_MIN_SAMPLES=100` there is a single 100-train/2-validation fold,
+which is inconclusive. A relaxed diagnostic at 50 samples (6 folds) put
+shrunk isotonic (0.25) first overall (log-loss 0.7439 vs isotonic 0.7565) but
+it won fewer than half of the folds, so the evidence is not clear. Decision:
+**keep isotonic calibration**. Platt scaling looked better on the holdout as
+a check, but that is not selection evidence and was not adopted.
 
 ## TabPFN v2
 
@@ -52,9 +83,9 @@ that excludes zero in its favour. The remaining A/B (1074 of 1200 rows):
 
 | backend    | n    | log-loss | Brier  | Δlog-loss vs hist_gb | 95% CI             |
 |------------|------|----------|--------|----------------------|--------------------|
-| blend_top2 | 1074 | 0.7903   | 0.2893 | -0.0357              | [-0.0605, -0.0075] |
-| hist_gb    | 1074 | 0.7546   | 0.2684 | 0 (baseline)         | -                  |
-| logreg     | 1074 | 1.4629   | 0.3809 | -0.7083              | [-0.8339, -0.5872] |
+| blend_top2 | 1072 | 0.8063   | 0.2958 | -0.0330              | [-0.0597, -0.0072] |
+| hist_gb    | 1072 | 0.7732   | 0.2756 | 0 (baseline)         | -                  |
+| logreg     | 1072 | 1.4884   | 0.3832 | -0.7151              | [-0.8467, -0.5985] |
 
 The blend's CI excludes zero but in the wrong direction (it is worse), so it
 is not adopted. No holdout row had two-book market coverage, so the market
@@ -70,4 +101,4 @@ log-loss on their common rows) as a candidate. The trainer may select
 only adopted when the holdout A/B favours it over the best single backend.
 
 Current decision: blend is **not adopted**. In the latest A/B it was worse
-than `hist_gb` (0.7903 vs 0.7546, Δ -0.0357, 95% CI [-0.0605, -0.0075]).
+than `hist_gb` (0.8063 vs 0.7732, Δ -0.0330, 95% CI [-0.0597, -0.0072]).
