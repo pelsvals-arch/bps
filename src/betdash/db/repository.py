@@ -962,6 +962,42 @@ class Repository:
                 (_to_iso(market_close_at), event_uid),
             )
 
+    def close_markets_for_started_events(self, now: datetime | None = None) -> int:
+        """Set ``market_close_at`` once for started events from their last pre-start quote.
+
+        The close time is the latest ``odds_snapshots.observed_at`` recorded before
+        ``start_at``. Events that already have a close time, have not started yet,
+        or have no pre-start snapshot are left untouched.
+        """
+
+        moment = _to_iso(now or datetime.now(timezone.utc))
+        with self._connect() as connection:
+            self._ensure_canonical_close_column(connection)
+            cursor = connection.execute(
+                """
+                UPDATE canonical_events
+                SET market_close_at = (
+                    SELECT o.observed_at
+                    FROM odds_snapshots o
+                    WHERE o.event_uid = canonical_events.event_uid
+                      AND julianday(o.observed_at) < julianday(canonical_events.start_at)
+                    ORDER BY julianday(o.observed_at) DESC, o.id DESC
+                    LIMIT 1
+                )
+                WHERE market_close_at IS NULL
+                  AND start_at IS NOT NULL
+                  AND julianday(start_at) <= julianday(?)
+                  AND EXISTS (
+                      SELECT 1
+                      FROM odds_snapshots o
+                      WHERE o.event_uid = canonical_events.event_uid
+                        AND julianday(o.observed_at) < julianday(canonical_events.start_at)
+                  )
+                """,
+                (moment,),
+            )
+            return int(cursor.rowcount)
+
     def market_close_at(self, event_uid: str) -> datetime | None:
         """Return authoritative market close time from canonical event storage."""
 

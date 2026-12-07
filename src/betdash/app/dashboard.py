@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 from betdash.analytics import prediction_outcomes  # noqa: E402
 from betdash.analytics.forecast_quality import forecast_quality_report  # noqa: E402
 from betdash.analytics.settled_metrics import settled_prediction_report  # noqa: E402
+from betdash.backtest.clv import clv_report  # noqa: E402
 from betdash.config import Settings  # noqa: E402
 from betdash.db.repository import Repository  # noqa: E402
 from betdash.ingest.collector import Collector  # noqa: E402
@@ -747,6 +748,17 @@ class StreamlitRuntime:
             "paper_only": True,
         }
 
+    def clv_summary(self) -> dict[str, Any]:
+        """Per-market CLV aggregates plus the overall summary."""
+        repo = self.repository
+        if repo is None:
+            return {"overall": {}, "by_market": {}, "by_odds_bucket": {}}
+        try:
+            return clv_report(repo, min_samples=1)
+        except Exception:
+            logger.debug("dashboard: failed to build CLV report", exc_info=True)
+            return {"overall": {}, "by_market": {}, "by_odds_bucket": {}}
+
     def risk_panel(self) -> dict[str, Any]:
         if self.repository is None:
             health = []
@@ -842,6 +854,37 @@ class StreamlitRuntime:
             st.metric("Market log-loss", f"{float(market['log_loss_market']):.4f}")
             st.metric("Model log-loss", f"{float(market['log_loss_model']):.4f}")
         st.caption(str(report.get("warning") or "Historical predictions only, not out-of-sample."))
+
+        clv = self.clv_summary()
+        overall = clv.get("overall") or {}
+        if overall.get("n"):
+            st.metric("Mean CLV", f"{float(overall['mean']) * 100:+.2f}%")
+            st.metric("Positive CLV", f"{float(overall['pos_pct']) * 100:.1f}%")
+            st.caption(
+                "CLV = (1/closing odds) / (1/decision odds) - 1; positive means the "
+                "decision price beat the closing price."
+            )
+        by_market = clv.get("by_market") or {}
+        if by_market:
+            clv_rows = [
+                {
+                    "market": market,
+                    "n": agg.get("n"),
+                    "mean_clv_%": round(float(agg["mean"]) * 100, 2)
+                    if agg.get("mean") is not None
+                    else None,
+                    "median_clv_%": round(float(agg["median"]) * 100, 2)
+                    if agg.get("median") is not None
+                    else None,
+                    "positive_%": round(float(agg["pos_pct"]) * 100, 1)
+                    if agg.get("pos_pct") is not None
+                    else None,
+                }
+                for market, agg in sorted(by_market.items())
+            ]
+            st.subheader("CLV by market")
+            st.dataframe(pd.DataFrame(clv_rows), width="stretch")
+
         cols = [
             c
             for c in [

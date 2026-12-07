@@ -275,6 +275,15 @@ def clv_cmd() -> None:
     typer.echo(json.dumps(clv_report(_repo(), min_samples=20), indent=2, default=str))
 
 
+@app.command("clv-report")
+def clv_report_cmd(
+    days: int = typer.Option(
+        30, "--days", min=1, help="Only include predictions observed in the last N days."
+    ),
+) -> None:
+    typer.echo(json.dumps(clv_report(_repo(), min_samples=20, days=days), indent=2, default=str))
+
+
 @app.command("signals")
 def signals_cmd(limit: int = 20, min_edge: float = 0.03) -> None:
     typer.echo(

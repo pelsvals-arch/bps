@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from betdash.backtest.clv import backfill_clv, clv_report, compute_clv
 from betdash.db.repository import Repository
@@ -36,3 +38,68 @@ def test_backfill_clv_and_report(tmp_path):
     assert report["overall"]["n"] == 1
     assert report["overall"]["mean"] > 0
     assert "match_winner" in report["by_market"]
+
+
+def _insert_prediction(conn, prediction_id, observed_at, clv, odds=2.0):
+    conn.execute(
+        """
+        INSERT INTO predictions(
+            prediction_id, event_uid, market, outcome, model_prob,
+            odds_decimal, observed_at, created_at, clv
+        ) VALUES (?, 'e1', 'match_winner', 'p1', 0.6, ?, ?, ?, ?)
+        """,
+        (prediction_id, odds, observed_at, observed_at, clv),
+    )
+
+
+def test_clv_report_days_filter(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    with repo.connection() as conn:
+        _insert_prediction(conn, "p-recent", now.isoformat(), 0.05)
+        _insert_prediction(conn, "p-old", (now - timedelta(days=40)).isoformat(), -0.2)
+
+    recent = clv_report(repo, min_samples=1, days=7)
+    full = clv_report(repo, min_samples=1)
+
+    assert recent["overall"]["n"] == 1
+    assert recent["overall"]["mean"] == pytest.approx(0.05)
+    assert full["overall"]["n"] == 2
+
+
+def test_clv_report_buckets_by_decision_odds(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc).isoformat()
+    with repo.connection() as conn:
+        _insert_prediction(conn, "p-fav", now, 0.1, odds=1.4)
+        _insert_prediction(conn, "p-dog", now, -0.1, odds=4.0)
+
+    report = clv_report(repo, min_samples=1)
+
+    assert set(report["by_odds_bucket"]) == {"1.01-1.50", "3.00-5.00"}
+
+
+def test_backfill_clv_is_idempotent(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()
+    with repo.connection() as conn:
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,"
+            "odds_decimal,observed_at,created_at) VALUES "
+            "('p1','e1','match_winner','p1',0.6,2.0,?,?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO closing_lines(event_uid,market,line,outcome,odds_closing,bookmaker,"
+            "captured_at) VALUES ('e1','match_winner',NULL,'p1',1.8,'bk',?)",
+            (now,),
+        )
+
+    assert backfill_clv(repo) == 1
+    assert backfill_clv(repo) == 1
+    with repo.connection() as conn:
+        row = conn.execute(
+            "SELECT closing_odds, clv FROM predictions WHERE prediction_id='p1'"
+        ).fetchone()
+    assert row["closing_odds"] == pytest.approx(1.8)
+    assert row["clv"] == pytest.approx(compute_clv(2.0, 1.8))

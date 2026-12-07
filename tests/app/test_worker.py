@@ -5,12 +5,14 @@ import os
 import signal
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from betdash.app import worker as worker_module
 from betdash.config import Settings
+from betdash.db.repository import Repository
 
 
 class FakeCollector:
@@ -38,9 +40,11 @@ class FakeTrainer:
 class FakeScheduler:
     def __init__(self, *args, **kwargs):
         self.calls: list[tuple] = []
+        self.jobs: list[tuple] = []
 
     def add_job(self, func, trigger, **kwargs):
         self.calls.append(("job", trigger, kwargs.get("seconds")))
+        self.jobs.append((func, trigger, kwargs))
 
     def start(self):
         self.calls.append(("start",))
@@ -93,7 +97,19 @@ def test_start_registers_jobs_once():
     worker.start()
 
     jobs = [c for c in scheduler.calls if c[0] == "job"]
-    assert jobs == [("job", "interval", 450), ("job", "interval", 300), ("job", "interval", 86400)]
+    assert len(jobs) == 7
+    assert jobs.count(("job", "interval", 450)) == 1
+    assert jobs.count(("job", "interval", 300)) == 1
+    assert jobs.count(("job", "interval", 86400)) == 1
+    assert jobs.count(("job", "interval", 3600)) == 2
+    assert jobs.count(("job", "cron", None)) == 2
+
+    cron = [kwargs for _func, trigger, kwargs in scheduler.jobs if trigger == "cron"]
+    assert any(kw.get("hour") == 4 and kw.get("minute") == 0 for kw in cron)
+    assert any(
+        kw.get("day_of_week") == "mon" and kw.get("hour") == 5 and kw.get("minute") == 0
+        for kw in cron
+    )
 
 
 def test_prune_snapshots_uses_retention_settings(monkeypatch):
@@ -281,3 +297,282 @@ def test_memory_logging_is_rate_limited(monkeypatch, caplog):
 
     messages = [r.message for r in caplog.records if "memory" in r.message]
     assert messages == ["worker: memory rss_mb=1024.0 hwm_mb=2048.0"]
+
+
+def test_hourly_jobs_refresh_closing_lines_and_clv(monkeypatch):
+    calls: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        worker_module,
+        "refresh_closing_lines",
+        lambda repo: calls.append(("closing", repo)) or 3,
+    )
+    monkeypatch.setattr(
+        worker_module, "backfill_clv", lambda repo: calls.append(("clv", repo)) or 2
+    )
+    repository = object()
+    worker = worker_module.Worker(
+        Settings(), repository, FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    worker._refresh_closing_lines()
+    worker._backfill_clv()
+
+    assert calls == [("closing", repository), ("clv", repository)]
+
+
+def test_hourly_jobs_never_raise(monkeypatch):
+    def boom(repo):
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr(worker_module, "refresh_closing_lines", boom)
+    monkeypatch.setattr(worker_module, "backfill_clv", boom)
+    worker = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    worker._refresh_closing_lines()
+    worker._backfill_clv()
+
+
+def test_weekly_maintenance_vacuums_with_retention_settings(monkeypatch):
+    calls: list[tuple[str, int, bool]] = []
+
+    def fake_prune(db_path, keep_days, vacuum):
+        calls.append((db_path, keep_days, vacuum))
+        return {"ok": True, "deleted": 0, "vacuumed": True}
+
+    monkeypatch.setattr(worker_module, "prune_old_snapshots", fake_prune)
+    settings = Settings(snapshot_keep_days=30)
+    worker = worker_module.Worker(
+        settings, object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    worker._run_maintenance()
+
+    assert calls == [(settings.db_path, 30, True)]
+
+
+def test_weekly_maintenance_skips_busy_database_without_raising(monkeypatch):
+    monkeypatch.setattr(
+        worker_module,
+        "prune_old_snapshots",
+        lambda *args, **kwargs: {"ok": False, "error": "database_locked"},
+    )
+    worker = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    worker._run_maintenance()
+
+
+def test_weekly_maintenance_vacuums_even_without_deletions(monkeypatch):
+    monkeypatch.setattr(
+        worker_module,
+        "prune_old_snapshots",
+        lambda *args, **kwargs: {"ok": True, "deleted": 0, "vacuumed": False},
+    )
+    calls: list[bool] = []
+    monkeypatch.setattr(
+        worker_module.Worker,
+        "_vacuum_if_idle",
+        lambda self: calls.append(True) or True,
+    )
+    worker = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    worker._run_maintenance()
+
+    assert calls == [True]
+
+
+class _Cursor:
+    def __init__(self, row):
+        self._row = row
+
+    def fetchone(self):
+        return self._row
+
+
+def test_vacuum_if_idle_skips_while_checkpoint_is_busy(tmp_path, monkeypatch):
+    db = tmp_path / "b.sqlite"
+    db.touch()
+    executed: list[str] = []
+
+    class BusyConnection:
+        def execute(self, sql, params=()):
+            executed.append(sql)
+            if sql.startswith("PRAGMA wal_checkpoint"):
+                return _Cursor((1, 0, 0))
+            raise AssertionError("VACUUM must not run while the DB is busy")
+
+        def commit(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(worker_module.sqlite3, "connect", lambda *a, **k: BusyConnection())
+    worker = worker_module.Worker(
+        Settings(db_path=str(db)), object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    assert worker._vacuum_if_idle() is False
+    assert not any(sql == "VACUUM" for sql in executed)
+
+
+def test_vacuum_if_idle_runs_vacuum_when_idle(tmp_path, monkeypatch):
+    db = tmp_path / "b.sqlite"
+    db.touch()
+    executed: list[str] = []
+
+    class IdleConnection:
+        def execute(self, sql, params=()):
+            executed.append(sql)
+            return _Cursor((0, 0, 0))
+
+        def commit(self):
+            executed.append("commit")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(worker_module.sqlite3, "connect", lambda *a, **k: IdleConnection())
+    worker = worker_module.Worker(
+        Settings(db_path=str(db)), object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    assert worker._vacuum_if_idle() is True
+    assert "VACUUM" in executed
+
+
+def test_vacuum_if_idle_swallows_locked_errors(tmp_path, monkeypatch):
+    db = tmp_path / "b.sqlite"
+    db.touch()
+
+    class LockedConnection:
+        def execute(self, sql, params=()):
+            raise worker_module.sqlite3.OperationalError("database is locked")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(worker_module.sqlite3, "connect", lambda *a, **k: LockedConnection())
+    worker = worker_module.Worker(
+        Settings(db_path=str(db)), object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    assert worker._vacuum_if_idle() is False
+
+
+def _seed_outcomes(repo, rows):
+    with repo.connection() as conn:
+        for prediction_id, model_prob, actual, settled_at in rows:
+            conn.execute(
+                """
+                INSERT INTO prediction_outcomes(
+                    prediction_id, event_uid, market, outcome, model_prob,
+                    actual, brier, log_loss, settled_at
+                ) VALUES (?, 'e1', 'match_winner', 'p1', ?, ?, 0.0, 0.0, ?)
+                """,
+                (prediction_id, model_prob, actual, settled_at),
+            )
+
+
+def _seed_model_run(repo, metrics_json: str, created_at: str) -> None:
+    with repo.connection() as conn:
+        conn.execute(
+            "INSERT INTO model_runs(run_id, features_version, created_at, metrics_json) "
+            "VALUES ('run-1', 'v1', ?, ?)",
+            (created_at, metrics_json),
+        )
+
+
+def test_calibration_drift_compares_recent_ece_with_stored_model_ece(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    _seed_model_run(repo, '{"ece": 0.02}', now.isoformat())
+    _seed_outcomes(
+        repo,
+        [
+            ("p1", 0.9, 0, (now - timedelta(days=1)).isoformat()),
+            ("p2", 0.9, 0, (now - timedelta(days=2)).isoformat()),
+        ],
+    )
+
+    report = worker_module.calibration_drift_report(repo)
+
+    assert report["baseline_source"] == "model_runs.ece"
+    assert report["baseline_ece"] == pytest.approx(0.02)
+    assert report["recent_ece"] == pytest.approx(0.9)
+    assert report["delta"] == pytest.approx(0.88)
+    assert report["drifted"] is True
+
+
+def test_calibration_drift_falls_back_to_older_outcomes(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    _seed_outcomes(
+        repo,
+        [
+            ("old-1", 0.95, 0, (now - timedelta(days=90)).isoformat()),
+            ("old-2", 0.95, 0, (now - timedelta(days=91)).isoformat()),
+            ("new-1", 0.95, 0, (now - timedelta(days=1)).isoformat()),
+        ],
+    )
+
+    report = worker_module.calibration_drift_report(repo)
+
+    assert report["baseline_source"] == "older_outcomes"
+    assert report["baseline_ece"] == pytest.approx(0.95)
+    assert report["recent_ece"] == pytest.approx(0.95)
+    assert report["drifted"] is False
+
+
+def test_calibration_drift_without_baseline_does_not_alert(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    _seed_outcomes(repo, [("p1", 0.5, 1, (now - timedelta(days=1)).isoformat())])
+
+    report = worker_module.calibration_drift_report(repo)
+
+    assert report["baseline_source"] is None
+    assert report["drifted"] is False
+
+
+def test_calibration_drift_job_emits_alert_only_when_drifted(monkeypatch):
+    alerts: list[tuple] = []
+    monkeypatch.setattr(
+        worker_module,
+        "emit_alert",
+        lambda settings, kind, message, **fields: alerts.append((kind, message, fields)),
+    )
+    worker = worker_module.Worker(
+        Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "calibration_drift_report",
+        lambda repo: {"drifted": False, "recent_ece": 0.1, "baseline_ece": 0.1},
+    )
+    worker._check_calibration_drift()
+    assert alerts == []
+
+    monkeypatch.setattr(
+        worker_module,
+        "calibration_drift_report",
+        lambda repo: {
+            "drifted": True,
+            "recent_ece": 0.2,
+            "baseline_ece": 0.1,
+            "delta": 0.1,
+            "threshold": 0.05,
+        },
+    )
+    worker._check_calibration_drift()
+
+    assert len(alerts) == 1
+    kind, message, fields = alerts[0]
+    assert kind == "calibration_drift"
+    assert "0.100" in message
+    assert fields["delta"] == pytest.approx(0.1)

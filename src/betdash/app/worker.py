@@ -2,32 +2,119 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import signal
+import sqlite3
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from apscheduler.schedulers import SchedulerNotRunningError
 from apscheduler.schedulers.background import BackgroundScheduler
 
+from betdash.analytics.calibration import calibration_report
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes
 from betdash.app.dashboard import default_adapters
+from betdash.backtest.closing import refresh_closing_lines
+from betdash.backtest.clv import backfill_clv
 from betdash.config import Settings
 from betdash.db.maintenance import prune_old_snapshots
 from betdash.db.repository import Repository
-from betdash.ingest.collector import Collector
+from betdash.ingest.collector import Collector, emit_alert
 from betdash.models.trainer import Trainer
 from betdash.normalize import EntityRegistry
 
 logger = logging.getLogger(__name__)
 
 _RSS_LOG_INTERVAL_SECONDS = 300.0
+_HOURLY_JOB_SECONDS = 3600
+_CALIBRATION_DRIFT_THRESHOLD = 0.05
+_CALIBRATION_DRIFT_WINDOW_DAYS = 30
+_STORED_ECE_KEYS = ("ece", "holdout_ece", "oof_ece", "calibration_ece")
 _rss_log_lock = threading.Lock()
 _last_rss_log_at: float | None = None
+
+
+def _ece(rows: list[Any]) -> float | None:
+    pairs: list[tuple[float, int]] = []
+    for row in rows:
+        try:
+            pairs.append((float(row["model_prob"]), int(row["actual"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    ece = calibration_report(pairs).get("ece")
+    return float(ece) if ece is not None else None
+
+
+def calibration_drift_report(
+    repository: Any,
+    days: int = _CALIBRATION_DRIFT_WINDOW_DAYS,
+    threshold: float = _CALIBRATION_DRIFT_THRESHOLD,
+) -> dict[str, Any]:
+    """Compare recent settled-prediction ECE with the stored model ECE.
+
+    The baseline is the latest model run's stored ECE when present, otherwise the
+    ECE of outcomes settled before the recent window. Missing inputs yield a
+    non-drifted report with ``baseline_source=None`` instead of an alert.
+    """
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).isoformat()
+    with repository.connection() as connection:
+        recent = connection.execute(
+            "SELECT model_prob, actual FROM prediction_outcomes "
+            "WHERE julianday(settled_at) >= julianday(?)",
+            (cutoff,),
+        ).fetchall()
+        older = connection.execute(
+            "SELECT model_prob, actual FROM prediction_outcomes "
+            "WHERE julianday(settled_at) < julianday(?)",
+            (cutoff,),
+        ).fetchall()
+        run = connection.execute(
+            "SELECT metrics_json FROM model_runs ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+    recent_ece = _ece(recent)
+    baseline_ece: float | None = None
+    baseline_source: str | None = None
+    if run is not None and run["metrics_json"]:
+        try:
+            metrics = json.loads(run["metrics_json"])
+        except (TypeError, ValueError):
+            metrics = {}
+        if isinstance(metrics, dict):
+            for key in _STORED_ECE_KEYS:
+                value = metrics.get(key)
+                if value is None:
+                    continue
+                try:
+                    baseline_ece = float(value)
+                except (TypeError, ValueError):
+                    continue
+                baseline_source = f"model_runs.{key}"
+                break
+    if baseline_ece is None:
+        baseline_ece = _ece(older)
+        baseline_source = "older_outcomes" if baseline_ece is not None else None
+    report: dict[str, Any] = {
+        "n_recent": len(recent),
+        "recent_ece": recent_ece,
+        "baseline_ece": baseline_ece,
+        "baseline_source": baseline_source,
+        "delta": None,
+        "threshold": float(threshold),
+        "drifted": False,
+    }
+    if recent_ece is None or baseline_ece is None:
+        return report
+    delta = recent_ece - baseline_ece
+    report["delta"] = delta
+    report["drifted"] = delta > float(threshold)
+    return report
 
 
 def _memory_usage_kb() -> tuple[int | None, int | None]:
@@ -156,6 +243,85 @@ class Worker:
         except Exception:
             logger.exception("worker: outcome backfill failed")
 
+    def _refresh_closing_lines(self) -> None:
+        try:
+            written = refresh_closing_lines(self.repository)
+        except Exception:
+            logger.exception("worker: closing-lines refresh failed")
+            return
+        logger.info("worker: closing lines refreshed (%d rows)", written)
+
+    def _backfill_clv(self) -> None:
+        try:
+            filled = backfill_clv(self.repository)
+        except Exception:
+            logger.exception("worker: CLV backfill failed")
+            return
+        logger.info("worker: CLV backfilled for %d predictions", filled)
+
+    def _vacuum_if_idle(self) -> bool:
+        """VACUUM only when no other connection is using the database."""
+        if not Path(self.settings.db_path).exists():
+            return False
+        try:
+            connection = sqlite3.connect(self.settings.db_path, timeout=5.0)
+        except sqlite3.Error:
+            return False
+        try:
+            checkpoint = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if checkpoint and int(checkpoint[0]):
+                # A busy checkpoint means a live reader/writer; VACUUM would block it.
+                return False
+            connection.execute("VACUUM")
+            connection.commit()
+            return True
+        except sqlite3.Error:
+            return False
+        finally:
+            connection.close()
+
+    def _run_maintenance(self) -> None:
+        """Weekly VACUUM + retention; skipped automatically while the DB is busy."""
+        try:
+            result = prune_old_snapshots(
+                self.settings.db_path,
+                keep_days=self.settings.snapshot_keep_days,
+                vacuum=True,
+            )
+        except Exception:
+            logger.exception("worker: weekly maintenance failed")
+            return
+        if not result.get("ok"):
+            logger.warning("worker: weekly maintenance skipped: %s", result.get("error") or result)
+            return
+        vacuumed = bool(result.get("vacuumed"))
+        if not vacuumed:
+            # Retention only compacts after deletions; keep the weekly VACUUM
+            # even when there was nothing to prune.
+            vacuumed = self._vacuum_if_idle()
+        logger.info(
+            "worker: weekly maintenance deleted=%s vacuumed=%s",
+            result.get("deleted"),
+            vacuumed,
+        )
+
+    def _check_calibration_drift(self) -> None:
+        try:
+            report = calibration_drift_report(self.repository)
+        except Exception:
+            logger.exception("worker: calibration drift check failed")
+            return
+        if not report.get("drifted"):
+            logger.info("worker: calibration drift check: %s", report)
+            return
+        message = (
+            f"calibration drift: recent ECE {report['recent_ece']:.3f} vs "
+            f"baseline {report['baseline_ece']:.3f} (delta {report['delta']:.3f} > "
+            f"{report['threshold']:.3f})"
+        )
+        logger.warning("worker: %s", message)
+        emit_alert(self.settings, "calibration_drift", message, **report)
+
     def _prune_snapshots(self) -> None:
         """Apply snapshot retention without blocking writers with VACUUM."""
         try:
@@ -214,6 +380,37 @@ class Worker:
             self._prune_snapshots,
             "interval",
             seconds=max(3600, int(self.settings.snapshot_prune_interval_hours) * 3600),
+            max_instances=1,
+            coalesce=True,
+        )
+        self.scheduler.add_job(
+            self._refresh_closing_lines,
+            "interval",
+            seconds=_HOURLY_JOB_SECONDS,
+            max_instances=1,
+            coalesce=True,
+        )
+        self.scheduler.add_job(
+            self._backfill_clv,
+            "interval",
+            seconds=_HOURLY_JOB_SECONDS,
+            max_instances=1,
+            coalesce=True,
+        )
+        self.scheduler.add_job(
+            self._run_maintenance,
+            "cron",
+            hour=4,
+            minute=0,
+            max_instances=1,
+            coalesce=True,
+        )
+        self.scheduler.add_job(
+            self._check_calibration_drift,
+            "cron",
+            day_of_week="mon",
+            hour=5,
+            minute=0,
             max_instances=1,
             coalesce=True,
         )

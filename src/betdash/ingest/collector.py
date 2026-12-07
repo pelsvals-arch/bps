@@ -8,8 +8,10 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
+from pathlib import Path
 from threading import Lock
 from typing import Any
+from urllib import request as urlrequest
 from uuid import uuid4
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -31,6 +33,54 @@ logger = logging.getLogger(__name__)
 
 _sleep = time.sleep
 
+_ALERT_WEBHOOK_TIMEOUT_SECONDS = 5.0
+
+
+def alerts_path(settings: Settings) -> Path:
+    """JSONL alert log kept next to the database file."""
+    return Path(settings.db_path).parent / "alerts.jsonl"
+
+
+def _post_alert_webhook(url: str, payload: dict[str, Any]) -> None:
+    data = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+    request = urlrequest.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlrequest.urlopen(request, timeout=_ALERT_WEBHOOK_TIMEOUT_SECONDS) as response:  # noqa: S310
+        response.read()
+
+
+def emit_alert(settings: Settings, kind: str, message: str, **fields: Any) -> None:
+    """Record an operational alert as a JSON line and, best effort, POST it.
+
+    Alerts are telemetry: any failure here is logged and swallowed so the
+    collector and worker keep running.
+    """
+
+    payload: dict[str, Any] = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "kind": kind,
+        "message": message,
+        **fields,
+    }
+    path = alerts_path(settings)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+    except Exception:
+        logger.exception("collector: failed to append alert to %s", path)
+    url = getattr(settings, "alert_webhook_url", None)
+    if not url:
+        return
+    try:
+        _post_alert_webhook(str(url), payload)
+    except Exception:
+        logger.warning("collector: alert webhook POST failed", exc_info=True)
+
 
 class Collector:
     """Poll adapters, normalize quotes, and persist immutable snapshots."""
@@ -51,6 +101,8 @@ class Collector:
         self._adapter_locks: dict[int, Lock] = {}
         self._adapter_locks_guard = Lock()
         self._error_counts: dict[str, int] = {}
+        self._degraded_streaks: dict[str, int] = {}
+        self._degraded_alerted: set[str] = set()
         self._last_success: dict[str, datetime | None] = {}
         self._adapter_versions: dict[str, str] = {}
         self._rows_parsed: dict[str, int] = {}
@@ -258,6 +310,12 @@ class Collector:
                 rows_dropped=int(stats.get("dropped", 0)),
                 parse_errors=int(stats.get("parse_errors", 0)),
             )
+        try:
+            close_markets = getattr(self.repository, "close_markets_for_started_events", None)
+            if callable(close_markets):
+                close_markets(datetime.now(timezone.utc))
+        except Exception:
+            logger.debug("collector: failed to close markets for started events", exc_info=True)
         return saved
 
     def _adapter_lock(self, adapter: Any) -> Lock:
@@ -502,6 +560,8 @@ class Collector:
     ) -> None:
         now = datetime.now(timezone.utc)
         self._error_counts[bookmaker] = 0
+        self._degraded_streaks[bookmaker] = 0
+        self._degraded_alerted.discard(bookmaker)
         self._last_success[bookmaker] = now
         version = self._adapter_version(adapter)
         self._adapter_versions[bookmaker] = version
@@ -570,6 +630,21 @@ class Collector:
             rows_dropped=rows_dropped,
             parse_errors=parse_errors,
         )
+        streak = self._degraded_streaks.get(bookmaker, 0) + 1
+        self._degraded_streaks[bookmaker] = streak
+        threshold = max(1, int(getattr(self.settings, "alert_degraded_polls", 5)))
+        if streak >= threshold and bookmaker not in self._degraded_alerted:
+            self._degraded_alerted.add(bookmaker)
+            message = f"adapter {bookmaker} degraded for {streak} consecutive polls"
+            logger.warning("collector: %s (last error: %s)", message, last_error)
+            emit_alert(
+                self.settings,
+                "adapter_degraded",
+                message,
+                bookmaker=bookmaker,
+                consecutive=streak,
+                last_error=last_error,
+            )
 
     def _upsert_health(
         self,

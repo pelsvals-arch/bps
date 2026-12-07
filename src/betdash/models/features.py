@@ -244,6 +244,7 @@ def _tennis_sackmann_features(
             "elo": 1500.0,
             "last_date": None,
             "rank": None,
+            "rank_30d": None,
             "last_surface": "",
             "last_best_of": 3,
             "elo_surface": {},
@@ -283,6 +284,10 @@ def _tennis_sackmann_features(
             st = stats[name]
             if rank is not None:
                 st["rank"] = rank
+                # Rank history for the 30-day delta: rows are chronological,
+                # so this ends up as the last known rank at or before T-30d.
+                if age_days >= 30:
+                    st["rank_30d"] = rank
             if surface:
                 st["last_surface"] = surface
             if best_of in (3, 5):
@@ -388,6 +393,7 @@ def _tennis_sackmann_features(
                 "elo": 1500.0,
                 "surface_win_rate": 0.5,
                 "rank": None,
+                "rank_30d": None,
                 "elo_surface": {},
             }
         srv = (
@@ -414,6 +420,7 @@ def _tennis_sackmann_features(
             "elo": float(st["elo"]),
             "surface_win_rate": surface_rate(name, evt_surface),
             "rank": st["rank"],
+            "rank_30d": st["rank_30d"],
             "elo_surface": st["elo_surface"],
         }
 
@@ -427,6 +434,13 @@ def _tennis_sackmann_features(
 
     def surface_elo(player):
         return float(player["elo_surface"].get(evt_surface, 1500.0))
+
+    def rank_delta_30d(player):
+        current, before = player["rank"], player["rank_30d"]
+        if current is None or before is None:
+            return 0.0
+        # Lower rank number is better, so + means the player improved.
+        return float(before - current)
 
     return {
         "surface": evt_surface,
@@ -451,6 +465,8 @@ def _tennis_sackmann_features(
         "p2_rank": float(b["rank"]) if b["rank"] is not None else 300.0,
         "p1_rank_diff": rank_diff(a["rank"], b["rank"]),
         "p2_rank_diff": rank_diff(b["rank"], a["rank"]),
+        "p1_rank_delta_30d": rank_delta_30d(a),
+        "p2_rank_delta_30d": rank_delta_30d(b),
         "p1_elo_hard": a["elo_surface"].get("hard", 1500.0),
         "p2_elo_hard": b["elo_surface"].get("hard", 1500.0),
         "p1_elo_clay": a["elo_surface"].get("clay", 1500.0),
@@ -552,39 +568,47 @@ def build_features(
             continue
         history.append(row)
 
+    # One chronological (date, won) list per player, built from the already
+    # as-of filtered history. Callers may pass cached_results, so this is the
+    # same source that the previous per-feature scans used, just parsed once.
+    player_history: dict[str, list[tuple[datetime, bool]]] = {}
+    last_played: dict[str, datetime] = {}
+    for row in history:
+        row_dt = _parse_result_date(row.get("event_date"))
+        if row_dt is None:
+            continue
+        pa = _norm_pid(str(row.get("participant_a") or ""))
+        pb = _norm_pid(str(row.get("participant_b") or ""))
+        # Rest days only need the date, even when the score is unparseable.
+        for name in (pa, pb):
+            if name and (name not in last_played or row_dt > last_played[name]):
+                last_played[name] = row_dt
+        side = _winner_from_score(
+            str(row.get("score") or ""),
+            str(row.get("comment") or ""),
+            str(row.get("source") or ""),
+        )
+        if side is None:
+            continue
+        winner = pa if side == "left" else pb
+        if pa:
+            player_history.setdefault(pa, []).append((row_dt, winner == pa))
+        if pb and pb != pa:
+            player_history.setdefault(pb, []).append((row_dt, winner == pb))
+    for matches in player_history.values():
+        matches.sort(key=lambda item: item[0])
+
+    def _matches(pid: str) -> list[tuple[datetime, bool]]:
+        return player_history.get(pid, [])
+
     def _form(pid: str) -> float:
-        wins = 0
-        total = 0
-        for row in history:
-            pa = _norm_pid(str(row.get("participant_a") or ""))
-            pb = _norm_pid(str(row.get("participant_b") or ""))
-            side = _winner_from_score(
-                str(row.get("score") or ""),
-                str(row.get("comment") or ""),
-                str(row.get("source") or ""),
-            )
-            if side is None:
-                continue
-            if pid and pid == pa:
-                total += 1
-                if side == "left":
-                    wins += 1
-            elif pid and pid == pb:
-                total += 1
-                if side == "right":
-                    wins += 1
-        return (wins / total) if total else 0.5
+        matches = _matches(pid)
+        if not matches:
+            return 0.5
+        return sum(1 for _, won in matches if won) / len(matches)
 
     def _last_play_day(pid: str) -> datetime | None:
-        days: list[datetime] = []
-        for row in history:
-            pa = _norm_pid(str(row.get("participant_a") or ""))
-            pb = _norm_pid(str(row.get("participant_b") or ""))
-            if pid and pid in {pa, pb}:
-                dt = _parse_result_date(row.get("event_date"))
-                if dt is not None:
-                    days.append(dt)
-        return max(days) if days else None
+        return last_played.get(pid)
 
     def _rest_days(pid: str) -> float:
         last_dt = _last_play_day(pid)
@@ -592,6 +616,25 @@ def build_features(
             return 30.0
         delta = start_at.date().toordinal() - last_dt.date().toordinal()
         return float(max(delta, 0))
+
+    def _matches_within(pid: str, days: int) -> float:
+        """Matches in the last ``days`` days before the decision time."""
+        cutoff = event_day.toordinal() - days
+        return float(
+            sum(
+                1
+                for dt, _ in _matches(pid)
+                if dt.date().toordinal() >= cutoff and dt.date() < event_day
+            )
+        )
+
+    def _streak(pid: str, won: bool) -> float:
+        streak = 0
+        for _, result in reversed(_matches(pid)):
+            if result != won:
+                break
+            streak += 1
+        return float(streak)
 
     h2h_p1_wins = 0
     h2h_total = 0
@@ -612,11 +655,23 @@ def build_features(
         if winner == p1:
             h2h_p1_wins += 1
 
+    # Deliberately skipped here: indoor/court-speed (the tournaments table has
+    # court_pace_index but nothing ingests or exposes it yet) and travel/
+    # timezone (no venue data exists). Surface comes from Sackmann history and
+    # is exposed as surface_name plus the surface win-rate/Elo features.
     feats: dict[str, Any] = {
         "p1_form": float(_form(p1)),
         "p2_form": float(_form(p2)),
         "p1_rest_days": float(_rest_days(p1)),
         "p2_rest_days": float(_rest_days(p2)),
+        "p1_matches_7d": _matches_within(p1, 7),
+        "p2_matches_7d": _matches_within(p2, 7),
+        "p1_matches_14d": _matches_within(p1, 14),
+        "p2_matches_14d": _matches_within(p2, 14),
+        "p1_win_streak": _streak(p1, True),
+        "p2_win_streak": _streak(p2, True),
+        "p1_loss_streak": _streak(p1, False),
+        "p2_loss_streak": _streak(p2, False),
         "surface": 0.0,
         "patch": 0.0,
         "map": 0.0,

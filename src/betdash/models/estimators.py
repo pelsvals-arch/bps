@@ -202,12 +202,103 @@ def collect_backend_oof(
     return predictions
 
 
+def collect_backend_holdout(
+    train_rows: list[dict[str, Any]],
+    holdout_rows: list[dict[str, Any]],
+    names: list[BackendName],
+) -> dict[str, list[tuple[float, int, dict[str, Any]]]]:
+    """Fit each backend on the pre-holdout rows and predict the holdout.
+
+    The holdout rows never participate in fitting; this is the honest A/B
+    input for backend enablement decisions.
+    """
+    usable: list[BackendName] = [name for name in names if name in available_backends()]
+    predictions: dict[str, list[tuple[float, int, dict[str, Any]]]] = {name: [] for name in usable}
+    if not train_rows or not holdout_rows:
+        return predictions
+    feature_names = _feature_names(train_rows)
+    X_train = [_vector(row, feature_names) for row in train_rows]
+    y_train = [int(row.get("actual") or 0) for row in train_rows]
+    for name in usable:
+        try:
+            model = fit_backend(name, X_train, y_train)
+        except Exception:
+            logger.debug("estimators: failed to fit %s on holdout train", name, exc_info=True)
+            continue
+        for row in holdout_rows:
+            probability = predict_backend(model, _vector(row, feature_names))
+            predictions[name].append((probability, int(row.get("actual") or 0), row))
+    return predictions
+
+
+def _pair_map(
+    pairs: list[tuple[float, int, dict[str, Any]]], name: str
+) -> dict[str, tuple[float, int, dict[str, Any]]]:
+    indexed: dict[str, tuple[float, int, dict[str, Any]]] = {}
+    for index, (prob, actual, row) in enumerate(pairs):
+        key = str((row or {}).get("event_uid") or f"{name}:{index}")
+        indexed[key] = (float(prob), int(actual), row)
+    return indexed
+
+
+def blend_pairs(
+    left: list[tuple[float, int, dict[str, Any]]],
+    right: list[tuple[float, int, dict[str, Any]]],
+) -> list[tuple[float, int, dict[str, Any]]]:
+    """Equal-weight blend of two prediction lists on their common rows."""
+    left_map = _pair_map(left, "left")
+    right_map = _pair_map(right, "right")
+    blended: list[tuple[float, int, dict[str, Any]]] = []
+    for key, (left_prob, actual, row) in left_map.items():
+        if key not in right_map:
+            continue
+        right_prob, right_actual, _ = right_map[key]
+        if actual != right_actual:
+            continue
+        blended.append(((left_prob + right_prob) / 2.0, actual, row))
+    return blended
+
+
+def blend_top_two(
+    oof_by_backend: dict[str, list[tuple[float, int, dict[str, Any]]]],
+    min_samples: int = 1,
+) -> dict[str, Any] | None:
+    """Score an equal-weight blend of the two best backends on common rows."""
+    minimum = max(1, int(min_samples))
+    scored = {
+        name: _scores([(p, actual) for p, actual, _ in pairs])
+        for name, pairs in oof_by_backend.items()
+        if len(pairs) >= minimum
+    }
+    ranked = sorted(
+        scored,
+        key=lambda name: (
+            float(scored[name]["log_loss"]),
+            -int(scored[name]["n"]),
+            name,
+        ),
+    )
+    if len(ranked) < 2:
+        return None
+    components = ranked[:2]
+    blended = blend_pairs(oof_by_backend[components[0]], oof_by_backend[components[1]])
+    if not blended:
+        return None
+    scores = _scores([(p, actual) for p, actual, _ in blended])
+    return {**scores, "components": components}
+
+
 def compare_backends(
     rows: list[dict[str, Any]],
     names: list[BackendName],
     window: int = 5,
     embargo: timedelta = timedelta(0),
 ) -> dict[str, dict[str, float]]:
-    """Compare backends on chronological walk-forward folds."""
+    """Compare backends on chronological walk-forward folds.
+
+    Callers using this for model selection must pass pre-holdout rows only;
+    the time holdout is reserved for reporting
+    (see :func:`betdash.analytics.holdout.time_holdout`).
+    """
     oof = collect_backend_oof(rows, names, window, embargo)
     return {name: _scores([(p, actual) for p, actual, _ in pairs]) for name, pairs in oof.items()}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import statistics
+from datetime import datetime, timedelta, timezone
 
 from betdash.db.repository import Repository
 
@@ -89,13 +90,19 @@ def _agg(values):
     }
 
 
-def clv_report(repo: Repository, min_samples: int = 20):
+def clv_report(repo: Repository, min_samples: int = 20, days: int | None = None):
+    query = """
+        SELECT p.market,p.odds_decimal,p.clv
+        FROM predictions p
+        WHERE p.clv IS NOT NULL
+    """
+    params: tuple[object, ...] = ()
+    if days is not None:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).isoformat()
+        query += " AND julianday(p.observed_at) >= julianday(?)"
+        params = (cutoff,)
     with repo.connection() as conn:
-        rows = conn.execute("""
-            SELECT p.market,p.odds_decimal,p.clv
-            FROM predictions p
-            WHERE p.clv IS NOT NULL
-        """).fetchall()
+        rows = conn.execute(query, params).fetchall()
 
     def bucket(odds):
         if odds < 1.5:

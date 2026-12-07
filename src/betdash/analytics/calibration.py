@@ -7,10 +7,33 @@ The caller is responsible for avoiding training leakage before calling them.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 Pair = tuple[float, int]
+
+# Markets sharing one calibration curve. Unknown markets stay uncalibrated.
+MARKET_CALIBRATION_GROUPS: tuple[str, ...] = (
+    "match_winner",
+    "total_games",
+    "game_handicap",
+    "total_points",
+    "set_handicap",
+)
+_MARKET_GROUP_ALIASES: dict[str, str] = {
+    "match_winner": "match_winner",
+    "total_games": "total_games",
+    "game_handicap": "game_handicap",
+    "spread": "game_handicap",
+    "total_points": "total_points",
+    "set_handicap": "set_handicap",
+    "set_game_handicap": "set_handicap",
+}
+
+
+def market_group(market: str | None) -> str:
+    """Return the calibration group for a canonical market ('' when unknown)."""
+    return _MARKET_GROUP_ALIASES.get(str(market or ""), "")
 
 
 def _clean_pairs(pairs: Iterable[Pair]) -> list[Pair]:
@@ -69,6 +92,121 @@ def predict_isotonic(
             chosen = breakpoints[-1][2]
         out.append(chosen)
     return out
+
+
+def _clean_breakpoints(value: Any) -> list[tuple[float, float, float]]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    blocks: list[tuple[float, float, float]] = []
+    for item in value:
+        try:
+            lo, hi, prob = (float(part) for part in item)
+        except (TypeError, ValueError):
+            continue
+        if not all(math.isfinite(part) for part in (lo, hi, prob)):
+            continue
+        blocks.append((min(lo, hi), max(lo, hi), min(max(prob, 0.0), 1.0)))
+    return sorted(blocks)
+
+
+def migrate_calibration_checkpoint(raw: Any) -> dict[str, dict[str, Any]]:
+    """Normalize old and new checkpoint calibration formats.
+
+    The legacy format is a single isotonic breakpoint list shared by every
+    market; it migrates to the match_winner group. Entries are
+    ``{"breakpoints": [...], "n": samples | None}``; ``n`` is None for
+    migrated legacy curves because the old format stored no sample count.
+    """
+    if isinstance(raw, (list, tuple)):
+        breakpoints = _clean_breakpoints(raw)
+        if not breakpoints:
+            return {}
+        return {"match_winner": {"breakpoints": breakpoints, "n": None}}
+    if not isinstance(raw, Mapping):
+        return {}
+    migrated: dict[str, dict[str, Any]] = {}
+    for key, entry in raw.items():
+        group = market_group(str(key))
+        if not group:
+            continue
+        if isinstance(entry, Mapping):
+            breakpoints = _clean_breakpoints(entry.get("breakpoints"))
+            samples = entry.get("n")
+        else:
+            breakpoints = _clean_breakpoints(entry)
+            samples = None
+        try:
+            n = int(samples) if samples is not None else None
+        except (TypeError, ValueError):
+            n = None
+        migrated[group] = {"breakpoints": breakpoints, "n": n}
+    return migrated
+
+
+def fit_market_calibration(
+    pairs_by_group: Mapping[str, Iterable[Pair]],
+    min_samples: int = 100,
+) -> dict[str, dict[str, Any]]:
+    """Fit one isotonic curve per market group, identity below ``min_samples``."""
+    minimum = max(0, int(min_samples))
+    calibration: dict[str, dict[str, Any]] = {}
+    for group in MARKET_CALIBRATION_GROUPS:
+        pairs = _clean_pairs(pairs_by_group.get(group, []))
+        if not pairs:
+            continue
+        calibration[group] = {
+            "breakpoints": fit_isotonic(pairs) if len(pairs) >= minimum else [],
+            "n": len(pairs),
+        }
+    return calibration
+
+
+def apply_market_calibration(
+    calibration: Mapping[str, Any] | None,
+    market: str | None,
+    prob: float,
+    min_samples: int = 0,
+) -> tuple[float, str, int]:
+    """Calibrate one probability for its market group.
+
+    Returns ``(probability, group, samples)``; the probability is unchanged
+    when the group has no curve or fewer than ``min_samples`` samples.
+    """
+    try:
+        raw = float(prob)
+    except (TypeError, ValueError):
+        raw = 0.5
+    if not math.isfinite(raw):
+        raw = 0.5
+    raw = min(max(raw, 1e-6), 1.0 - 1e-6)
+    group = market_group(market)
+    entry = calibration.get(group) if isinstance(calibration, Mapping) and group else None
+    if not isinstance(entry, Mapping):
+        return raw, group, 0
+    try:
+        samples = int(entry.get("n") or 0)
+    except (TypeError, ValueError):
+        samples = 0
+    breakpoints = _clean_breakpoints(entry.get("breakpoints"))
+    if not breakpoints or samples < max(0, int(min_samples)):
+        return raw, group, samples
+    value = float(predict_isotonic(breakpoints, [raw])[0])
+    return min(max(value, 1e-6), 1.0 - 1e-6), group, samples
+
+
+def calibration_group_counts(calibration: Mapping[str, Any] | None) -> dict[str, int]:
+    """Per-group fitted sample counts for metrics."""
+    if not isinstance(calibration, Mapping):
+        return {}
+    counts: dict[str, int] = {}
+    for group, entry in calibration.items():
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            counts[str(group)] = int(entry.get("n") or 0)
+        except (TypeError, ValueError):
+            counts[str(group)] = 0
+    return counts
 
 
 def _scores(pairs: Sequence[Pair]) -> dict[str, float | None]:

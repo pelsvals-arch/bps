@@ -22,12 +22,21 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from betdash.analytics.calibration import (
     apply_blend,
+    apply_market_calibration,
+    calibration_group_counts,
     calibration_report,
     fit_blend_alpha,
-    fit_isotonic,
+    fit_market_calibration,
     kelly_fraction,
     market_comparison,
-    predict_isotonic,
+    market_group,
+    migrate_calibration_checkpoint,
+)
+from betdash.analytics.holdout import (
+    bootstrap_delta_ci,
+    evaluate_holdout,
+    segment_report,
+    time_holdout,
 )
 from betdash.analytics.oof_performance import (
     calibration_holdout_metrics,
@@ -40,6 +49,8 @@ from betdash.models.baseline import EloRating, GlickoRating, _welo_weight, score
 from betdash.models.estimators import (
     BackendName,
     available_backends,
+    blend_pairs,
+    blend_top_two,
     collect_backend_oof,
     fit_backend,
     predict_backend,
@@ -78,6 +89,11 @@ ELO_PER_RANK_UNIT = 15.0
 MARKET_PRIOR_MAX_AGE_HOURS = 6
 MIN_EDGE_FOR_STAKE = 0.015
 MIN_BACKEND_SAMPLES = 30
+# Without a market prior the calibrated probability has no external anchor,
+# so shrink it towards 0.5 instead of trusting it fully.
+NO_MARKET_CONFIDENCE_FACTOR = 0.9
+HOLDOUT_BOOTSTRAP_RESAMPLES = 1000
+HOLDOUT_BOOTSTRAP_SEED = 7
 TENNIS_MARKETS = frozenset(
     {
         "match_winner",
@@ -196,6 +212,19 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+def _calibration_exposure(calibration: Mapping[str, Any], market: str) -> tuple[str | None, int]:
+    """Market group and fitted sample count exposed on a prediction row."""
+    group = market_group(market)
+    entry = calibration.get(group) if group else None
+    samples = 0
+    if isinstance(entry, Mapping):
+        try:
+            samples = int(entry.get("n") or 0)
+        except (TypeError, ValueError):
+            samples = 0
+    return group or None, samples
+
+
 class Trainer:
     """Incremental walk-forward trainer with atomic checkpoint resume."""
 
@@ -277,6 +306,9 @@ class Trainer:
         self._state.setdefault("processed_count", 0)
         self._state.setdefault("processed_rows", [])
         self._state["features_version"] = FEATURES_VERSION
+        self._state["calibration_breakpoints"] = migrate_calibration_checkpoint(
+            self._state.get("calibration_breakpoints")
+        )
         self._trim_processed_rows()
 
         try:
@@ -659,7 +691,16 @@ class Trainer:
                 for name in available_backends()
                 if self.settings.enable_tabpfn_v2 or name != "tabpfn_v2"
             ]
-            oof_by_backend = collect_backend_oof(rows, names, window=5, embargo=self.embargo)
+            # Backend selection never sees the time holdout: it is reserved
+            # for the A/B report in scripts/ab_backends.py.
+            selection_rows, _holdout_rows = time_holdout(
+                rows, days=int(getattr(self.settings, "holdout_days", 60) or 0)
+            )
+            oof_by_backend = (
+                collect_backend_oof(selection_rows, names, window=5, embargo=self.embargo)
+                if selection_rows
+                else {}
+            )
             for name, pairs in oof_by_backend.items():
                 n = len(pairs)
                 if n:
@@ -675,6 +716,18 @@ class Trainer:
                 else:
                     brier = log_loss = math.nan
                 comparison[name] = {"n": n, "brier": brier, "log_loss": log_loss}
+            blend = blend_top_two(oof_by_backend, min_samples=MIN_BACKEND_SAMPLES)
+            if blend is not None:
+                comparison["blend_top2"] = blend
+            simulation_oof = dict(oof_by_backend)
+            if blend is not None:
+                components = [str(component) for component in (blend.get("components") or [])]
+                if len(components) == 2:
+                    blended_pairs = blend_pairs(
+                        oof_by_backend[components[0]], oof_by_backend[components[1]]
+                    )
+                    if blended_pairs:
+                        simulation_oof["blend_top2"] = blended_pairs
             try:
                 sim_config = {
                     "simulations": max(
@@ -683,7 +736,7 @@ class Trainer:
                     "seed": int(getattr(self.settings, "simulation_comparison_seed", 7)),
                 }
                 simulation = compare_backends_by_simulation(
-                    oof_by_backend,
+                    simulation_oof,
                     repo=self.repo,
                     blend_weight=float(self._state.get("blend_weight", 0.5)),
                     simulations=sim_config["simulations"],
@@ -725,6 +778,48 @@ class Trainer:
             candidates = [requested, "logreg"]
 
         for name in candidates:
+            if name == "blend_top2":
+                components = [
+                    str(component)
+                    for component in (comparison.get("blend_top2", {}).get("components") or [])
+                ]
+                if not components:
+                    stored = self._state.get("blend_components")
+                    if isinstance(stored, list):
+                        components = [str(component) for component in stored]
+                fitted: list[dict[str, Any]] = []
+                try:
+                    for component in components:
+                        estimator = fit_backend(
+                            component,  # type: ignore[arg-type]
+                            X,
+                            y,
+                            model_path=self.settings.tabpfn_v2_model_path
+                            if component == "tabpfn_v2"
+                            else None,
+                        )
+                        fitted.append(
+                            {
+                                "type": component,
+                                "model": estimator,
+                                "features": feature_names,
+                            }
+                        )
+                except Exception:
+                    logger.warning("Trainer blend component failed; trying next", exc_info=True)
+                    continue
+                if len(fitted) < 2:
+                    continue
+                if record_state:
+                    self._state["model_backend"] = "blend_top2"
+                    self._state["blend_components"] = components
+                    if not skip_comparison:
+                        self._state["backend_comparison"] = comparison
+                return {
+                    "type": "blend_top2",
+                    "models": fitted,
+                    "features": feature_names,
+                }
             try:
                 model = fit_backend(
                     name,  # type: ignore[arg-type]
@@ -757,6 +852,14 @@ class Trainer:
             return 0.5
         if isinstance(model, dict) and model.get("type") == "constant":
             return float(model.get("p", 0.5))
+        if isinstance(model, dict) and model.get("type") == "blend_top2":
+            components = model.get("models") or []
+            if not components:
+                return 0.5
+            probabilities = [
+                Trainer._predict_with_model(component, features) for component in components
+            ]
+            return min(max(sum(probabilities) / len(probabilities), 1e-6), 1 - 1e-6)
         if isinstance(model, dict) and model.get("type") in {
             "logreg",
             "hist_gb",
@@ -1079,6 +1182,8 @@ class Trainer:
             return (dt or datetime.min.replace(tzinfo=timezone.utc), str(r.get("event_uid")))
 
         rows = sorted(valid, key=_row_time)
+        holdout_days = max(int(getattr(self.settings, "holdout_days", 60) or 0), 0)
+        fit_rows, _time_holdout_rows = time_holdout(rows, days=holdout_days)
         brier = logloss = roi = hit_rate = clv_avg = max_dd = None
         calib_bins: list[dict[str, Any]] = []
         model_type: str | None = None
@@ -1086,23 +1191,26 @@ class Trainer:
         if rows:
             # Train on the filtered rows only: otherwise bad "actual" values
             # (draws / unparsed scores) would leak into training targets.
-            # In-sample diagnostic only; skip backend comparison (not needed
-            # here and would be O(n^2) via nested OOF comparison).
-            model = self._fit_model(rows, skip_comparison=True, record_state=False)
+            # In-sample diagnostic on the pre-holdout part only; skip backend
+            # comparison (not needed here and would be O(n^2) via nested OOF).
+            diagnostic_rows = fit_rows or rows
+            model = self._fit_model(diagnostic_rows, skip_comparison=True, record_state=False)
             if isinstance(model, dict):
                 model_type = str(model.get("type")) if model.get("type") is not None else None
             probs: list[float] = []
             actuals: list[int] = []
-            for r in rows:
+            for r in diagnostic_rows:
                 p = self._predict_with_model(model, r.get("features") or {})
                 p = min(max(float(p), 1e-6), 1 - 1e-6)
                 probs.append(p)
                 actuals.append(int(r["actual"]))
-            brier = sum((p - a) ** 2 for p, a in zip(probs, actuals)) / len(rows)
+            brier = sum((p - a) ** 2 for p, a in zip(probs, actuals)) / len(diagnostic_rows)
             logloss = -sum(a * log(p) + (1 - a) * log(1 - p) for p, a in zip(probs, actuals)) / len(
-                rows
+                diagnostic_rows
             )
-            hit_rate = sum(1 for p, a in zip(probs, actuals) if (p >= 0.5) == bool(a)) / len(rows)
+            hit_rate = sum(1 for p, a in zip(probs, actuals) if (p >= 0.5) == bool(a)) / len(
+                diagnostic_rows
+            )
             for i in range(10):
                 lo, hi = i / 10, (i + 1) / 10
                 bucket = [
@@ -1147,6 +1255,10 @@ class Trainer:
                     "outcome": outcome,
                     "line": source.get("line"),
                     "observed_at": observed_at,
+                    "event_start_at": source.get("event_start_at"),
+                    "surface": (source.get("features") or {}).get("surface_name")
+                    if isinstance(source.get("features"), Mapping)
+                    else None,
                 }
             )
             version_keys.append(
@@ -1163,7 +1275,7 @@ class Trainer:
         run_prefix = str(run_id or self.last_run_id or "run")[:8]
         model_version = f"{FEATURES_VERSION}:{model_backend}:{run_prefix}"
         perf = oof_performance_report(perf_rows, data_version, model_version)
-        holdout = calibration_holdout_metrics(perf_rows)
+        blend_holdout = calibration_holdout_metrics(perf_rows)
         oof_report = calibration_report(oof)
         oof_hit_rate = sum(1 for p, a in oof if (p >= 0.5) == bool(a)) / len(oof) if oof else None
         _bins = oof_report.get("bins")
@@ -1172,10 +1284,27 @@ class Trainer:
         blend_alpha = fit_blend_alpha(blend_pairs)
         blend_weight, blend_losses = fit_blend_weight_from_repository(self.repo)
         self._state["blend_weight"] = blend_weight
-        oof_pairs = [
-            (float(p), int(actual)) for p, actual in oof if p is not None and actual is not None
-        ]
-        calibration_breakpoints = fit_isotonic(oof_pairs)
+        _, perf_holdout = time_holdout(perf_rows, days=holdout_days)
+        holdout_eval = evaluate_holdout(perf_holdout)
+        holdout_ci = bootstrap_delta_ci(
+            perf_holdout, n=HOLDOUT_BOOTSTRAP_RESAMPLES, seed=HOLDOUT_BOOTSTRAP_SEED
+        )
+        holdout_segments = segment_report(perf_holdout)
+        oof_sources = [row if isinstance(row, dict) else {} for _, _, row in oof_rows]
+        _, holdout_sources = time_holdout(oof_sources, days=holdout_days)
+        holdout_source_ids = {id(row) for row in holdout_sources}
+        calibration_pairs: dict[str, list[tuple[float, int]]] = {}
+        for p, actual, row in oof_rows:
+            source = row if isinstance(row, dict) else {}
+            if id(source) in holdout_source_ids:
+                continue
+            group = market_group(str(source.get("market") or "match_winner"))
+            if group:
+                calibration_pairs.setdefault(group, []).append((float(p), int(actual)))
+        calibration_breakpoints = fit_market_calibration(
+            calibration_pairs,
+            min_samples=int(getattr(self.settings, "calibration_min_samples", 100) or 0),
+        )
         market_cmp = market_comparison(blend_pairs)
         stakes = []
         stake_rows = oof_rows or [(row.get("p1_prob"), None, row) for row in processed_rows]
@@ -1222,6 +1351,33 @@ class Trainer:
             "blend_weight": blend_weight,
             "blend_losses": blend_losses,
             "calibration_breakpoints": calibration_breakpoints,
+            "calibration_market_groups": calibration_group_counts(calibration_breakpoints),
+            "calibration_min_samples": int(
+                getattr(self.settings, "calibration_min_samples", 100) or 0
+            ),
+            "calibration_ece": oof_report.get("ece"),
+            "holdout_days": holdout_days,
+            "holdout": {
+                "n": holdout_eval["n"],
+                "accuracy": holdout_eval["accuracy"],
+                "log_loss": holdout_eval["log_loss"],
+                "brier": holdout_eval["brier"],
+                "ece": holdout_eval["ece"],
+                "market_log_loss": holdout_eval["market_log_loss"],
+                "delta_log_loss": holdout_eval["delta_log_loss"],
+                "delta_brier": holdout_eval["delta_brier"],
+                "bootstrap": holdout_ci,
+                "segments": holdout_segments,
+            },
+            "tabpfn_v2_decision": {
+                "enabled": bool(self.settings.enable_tabpfn_v2),
+                "reason": (
+                    "enabled by configuration"
+                    if self.settings.enable_tabpfn_v2
+                    else "disabled: no holdout A/B with a CI excluding 0 in its favor "
+                    "(see docs/ops/model-backends.md)"
+                ),
+            },
             "market_comparison": market_cmp,
             "suggested_stake": suggested_stake,
             "roi": roi,
@@ -1255,10 +1411,11 @@ class Trainer:
                 "oof_denominator": perf["denominator"],
                 "oof_roi_denominator": perf["roi_denominator"],
                 "oof_clv_denominator": perf["clv_denominator"],
-                "holdout_log_loss": holdout["holdout_log_loss"],
-                "holdout_brier": holdout["holdout_brier"],
-                "holdout_blend_log_loss": holdout["holdout_blend_log_loss"],
-                "holdout_denominator": holdout["holdout_denominator"],
+                "holdout_log_loss": holdout_eval["log_loss"],
+                "holdout_brier": holdout_eval["brier"],
+                "holdout_ece": holdout_eval["ece"],
+                "holdout_blend_log_loss": blend_holdout["holdout_blend_log_loss"],
+                "holdout_denominator": holdout_eval["n"],
                 "data_version": data_version,
                 "model_version": model_version,
                 "model_backend": model_backend,
@@ -1453,6 +1610,7 @@ class Trainer:
         events = self.repo.events_for_resolution()
         all_results = list(self.repo.results())
         results = {str(row["event_uid"]) for row in all_results}
+        calibration = migrate_calibration_checkpoint(calibration_breaks)
         now = now or datetime.now(timezone.utc)
         preds: list[dict[str, Any]] = []
         score_rows: list[dict[str, Any]] = []
@@ -1526,8 +1684,35 @@ class Trainer:
                     else:
                         reason_model = {"type": "elo_glicko_fallback"}
             p1_prob = min(max(float(p1_prob), 1e-6), 1 - 1e-6)
-            if calibration_breaks:
-                p1_prob = float(predict_isotonic(list(calibration_breaks), [p1_prob])[0])
+            p1_prob, calibration_group, calibration_samples = apply_market_calibration(
+                calibration, "match_winner", p1_prob
+            )
+            calibration_entry = calibration.get(calibration_group) if calibration_group else None
+            calibration_applied = bool(
+                isinstance(calibration_entry, Mapping) and calibration_entry.get("breakpoints")
+            )
+            snaps = [
+                s
+                for s in self.repo.last_snapshots(event.event_uid)
+                if not bool(getattr(s, "is_live", False))
+                and (dt := _to_dt(getattr(s, "observed_at", None))) is not None
+                and dt < start_at
+                and (now - dt).total_seconds() <= MARKET_PRIOR_MAX_AGE_HOURS * 3600
+            ]
+            decision_at = max(
+                (dt for s in snaps if (dt := _to_dt(getattr(s, "observed_at", None))) is not None),
+                default=None,
+            )
+            winner_snaps = [
+                s
+                for s in snaps
+                if canonical_tennis_market(getattr(s, "market", "")) == "match_winner"
+            ]
+            market_p1, market_coverage = self._market_p1_from_snapshots(winner_snaps, start_at)
+            if market_coverage < 2:
+                # No market prior: shrink the probability towards 0.5 instead
+                # of presenting an unanchored estimate with full confidence.
+                p1_prob = 0.5 + (p1_prob - 0.5) * NO_MARKET_CONFIDENCE_FACTOR
                 p1_prob = min(max(p1_prob, 1e-6), 1 - 1e-6)
             event_score_rows: list[dict[str, Any]] = []
             score_key = (
@@ -1565,24 +1750,6 @@ class Trainer:
                 ),
                 None,
             )
-            snaps = [
-                s
-                for s in self.repo.last_snapshots(event.event_uid)
-                if not bool(getattr(s, "is_live", False))
-                and (dt := _to_dt(getattr(s, "observed_at", None))) is not None
-                and dt < start_at
-                and (now - dt).total_seconds() <= MARKET_PRIOR_MAX_AGE_HOURS * 3600
-            ]
-            decision_at = max(
-                (dt for s in snaps if (dt := _to_dt(getattr(s, "observed_at", None))) is not None),
-                default=None,
-            )
-            winner_snaps = [
-                s
-                for s in snaps
-                if canonical_tennis_market(getattr(s, "market", "")) == "match_winner"
-            ]
-            market_p1, market_coverage = self._market_p1_from_snapshots(winner_snaps, start_at)
             reasons = self._build_prediction_reasons(
                 event,
                 features,
@@ -1592,6 +1759,12 @@ class Trainer:
                 score_distribution,
                 model=reason_model,
             )
+            if calibration_applied:
+                reasons = [
+                    *reasons[:-1],
+                    f"Калибровка: {calibration_group} (n={calibration_samples}).",
+                    reasons[-1],
+                ]
             grouped: dict[tuple[str, float | None], list[tuple[Any, float | None]]] = {}
             for snap in snaps:
                 market = canonical_tennis_market(snap.market)
@@ -1657,6 +1830,9 @@ class Trainer:
                             outcome,
                             exc_info=True,
                         )
+                    prediction_group, prediction_samples = _calibration_exposure(
+                        calibration, market
+                    )
                     preds.append(
                         {
                             "prediction_id": self._prediction_id(
@@ -1672,6 +1848,8 @@ class Trainer:
                             "market_prob": market_p if market_cov >= 2 else None,
                             "market_coverage": int(market_cov),
                             "market_observed_at": decision_at,
+                            "calibration_group": prediction_group,
+                            "calibration_samples": prediction_samples,
                             "odds_decimal": odds,
                             "bookmaker": bk,
                             "observed_at": decision_at,
