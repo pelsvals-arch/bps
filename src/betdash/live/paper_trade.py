@@ -278,6 +278,28 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
         bucket["roi"] = float(bucket["pnl"]) / staked_edge if staked_edge else None
         del bucket["edge_sum"], bucket["model_sum"], bucket["market_sum"]
 
+    by_prior_source: dict[str, dict[str, Any]] = {}
+    for item in settled:
+        state = item.state
+        source = (
+            str(state.get("prior_source") or "unknown") if isinstance(state, Mapping) else "unknown"
+        )
+        bucket = by_prior_source.setdefault(
+            source,
+            {"n": 0, "wins": 0, "staked": 0.0, "pnl": 0.0},
+        )
+        stake = item.kelly_fraction * bankroll
+        bucket["n"] = int(bucket["n"]) + 1
+        bucket["wins"] = int(bucket["wins"]) + (1 if item.status == "won" else 0)
+        bucket["staked"] = float(bucket["staked"]) + stake
+        bucket["pnl"] = float(bucket["pnl"]) + (
+            stake * (item.odds - 1.0) if item.status == "won" else -stake
+        )
+    for bucket in by_prior_source.values():
+        bucket["roi"] = (
+            float(bucket["pnl"]) / float(bucket["staked"]) if float(bucket["staked"]) else None
+        )
+
     edges = [item.edge for item in items]
     return {
         "signals": len(items),
@@ -297,4 +319,5 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
         "roi": pnl / staked if staked else None,
         "by_market": by_market,
         "by_edge": by_edge,
+        "by_prior_source": by_prior_source,
     }

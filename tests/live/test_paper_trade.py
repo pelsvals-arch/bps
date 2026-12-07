@@ -163,6 +163,26 @@ def test_summarize_reports_max_drawdown_and_avg_odds() -> None:
     assert summary["avg_odds"] == pytest.approx(7.0 / 3.0)
 
 
+def test_summarize_reports_prior_source_breakdown() -> None:
+    records = [
+        _signal(status="won", edge=0.4, state={"prior_source": "market"}),
+        _signal(status="lost", edge=0.2, state={"prior_source": "market"}),
+        _signal(status="won", edge=0.2, state={"prior_source": "manual"}),
+        _signal(status="open", edge=0.9, state={"prior_source": "market"}),
+    ]
+    summary = summarize(records, bankroll=1000.0)
+    by_source = summary["by_prior_source"]
+    assert set(by_source) == {"market", "manual"}
+    market = by_source["market"]
+    assert market["n"] == 2
+    assert market["wins"] == 1
+    assert market["roi"] == pytest.approx(0.0)
+    manual = by_source["manual"]
+    assert manual["n"] == 1
+    assert manual["wins"] == 1
+    assert manual["pnl"] == pytest.approx(100.0)
+
+
 def test_summarize_reports_edge_buckets() -> None:
     records = [
         _signal(
