@@ -1,0 +1,241 @@
+"""Paper-trading records for live value signals.
+
+Signals are appended to a JSONL log, settled against the final match score and
+summarized into staking metrics, so live edges can be validated before any real
+money is involved.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field, fields, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+
+@dataclass(frozen=True)
+class FinalMatch:
+    """Final score of a match in player-1/player-2 orientation."""
+
+    sets_p1: int
+    sets_p2: int
+    set_scores: tuple[tuple[int, int], ...]
+
+    @property
+    def total_games(self) -> int:
+        return sum(a + b for a, b in self.set_scores)
+
+    @property
+    def margin(self) -> int:
+        return sum(a - b for a, b in self.set_scores)
+
+
+@dataclass(frozen=True)
+class PaperSignal:
+    """One recorded value signal."""
+
+    recorded_at: str
+    match_id: str
+    player1: str
+    player2: str
+    market: str
+    line: float | None
+    side: str
+    odds: float
+    model_probability: float
+    market_probability: float
+    edge: float
+    kelly_fraction: float
+    set_index: int
+    state: dict[str, Any] = field(default_factory=dict)
+    status: str = "open"
+    settled_at: str | None = None
+    final_score: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "PaperSignal":
+        known = {item.name for item in fields(cls)}
+        return cls(**{key: value for key, value in data.items() if key in known})
+
+    @property
+    def key(self) -> tuple[Any, ...]:
+        return (
+            self.match_id,
+            self.market,
+            self.line,
+            self.side,
+            self.set_index,
+            json.dumps(self.state, sort_keys=True, default=str),
+        )
+
+
+def append_signals(path: str | Path, signals: Iterable[PaperSignal]) -> int:
+    """Append signals to a JSONL log and return how many were written."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with target.open("a", encoding="utf-8") as handle:
+        for signal in signals:
+            handle.write(json.dumps(signal.as_dict(), ensure_ascii=False, default=str) + "\n")
+            written += 1
+        handle.flush()
+    return written
+
+
+def load_signals(path: str | Path) -> list[PaperSignal]:
+    """Read a JSONL log, skipping malformed lines."""
+    target = Path(path)
+    if not target.exists():
+        return []
+    signals: list[PaperSignal] = []
+    for line in target.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            signals.append(PaperSignal.from_dict(json.loads(line)))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+    return signals
+
+
+def final_match_from_entry(entry: Mapping[str, Any]) -> FinalMatch | None:
+    """Build a final score from a Flashscore match entry.
+
+    Only finished matches are accepted; the periods list holds every set.
+    """
+    if str(entry.get("status") or "").casefold() != "finished":
+        return None
+    periods = entry.get("periods") or []
+    scores: list[tuple[int, int]] = []
+    for period in periods:
+        if not isinstance(period, Mapping):
+            continue
+        try:
+            scores.append((int(period.get("home") or 0), int(period.get("away") or 0)))
+        except (TypeError, ValueError):
+            continue
+    if not scores:
+        return None
+    try:
+        sets_p1 = int(entry.get("home_score") or 0)
+        sets_p2 = int(entry.get("away_score") or 0)
+    except (TypeError, ValueError):
+        sets_p1 = sum(1 for a, b in scores if a > b)
+        sets_p2 = sum(1 for a, b in scores if b > a)
+    return FinalMatch(sets_p1, sets_p2, tuple(scores))
+
+
+def settle_signal(signal: PaperSignal, final: FinalMatch) -> str | None:
+    """Settle one signal against a final score.
+
+    Returns ``won``/``lost``/``void`` or ``None`` when the outcome cannot be
+    determined (for example the needed set is not in the final score).
+    """
+    side = signal.side
+    if signal.market == "match_winner":
+        if final.sets_p1 == final.sets_p2:
+            return None
+        p1_won = final.sets_p1 > final.sets_p2
+        won = p1_won if side == "home" else not p1_won
+    elif signal.market == "set_winner":
+        if signal.set_index >= len(final.set_scores):
+            return "void"
+        a, b = final.set_scores[signal.set_index]
+        if a == b:
+            return None
+        won = a > b if side == "home" else b > a
+    elif signal.market == "game_handicap" and signal.line is not None:
+        covered = final.margin > -signal.line
+        won = covered if side == "home" else not covered
+    elif signal.market in {"set_total", "match_total"} and signal.line is not None:
+        if signal.market == "set_total":
+            if signal.set_index >= len(final.set_scores):
+                return "void"
+            a, b = final.set_scores[signal.set_index]
+            total = a + b
+        else:
+            total = final.total_games
+        over = total > signal.line
+        won = over if side == "over" else not over
+    else:
+        return "void"
+    return "won" if won else "lost"
+
+
+def settle_records(
+    records: Iterable[PaperSignal],
+    finals: Mapping[str, FinalMatch],
+    *,
+    now: datetime | None = None,
+) -> list[PaperSignal]:
+    """Return records with open signals settled where a final score exists."""
+    stamp = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    settled: list[PaperSignal] = []
+    for record in records:
+        final = finals.get(record.match_id) if record.status == "open" else None
+        if final is None:
+            settled.append(record)
+            continue
+        outcome = settle_signal(record, final)
+        if outcome is None:
+            settled.append(record)
+            continue
+        score = f"{final.sets_p1}-{final.sets_p2} " + " ".join(
+            f"{a}-{b}" for a, b in final.set_scores
+        )
+        settled.append(
+            replace(
+                record,
+                status=outcome,
+                settled_at=stamp,
+                final_score=score.strip(),
+            )
+        )
+    return settled
+
+
+def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[str, Any]:
+    """Staking summary: every settled signal risks ``kelly_fraction * bankroll``."""
+    items = list(records)
+    settled = [item for item in items if item.status in {"won", "lost"}]
+    staked = sum(item.kelly_fraction * bankroll for item in settled)
+    pnl = sum(
+        item.kelly_fraction * bankroll * (item.odds - 1.0)
+        if item.status == "won"
+        else -item.kelly_fraction * bankroll
+        for item in settled
+    )
+    wins = sum(1 for item in settled if item.status == "won")
+    by_market: dict[str, dict[str, float | int | None]] = {}
+    for item in settled:
+        bucket = by_market.setdefault(item.market, {"n": 0, "wins": 0, "staked": 0.0, "pnl": 0.0})
+        stake = item.kelly_fraction * bankroll
+        bucket["n"] = int(bucket["n"]) + 1
+        bucket["wins"] = int(bucket["wins"]) + (1 if item.status == "won" else 0)
+        bucket["staked"] = float(bucket["staked"]) + stake
+        bucket["pnl"] = float(bucket["pnl"]) + (
+            stake * (item.odds - 1.0) if item.status == "won" else -stake
+        )
+    for bucket in by_market.values():
+        bucket["roi"] = float(bucket["pnl"]) / float(bucket["staked"]) if bucket["staked"] else None
+    edges = [item.edge for item in items]
+    return {
+        "signals": len(items),
+        "settled": len(settled),
+        "open": sum(1 for item in items if item.status == "open"),
+        "void": sum(1 for item in items if item.status == "void"),
+        "wins": wins,
+        "losses": len(settled) - wins,
+        "hit_rate": wins / len(settled) if settled else None,
+        "avg_edge": sum(edges) / len(edges) if edges else None,
+        "bankroll": bankroll,
+        "staked": round(staked, 2),
+        "pnl": round(pnl, 2),
+        "roi": pnl / staked if staked else None,
+        "by_market": by_market,
+    }
