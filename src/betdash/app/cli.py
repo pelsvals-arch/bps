@@ -32,6 +32,7 @@ from betdash.bets.signals import list_signals
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
+from betdash.tennis.live_markets import find_match, forecast_from_flashscore
 
 logger = logging.getLogger(__name__)
 
@@ -353,6 +354,34 @@ def flashscore_cmd(
         typer.echo(json.dumps({"error": str(exc), "status": exc.status}, ensure_ascii=False))
         raise typer.Exit(code=1) from exc
     typer.echo(json.dumps(payload, indent=2, default=str, ensure_ascii=False))
+
+
+@app.command("live-forecast")
+def live_forecast_cmd(
+    match: str = typer.Option(..., "--match", metavar="ID", help="Flashscore match id."),
+    prob: float = typer.Option(
+        0.5, "--prob", min=0.01, max=0.99, help="Pre-match P(player 1 wins)."
+    ),
+    best_of: int = typer.Option(3, "--best-of", help="Best of 3 or 5."),
+) -> None:
+    """Exact in-play probabilities for the five main tennis markets."""
+    try:
+        client = _flashscore_client()
+        entry = find_match(client.live_matches("tennis"), match)
+        if entry is None:
+            entry = find_match(client.matches("tennis"), match)
+        if entry is None:
+            typer.echo(json.dumps({"error": f"match not found: {match}"}, ensure_ascii=False))
+            raise typer.Exit(code=1)
+        try:
+            point_by_point = client.match_point_by_point(match)
+        except FlashscoreError:
+            point_by_point = None
+        report = forecast_from_flashscore(entry, point_by_point, prob, best_of=best_of)
+    except (FlashscoreError, ValueError) as exc:
+        typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(report, indent=2, ensure_ascii=False, default=str))
 
 
 @app.command("mcp")
