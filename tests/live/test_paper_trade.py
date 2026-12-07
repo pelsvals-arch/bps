@@ -161,3 +161,46 @@ def test_summarize_reports_max_drawdown_and_avg_odds() -> None:
     assert summary["max_drawdown"] == pytest.approx(200.0)
     assert summary["max_drawdown_pct"] == pytest.approx(200.0 / 1100.0)
     assert summary["avg_odds"] == pytest.approx(7.0 / 3.0)
+
+
+def test_summarize_reports_edge_buckets() -> None:
+    records = [
+        _signal(
+            status="won",
+            edge=0.05,
+            odds=2.0,
+            kelly_fraction=0.1,
+            model_probability=0.55,
+            market_probability=0.5,
+        ),
+        _signal(
+            status="lost",
+            edge=0.2,
+            odds=2.0,
+            kelly_fraction=0.1,
+            model_probability=0.6,
+            market_probability=0.5,
+        ),
+        _signal(
+            status="won",
+            edge=0.4,
+            odds=2.5,
+            kelly_fraction=0.1,
+            model_probability=0.56,
+            market_probability=0.4,
+        ),
+    ]
+    summary = summarize(records, bankroll=1000.0)
+    by_edge = summary["by_edge"]
+    assert set(by_edge) == {"<0.1", "0.1-0.3", ">=0.3"}
+    low = by_edge["<0.1"]
+    assert low["n"] == 1
+    assert low["wins"] == 1
+    assert low["pnl"] == pytest.approx(100.0)
+    assert low["roi"] == pytest.approx(1.0)
+    assert low["avg_edge"] == pytest.approx(0.05)
+    assert low["avg_model_probability"] == pytest.approx(0.55)
+    assert low["avg_market_probability"] == pytest.approx(0.5)
+    high = by_edge[">=0.3"]
+    assert high["n"] == 1
+    assert high["pnl"] == pytest.approx(150.0)

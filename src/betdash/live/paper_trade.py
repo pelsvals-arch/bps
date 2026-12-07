@@ -240,6 +240,44 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
         staked_f = float(staked_v) if isinstance(staked_v, (int, float)) else 0.0
         pnl_f = float(pnl_v) if isinstance(pnl_v, (int, float)) else 0.0
         bucket["roi"] = pnl_f / staked_f if staked_f else None
+
+    by_edge: dict[str, dict[str, Any]] = {}
+    for item in settled:
+        label = "<0.1" if item.edge < 0.1 else "0.1-0.3" if item.edge < 0.3 else ">=0.3"
+        bucket = by_edge.setdefault(
+            label,
+            {
+                "n": 0,
+                "wins": 0,
+                "staked": 0.0,
+                "pnl": 0.0,
+                "edge_sum": 0.0,
+                "model_sum": 0.0,
+                "market_sum": 0.0,
+            },
+        )
+        stake = item.kelly_fraction * bankroll
+        bucket["n"] = int(bucket["n"]) + 1
+        bucket["wins"] = int(bucket["wins"]) + (1 if item.status == "won" else 0)
+        bucket["staked"] = float(bucket["staked"]) + stake
+        bucket["pnl"] = float(bucket["pnl"]) + (
+            stake * (item.odds - 1.0) if item.status == "won" else -stake
+        )
+        bucket["edge_sum"] = float(bucket["edge_sum"]) + item.edge
+        bucket["model_sum"] = float(bucket["model_sum"]) + item.model_probability
+        bucket["market_sum"] = float(bucket["market_sum"]) + item.market_probability
+    for label in ("<0.1", "0.1-0.3", ">=0.3"):
+        if label not in by_edge:
+            continue
+        bucket = by_edge[label]
+        count = int(bucket["n"])
+        bucket["avg_edge"] = float(bucket["edge_sum"]) / count
+        bucket["avg_model_probability"] = float(bucket["model_sum"]) / count
+        bucket["avg_market_probability"] = float(bucket["market_sum"]) / count
+        staked_edge = float(bucket["staked"])
+        bucket["roi"] = float(bucket["pnl"]) / staked_edge if staked_edge else None
+        del bucket["edge_sum"], bucket["model_sum"], bucket["market_sum"]
+
     edges = [item.edge for item in items]
     return {
         "signals": len(items),
@@ -258,4 +296,5 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
         "pnl": round(pnl, 2),
         "roi": pnl / staked if staked else None,
         "by_market": by_market,
+        "by_edge": by_edge,
     }
