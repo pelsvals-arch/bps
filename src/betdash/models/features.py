@@ -11,6 +11,7 @@ import json
 import logging
 import math
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+@lru_cache(maxsize=8192)
 def _parse_result_date(value: str | None) -> datetime | None:
     raw = str(value or "").strip()
     if not raw:
@@ -68,6 +70,7 @@ def _winner_from_score(score: str, comment: str = "", source: str = "") -> str |
     return winner_side_with_source_fallback(str(score or ""), comment, source)
 
 
+@lru_cache(maxsize=16384)
 def _norm_pid(value: str) -> str:
     from betdash.normalize.registry import normalize_name
 
@@ -342,27 +345,34 @@ def _tennis_sackmann_features(
     if evt_best_of not in (3, 5):
         evt_best_of = 3
 
+    surface_index: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
+    for row in rows:
+        r: dict[str, Any] = dict(row)  # type: ignore[arg-type]
+        d = _parse_result_date(str(r.get("tourney_date") or ""))
+        if d is None or d >= start_at:
+            continue
+        if (cutoff_ord - d.date().toordinal()) > 365 * 3:
+            continue
+        row_surface = str(r.get("surface") or "").lower().strip()
+        if not row_surface:
+            continue
+        w = _norm_pid(str(r.get("winner_name") or ""))
+        loser = _norm_pid(str(r.get("loser_name") or ""))
+        if w:
+            cell = surface_index[(row_surface, w)]
+            cell[0] += 1
+            cell[1] += 1
+        if loser:
+            surface_index[(row_surface, loser)][1] += 1
+
     def surface_rate(name, surface):
         if not name or not surface:
             return 0.5
         wins = tot = 0
-        aliases = _sackmann_aliases(name)
-        for row in rows:
-            r: dict[str, Any] = dict(row)  # type: ignore[arg-type]
-            d = _parse_result_date(str(r.get("tourney_date") or ""))
-            if d is None or d >= start_at:
-                continue
-            if (cutoff_ord - d.date().toordinal()) > 365 * 3:
-                continue
-            if str(r.get("surface") or "").lower().strip() != surface:
-                continue
-            w = _norm_pid(str(r.get("winner_name") or ""))
-            loser = _norm_pid(str(r.get("loser_name") or ""))
-            if w in aliases:
-                wins += 1
-                tot += 1
-            elif loser in aliases:
-                tot += 1
+        for alias in _sackmann_aliases(name):
+            w, t = surface_index.get((surface, alias), (0, 0))
+            wins += w
+            tot += t
         return (wins / tot) if tot >= 3 else 0.5
 
     def get(name):

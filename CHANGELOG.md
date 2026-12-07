@@ -25,6 +25,7 @@
 - Maintenance pruning waits and retries on a busy database, reports the actual rowcount and can skip `VACUUM` (`vacuum=False`).
 - Backtest `hit_rate` is thresholded accuracy, matching the trainer's OOF hit rate.
 - Backend-selection OOF uses the trainer's 4 h embargo.
+- Sackmann feature extraction memoizes name/date parsing and indexes surface records in a single pass (about 2x faster per event).
 
 ### Fixed
 - Tray deadlock (non-reentrant lock re-entry) on Start/Stop/Quit.
