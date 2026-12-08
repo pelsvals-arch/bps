@@ -497,7 +497,7 @@ def test_run_worker_builds_dependencies(tmp_path: Path, monkeypatch: pytest.Monk
             built["collector"] = True
 
     class FakeTrainer:
-        def __init__(self, repository, settings):
+        def __init__(self, repository, settings, heavy_work=True):
             built["trainer"] = True
 
     class FakeWorker:

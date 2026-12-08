@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
 
+from tests.models.test_trainer import _add_future_event, _seed_repo
+
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models import trainer as trainer_module
 from betdash.models.model_artifact import write_maintenance_report
 from betdash.models.trainer import Trainer
-from tests.models.test_trainer import _add_future_event, _seed_repo
 
 
 def _trainer(tmp_path, **kwargs) -> Trainer:

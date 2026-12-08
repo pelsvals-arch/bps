@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
+from tests.models.test_trainer import _add_future_event, _seed_repo
+
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models.trainer import Trainer
-from tests.models.test_trainer import _add_future_event, _seed_repo
 
 
 def _trainer(tmp_path, **settings_overrides) -> Trainer:

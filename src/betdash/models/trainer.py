@@ -409,22 +409,22 @@ class Trainer:
     def run_maintenance(self) -> dict[str, Any]:
         """Heavy refit for the maintenance contour: no DB or checkpoint writes."""
         started = time.perf_counter()
-        rows = list(self._state.get("processed_rows") or [])
-        digest_before = rows_digest(rows)
+        maintenance_rows = list(self._state.get("processed_rows") or [])
+        digest_before = rows_digest(maintenance_rows)
         errors: list[str] = []
         oof: Sequence[Any] = []
         wf: dict[str, Any] = {}
         try:
-            oof = self._walk_forward_oof_rows(rows)
+            oof = self._walk_forward_oof_rows(maintenance_rows)
             wf = self._walk_forward_summary_from_oof_rows(oof)
         except Exception:  # noqa: BLE001 - the report must survive any failure
             errors.append(traceback.format_exc())
         metrics: dict[str, Any] = {}
         model: Any = None
         try:
-            model = self._fit_model(rows, skip_comparison=False, record_state=True)
+            model = self._fit_model(maintenance_rows, skip_comparison=False, record_state=True)
             self._model = model
-            metrics = self._build_metrics(rows, [], wf, oof_rows=oof, run_id="maintenance")
+            metrics = self._build_metrics(maintenance_rows, [], wf, oof_rows=oof, run_id="maintenance")
         except Exception:  # noqa: BLE001
             errors.append(traceback.format_exc())
         artifact_written = False
@@ -453,7 +453,7 @@ class Trainer:
             "backend_simulation_summary": self._state.get("backend_simulation_summary"),
             "backend_simulation_config": self._state.get("backend_simulation_config"),
             "metrics": metrics,
-            "rows": len(rows),
+            "rows": len(maintenance_rows),
             "oof_rows": len(oof),
             "errors": errors,
         }
