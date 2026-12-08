@@ -9,8 +9,10 @@ import logging
 import math
 import os
 import re
+import resource
 import threading
 import time
+import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -64,6 +66,7 @@ from betdash.models.model_artifact import (
     read_maintenance_report,
     rows_digest,
     save_model_artifact,
+    write_maintenance_report,
 )
 from betdash.models.simulation_comparison import (
     compare_backends_by_simulation,
@@ -402,6 +405,60 @@ class Trainer:
         self._artifact_signature = signature
         self._artifact_mtime_ns = self._artifact_mtime()
         return path
+
+    def run_maintenance(self) -> dict[str, Any]:
+        """Heavy refit for the maintenance contour: no DB or checkpoint writes."""
+        started = time.perf_counter()
+        rows = list(self._state.get("processed_rows") or [])
+        digest_before = rows_digest(rows)
+        errors: list[str] = []
+        oof: Sequence[Any] = []
+        wf: dict[str, Any] = {}
+        try:
+            oof = self._walk_forward_oof_rows(rows)
+            wf = self._walk_forward_summary_from_oof_rows(oof)
+        except Exception:  # noqa: BLE001 - the report must survive any failure
+            errors.append(traceback.format_exc())
+        metrics: dict[str, Any] = {}
+        model: Any = None
+        try:
+            model = self._fit_model(rows, skip_comparison=False, record_state=True)
+            self._model = model
+            metrics = self._build_metrics(rows, [], wf, oof_rows=oof, run_id="maintenance")
+        except Exception:  # noqa: BLE001
+            errors.append(traceback.format_exc())
+        artifact_written = False
+        if model is not None:
+            changed_on_disk = False
+            if self.checkpoint_path.exists():
+                try:
+                    payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
+                    disk_rows = payload.get("processed_rows") if isinstance(payload, dict) else None
+                    changed_on_disk = rows_digest(disk_rows or []) != digest_before
+                except Exception:  # noqa: BLE001 - unreadable checkpoint means unsafe to write
+                    errors.append(traceback.format_exc())
+                    changed_on_disk = True
+            if not changed_on_disk:
+                artifact_written = self._save_model_artifact("maintenance") is not None
+        report = {
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "duration_seconds": round(time.perf_counter() - started, 3),
+            "peak_rss_kb": int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss),
+            "artifact_written": artifact_written,
+            "artifact_source": "maintenance" if artifact_written else None,
+            "backend_type": self._state.get("model_backend"),
+            "blend_components": self._state.get("blend_components"),
+            "blend_weight": self._state.get("blend_weight"),
+            "backend_comparison": self._state.get("backend_comparison"),
+            "backend_simulation_summary": self._state.get("backend_simulation_summary"),
+            "backend_simulation_config": self._state.get("backend_simulation_config"),
+            "metrics": metrics,
+            "rows": len(rows),
+            "oof_rows": len(oof),
+            "errors": errors,
+        }
+        write_maintenance_report(self.checkpoint_dir, report)
+        return report
 
     def _trim_processed_rows(self) -> None:
         """Keep only the newest training rows; processed uids remain complete."""

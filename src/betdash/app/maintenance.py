@@ -1,0 +1,17 @@
+"""Run the heavy maintenance pass outside the hot worker."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from betdash.config import Settings
+from betdash.db.repository import Repository
+from betdash.models.trainer import Trainer
+
+
+def run_maintenance(settings: Settings | None = None) -> dict[str, Any]:
+    """Refit the model in the heavy contour and return the maintenance report."""
+    settings = settings or Settings()
+    repository = Repository(settings.db_path)
+    trainer = Trainer(repository, settings, heavy_work=True)
+    return trainer.run_maintenance()
