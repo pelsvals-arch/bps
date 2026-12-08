@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     simulation_comparison_seed: int = 7
     max_daily_loss: float = float("inf")
     max_predictions: int = 2000
+    prediction_refresh_budget_seconds: float = 60.0
     tennis_prediction_horizon_hours: int = 72
     dashboard_workers_enabled: bool = True
     holdout_days: int = 60

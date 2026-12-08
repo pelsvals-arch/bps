@@ -130,6 +130,8 @@ MAX_NEW_ROWS_PER_STEP = 200
 # In-process cache of score distributions; they only depend on the event, the
 # model probability and the run, not on the latest odds.
 MAX_SCORE_CACHE_ENTRIES = 128
+# Deferred events kept in the pending queue; farthest events are dropped first.
+MAX_PENDING_PREDICTION_UIDS = 1000
 
 
 def build_score_distribution_rows(
@@ -257,6 +259,7 @@ class Trainer:
         self._stop_event = threading.Event()
         self._checkpoint_digest: str | None = None
         self._score_cache: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+        self._pending_after_generation: list[str] = []
         self._elo: dict[str, EloRating] = {}
         self._glicko: dict[str, GlickoRating] = {}
         self._model: Any | None = None
@@ -1643,12 +1646,24 @@ class Trainer:
         calibration_breaks: Sequence[tuple[float, float, float]] | None = None,
         now: datetime | None = None,
         event_uids: set[str] | None = None,
+        budget_seconds: float | None = None,
     ) -> list[dict[str, Any]]:
-        events = self.repo.events_for_resolution()
+        events = sorted(
+            self.repo.events_for_resolution(),
+            key=lambda event: _to_dt(event.start_at)
+            or datetime.max.replace(tzinfo=timezone.utc),
+        )
         all_results = list(self.repo.results())
         results = {str(row["event_uid"]) for row in all_results}
         calibration = migrate_calibration_checkpoint(calibration_breaks)
         now = now or datetime.now(timezone.utc)
+        budget = (
+            float(getattr(self.settings, "prediction_refresh_budget_seconds", 60.0))
+            if budget_seconds is None
+            else float(budget_seconds)
+        )
+        deadline = time.monotonic() + max(0.0, budget)
+        pending: list[str] = []
         preds: list[dict[str, Any]] = []
         score_rows: list[dict[str, Any]] = []
         for event in events:
@@ -1761,6 +1776,9 @@ class Trainer:
                 if cached_score_rows is not None:
                     event_score_rows = [dict(row) for row in cached_score_rows]
                 else:
+                    if time.monotonic() >= deadline:
+                        pending.append(event.event_uid)
+                        continue
                     event_score_rows = self._score_distribution_rows(
                         event, p1_prob, run_id, now, cached_results=all_results
                     )
@@ -1924,7 +1942,49 @@ class Trainer:
             r.pop("_priority_score", None)
             r.pop("_seconds_to_start", None)
             r.pop("_sport", None)
+        self._pending_after_generation = pending
+        self._state["pending_prediction_uids"] = pending
+        self._cap_pending_prediction_uids()
         return kept
+
+    def _cap_pending_prediction_uids(self) -> None:
+        pending = self._state.get("pending_prediction_uids") or []
+        if not isinstance(pending, list):
+            pending = []
+        self._state["pending_prediction_uids"] = [str(uid) for uid in pending][
+            :MAX_PENDING_PREDICTION_UIDS
+        ]
+
+    def _keep_prediction_rows(
+        self,
+        existing: Sequence[Mapping[str, Any]],
+        *,
+        changed_uids: set[str],
+        pending_uids: set[str],
+        resolved_uids: set[str],
+        event_starts: Mapping[str, datetime | None],
+        now: datetime,
+    ) -> list[dict[str, Any]]:
+        """Rows that stay valid: future events that were not regenerated."""
+        keep: list[dict[str, Any]] = []
+        for row in existing:
+            start = _to_dt(row.get("event_start_at"))
+            if start is not None and start < now:
+                continue
+            uid = str(row.get("event_uid"))
+            current_start = event_starts.get(uid)
+            if current_start is None or (
+                start is not None and abs((current_start - start).total_seconds()) > 1.0
+            ):
+                # Event moved/disappeared since this prediction row was
+                # written; regenerate it instead of keeping it.
+                changed_uids.add(uid)
+            if uid in resolved_uids:
+                continue
+            if uid in changed_uids and uid not in pending_uids:
+                continue
+            keep.append(dict(row))
+        return keep
 
     def step(self) -> ModelRun:
         self._reload_model_artifact_if_changed()
@@ -2073,6 +2133,7 @@ class Trainer:
             try:
                 now = datetime.now(timezone.utc)
                 changed_uids: set[str] | None = None
+                pending_before = set(self._state.get("pending_prediction_uids") or [])
                 if incremental_refresh and state_snapshot["last_snapshot_id"] > 0:
                     changed_uids = self.repo.event_uids_with_snapshots_after(
                         state_snapshot["last_snapshot_id"]
@@ -2080,26 +2141,20 @@ class Trainer:
                 existing = self.repo.predictions_for_run(last_run_id)
                 keep: list[dict[str, Any]] = []
                 if changed_uids is not None:
+                    changed_uids |= pending_before
                     resolved_uids = {str(row["event_uid"]) for row in self.repo.results()}
                     current_starts = {
                         str(event.event_uid): _to_dt(event.start_at)
                         for event in self.repo.events_for_resolution()
                     }
-                    for row in existing:
-                        start = _to_dt(row.get("event_start_at"))
-                        if start is not None and start < now:
-                            continue
-                        uid = str(row.get("event_uid"))
-                        current_start = current_starts.get(uid)
-                        if current_start is None or (
-                            start is not None and abs((current_start - start).total_seconds()) > 1.0
-                        ):
-                            # Event moved/disappeared since this prediction row
-                            # was written; regenerate it instead of keeping it.
-                            changed_uids.add(uid)
-                        if uid in changed_uids or uid in resolved_uids:
-                            continue
-                        keep.append(row)
+                    keep = self._keep_prediction_rows(
+                        existing,
+                        changed_uids=changed_uids,
+                        pending_uids=pending_before,
+                        resolved_uids=resolved_uids,
+                        event_starts=current_starts,
+                        now=now,
+                    )
                     if not changed_uids and len(keep) == len(existing):
                         if (
                             snap_id != state_snapshot["last_snapshot_id"]
@@ -2135,6 +2190,11 @@ class Trainer:
                     event_uids=changed_uids,
                 )
                 if changed_uids is not None:
+                    # Rows kept for deferred events must not collide with rows
+                    # regenerated in this pass: prediction ids repeat and the
+                    # table has a primary key on prediction_id.
+                    regenerated = {str(r.get("event_uid")) for r in preds}
+                    keep = [row for row in keep if str(row.get("event_uid")) not in regenerated]
                     preds = keep + preds
                 if self._stop_event.is_set():
                     return self._stopped_run()
@@ -2151,6 +2211,7 @@ class Trainer:
                     self._state["last_snapshot_id"] = snap_id
                     self._state["last_result_id"] = result_id
                     self._state["backlog"] = False
+                    self._state["pending_prediction_uids"] = list(self._pending_after_generation)
                     self._atomic_write_checkpoint()
                 if self._model is not None:
                     self._save_model_artifact("hot")
