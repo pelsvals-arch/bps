@@ -1,10 +1,35 @@
 # Фоновый worker
 
+Работа разделена на два контура.
+
+## Hot worker
+
 `betdash-worker.service` — отдельный длительно работающий процесс, который владеет периодическими задачами:
 
 - `Collector.start()` — опрос линий букмекеров каждые `POLL_SECONDS` секунд (по умолчанию 90);
-- `Trainer.start()` — пересчёт прогнозов и состояния модели с тем же интервалом;
+- `Trainer.start()` — инкрементальный пересчёт прогнозов с тем же интервалом;
 - `backfill_prediction_outcomes()` — подтяжка результатов к сохранённым прогнозам каждые `max(300, POLL_SECONDS * 5)` секунд.
+
+Hot worker намеренно дешёвый: он не запускает полное сравнение бэкендов и переобучение с нуля, а прогнозы считает в пределах бюджета `PREDICTION_REFRESH_BUDGET_SECONDS` (по умолчанию 60 секунд на проход). События, на которые бюджета не хватило, попадают в очередь `pending_prediction_uids` и обрабатываются в следующих проходах.
+
+Юнит ограничивает память: `MemoryHigh=2G`, `MemoryMax=3G`, `MemorySwapMax=1G`.
+
+## Maintenance
+
+`betdash-maintenance.service` + `betdash-maintenance.timer` (ежедневно в 04:30, `Persistent=true`, случайная задержка до 10 минут) выполняют тяжёлую работу: walk-forward OOF, полное обучение, сравнение бэкендов симуляцией и метрики. Результат пишется только в файлы, без записи в БД, checkpoint или прогнозы:
+
+- `data/checkpoints/trainer_model.pkl` и `data/checkpoints/trainer_model.json` — обученная модель с метаданными (hot worker подхватывает её на лету);
+- `data/checkpoints/trainer_maintenance_report.json` — отчёт последнего прогона.
+
+Юнит maintenance ограничен `MemoryHigh=4G`, `MemoryMax=6G`, `MemorySwapMax=2G` и запускается с `Nice=10`, чтобы не мешать hot worker.
+
+Запуск вручную:
+
+```bash
+systemctl --user start betdash-maintenance.service
+PYTHONPATH=src python3 -m betdash.app --maintenance
+PYTHONPATH=src python3 -m betdash.app --maintenance-report
+```
 
 Дашборд под systemd запускается с `DASHBOARD_WORKERS_ENABLED=0`, поэтому не создаёт второй копии планировщиков. Прямой запуск Streamlit без systemd по-прежнему может запускать воркеров сам.
 
@@ -16,20 +41,24 @@ PYTHONPATH=src python3 -m betdash.app install-service
 systemctl --user daemon-reload
 systemctl --user restart betdash.service
 systemctl --user status betdash-worker.service
+systemctl --user list-timers betdash-maintenance.timer
 ```
 
-`install-worker` пишет `~/.config/systemd/user/betdash-worker.service`, включает его и сразу перезапускает. `DB_PATH` фиксируется в юните на момент установки — это важно, если код запускается из worktree, а данные лежат в другом каталоге.
+`install-worker` пишет `~/.config/systemd/user/betdash-worker.service`, `betdash-maintenance.service` и `betdash-maintenance.timer`, включает worker и таймер и сразу их перезапускает. `DB_PATH` фиксируется в юнитах на момент установки — это важно, если код запускается из worktree, а данные лежат в другом каталоге.
 
 ## Диагностика
 
 ```bash
 systemctl --user is-active betdash-worker.service
 journalctl --user -u betdash-worker.service -n 50 --no-pager
+journalctl --user -u betdash-maintenance.service -n 50 --no-pager
 tail -f data/logs/betdash-worker.log data/logs/betdash-worker.err.log
 PYTHONPATH=src python3 -m betdash.app doctor
 ```
 
 Нормальное состояние: `active (running)`, `NRestarts=0`, свежие `last_success` у работающих адаптеров, рост `odds_snapshots` и `predictions`. При этом `betboom`/`winline` остаются `degraded`, если их публичные эндпоинты не отвечают.
+
+Если метрика `backend_comparison` в `model_runs` помечена `_meta.stale=true`, сравнение бэкендов давно не обновлялось — проверьте отчёт maintenance.
 
 ## Удаление
 
@@ -37,4 +66,4 @@ PYTHONPATH=src python3 -m betdash.app doctor
 PYTHONPATH=src python3 -m betdash.app remove-worker
 ```
 
-Эта команда останавливает и отключает worker, удаляет юнит и делает `daemon-reload`. Дашборд остаётся доступным, но фоновый сбор и обучение прекращаются.
+Эта команда останавливает и отключает worker и таймер maintenance, удаляет юниты и делает `daemon-reload`. Дашборд остаётся доступным, но фоновый сбор, обучение и обслуживание прекращаются.
