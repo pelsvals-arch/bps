@@ -17,6 +17,7 @@ from betdash.app.autostart import (
     remove_autostart,
     start_tray_now,
 )
+from betdash.app.maintenance import run_maintenance
 from betdash.app.service import (
     install_service,
     install_worker,
@@ -44,6 +45,7 @@ from betdash.markets.odds_math import (
     implied_probability,
     parlay_decimal,
 )
+from betdash.models.model_artifact import read_maintenance_report
 from betdash.tennis.h2h import h2h_adjusted_probability, h2h_summary_from_flashscore
 from betdash.tennis.live import live_state_from_flashscore
 from betdash.tennis.live_markets import find_match, forecast_from_flashscore
@@ -114,6 +116,22 @@ def worker_cmd() -> None:
     run_worker()
 
 
+@app.command("maintenance")
+def maintenance_cmd() -> None:
+    """Run the heavy maintenance pass (refit, OOF, metrics, artifact)."""
+    run_maintenance()
+
+
+@app.command("maintenance-report")
+def maintenance_report_cmd() -> None:
+    """Print the last maintenance report."""
+    report = read_maintenance_report(Settings().checkpoint_dir)
+    if report:
+        typer.echo(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+    else:
+        typer.echo("Нет отчёта maintenance")
+
+
 @app.command("install-worker")
 def install_worker_cmd() -> None:
     result = install_worker()
@@ -140,9 +158,7 @@ def doctor_cmd() -> None:
         checks["db"] = status
         checks["autostart"] = autostart_status()
         checks["service"] = service_status()
-        warnings = checks.get("warnings", [])
-        if not isinstance(warnings, list):
-            warnings = []
+        warnings: list[str] = []
         if int(status.get("degraded_adapters") or 0) > 0:
             warnings.append(f"degraded_adapters={status['degraded_adapters']}")
         parse_errors = int(status.get("parse_errors") or 0)
@@ -629,6 +645,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--install-worker", action="store_true")
     parser.add_argument("--remove-worker", action="store_true")
+    parser.add_argument("--maintenance", action="store_true")
+    parser.add_argument("--maintenance-report", action="store_true")
     parser.add_argument("--backup", nargs="?", const="__default__", default=None)
     parser.add_argument("--prune-snapshots", action="store_true")
     parser.add_argument("--keep-days", type=int, default=90)
@@ -652,6 +670,8 @@ def main(argv: list[str] | None = None) -> int:
         args.worker,
         args.install_worker,
         args.remove_worker,
+        args.maintenance,
+        args.maintenance_report,
         args.backup is not None,
         args.prune_snapshots,
         bool(args.ingest_tennis),
@@ -696,6 +716,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.remove_worker:
         remove_worker_cmd()
+        return 0
+    if args.maintenance:
+        maintenance_cmd()
+        return 0
+    if args.maintenance_report:
+        maintenance_report_cmd()
         return 0
     if args.backup is not None:
         backup_cmd(None if args.backup == "__default__" else args.backup)
