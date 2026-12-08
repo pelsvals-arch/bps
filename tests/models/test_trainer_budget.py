@@ -156,3 +156,101 @@ def test_pending_state_capped_but_rows_survive(tmp_path, monkeypatch):
     assert len(second._state["pending_prediction_uids"]) == 2
     kept_uids = {row["event_uid"] for row in repo.predictions_for_run(run_id)}
     assert {"f1", "f2", "f3"} <= kept_uids
+
+
+def test_prediction_row_key_falls_back_without_id(tmp_path):
+    t = _trainer(tmp_path)
+    row = {"event_uid": "e1", "market": "match_winner", "outcome": "p1", "line": None}
+    assert t._prediction_row_key(row) == "e1|match_winner|p1|"
+
+
+def test_keep_prediction_rows_drops_resolved_and_started(tmp_path):
+    t = _trainer(tmp_path)
+    now = datetime.now(timezone.utc)
+    existing = [
+        {
+            "prediction_id": "a",
+            "event_uid": "resolved",
+            "event_start_at": (now + timedelta(hours=3)).isoformat(),
+        },
+        {
+            "prediction_id": "b",
+            "event_uid": "started",
+            "event_start_at": (now - timedelta(minutes=1)).isoformat(),
+        },
+        {
+            "prediction_id": "c",
+            "event_uid": "future",
+            "event_start_at": (now + timedelta(hours=2)).isoformat(),
+        },
+    ]
+    keep = t._keep_prediction_rows(
+        existing,
+        changed_uids=set(),
+        pending_uids=set(),
+        resolved_uids={"resolved"},
+        event_starts={
+            "resolved": now + timedelta(hours=3),
+            "started": now - timedelta(minutes=1),
+            "future": now + timedelta(hours=2),
+        },
+        now=now,
+    )
+    assert [row["prediction_id"] for row in keep] == ["c"]
+
+
+def test_merge_deferred_rows_skips_regenerated_and_past_events(tmp_path):
+    t = _trainer(tmp_path)
+    now = datetime.now(timezone.utc)
+    existing = [
+        {
+            "prediction_id": "a",
+            "event_uid": "regenerated",
+            "event_start_at": (now + timedelta(hours=3)).isoformat(),
+        },
+        {
+            "prediction_id": "b",
+            "event_uid": "past",
+            "event_start_at": (now - timedelta(minutes=1)).isoformat(),
+        },
+        {
+            "prediction_id": "c",
+            "event_uid": "deferred",
+            "event_start_at": (now + timedelta(hours=2)).isoformat(),
+        },
+    ]
+    keep = [
+        {
+            "prediction_id": "k",
+            "event_uid": "regenerated",
+            "event_start_at": (now + timedelta(hours=3)).isoformat(),
+        },
+        {
+            "prediction_id": "m",
+            "event_uid": "deferred",
+            "event_start_at": (now + timedelta(hours=2)).isoformat(),
+        },
+    ]
+    preds = [
+        {
+            "prediction_id": "p",
+            "event_uid": "regenerated",
+            "event_start_at": (now + timedelta(hours=3)).isoformat(),
+        }
+    ]
+    t._pending_after_generation = ["regenerated", "past", "deferred"]
+    merged = t._merge_deferred_rows(existing, keep, preds, now=now)
+    ids = [row["prediction_id"] for row in merged]
+    assert "a" not in ids
+    assert "b" not in ids
+    assert "c" in ids
+    assert "m" in ids
+    assert "k" not in ids
+    assert ids[-1] == "p"
+
+
+def test_cap_pending_handles_non_list_state(tmp_path):
+    t = _trainer(tmp_path)
+    t._state["pending_prediction_uids"] = "not-a-list"
+    t._cap_pending_prediction_uids()
+    assert t._state["pending_prediction_uids"] == []

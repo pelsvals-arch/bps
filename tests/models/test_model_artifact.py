@@ -1,5 +1,6 @@
 import logging
 import os
+import pickle
 
 import sklearn
 
@@ -84,6 +85,26 @@ def test_load_rejects_corrupt_file(tmp_path):
 
 def test_rows_digest_ignores_order():
     assert rows_digest(ROWS) == rows_digest(list(reversed(ROWS)))
+
+
+def test_load_rejects_foreign_payload(tmp_path):
+    artifact_path(tmp_path).write_bytes(pickle.dumps({"not": "an artifact"}))
+    assert (
+        load_model_artifact(
+            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+        )
+        is None
+    )
+
+
+def test_load_rejects_unknown_format(tmp_path):
+    save_model_artifact(tmp_path, _artifact(format=999))
+    assert (
+        load_model_artifact(
+            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+        )
+        is None
+    )
 
 
 def test_missing_artifact_is_not_a_warning(tmp_path, caplog):

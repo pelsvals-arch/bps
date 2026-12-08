@@ -101,3 +101,20 @@ def test_save_artifact_failure_is_contained(tmp_path, monkeypatch, caplog):
     with caplog.at_level(logging.ERROR):
         assert t._save_model_artifact("hot") is None
     assert any("artifact" in record.message for record in caplog.records)
+
+
+def test_save_artifact_without_model_returns_none(tmp_path):
+    t = _trainer(tmp_path)
+    assert t._model is None
+    assert t._save_model_artifact("hot") is None
+
+
+def test_first_run_step_saves_artifact(tmp_path, monkeypatch):
+    t = _trainer(tmp_path)
+    monkeypatch.setattr(
+        t,
+        "_fit_model",
+        lambda rows, **kwargs: {"type": "stub", "model": None, "features": []},
+    )
+    t.step()
+    assert artifact_path(tmp_path / "ckpt").exists()

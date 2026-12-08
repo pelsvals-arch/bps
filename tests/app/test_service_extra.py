@@ -143,6 +143,24 @@ def test_remove_worker_deletes_unit(xdg, monkeypatch: pytest.MonkeyPatch) -> Non
     assert not path.exists()
 
 
+def test_remove_worker_deletes_maintenance_units(xdg, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service.shutil, "which", lambda name: "/usr/bin/systemctl")
+    worker = service.worker_service_path()
+    worker.parent.mkdir(parents=True)
+    worker.write_text("unit", encoding="utf-8")
+    maintenance_service = service.maintenance_service_path()
+    maintenance_timer = service.maintenance_timer_path()
+    maintenance_service.write_text("unit", encoding="utf-8")
+    maintenance_timer.write_text("unit", encoding="utf-8")
+    monkeypatch.setattr(service, "_systemctl", lambda *args, check=False: _proc())
+
+    result = service.remove_worker()
+
+    assert result["ok"] is True
+    assert not maintenance_service.exists()
+    assert not maintenance_timer.exists()
+
+
 def test_service_status_without_systemctl(xdg, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service.shutil, "which", lambda name: None)
     status = service.service_status()

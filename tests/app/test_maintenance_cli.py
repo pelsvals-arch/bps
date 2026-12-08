@@ -12,3 +12,33 @@ def test_maintenance_report_flag_prints_report(monkeypatch, capsys):
     monkeypatch.setattr(cli, "read_maintenance_report", lambda path: {"created_at": "x"})
     assert cli.main(["--maintenance-report"]) == 0
     assert '"created_at"' in capsys.readouterr().out
+
+
+def test_maintenance_report_flag_without_report(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cli, "Settings", lambda: SimpleNamespace(checkpoint_dir="x"))
+    monkeypatch.setattr(cli, "read_maintenance_report", lambda path: None)
+    assert cli.main(["--maintenance-report"]) == 0
+    assert "Нет отчёта maintenance" in capsys.readouterr().out
+
+
+def test_run_maintenance_module_builds_heavy_trainer(monkeypatch, tmp_path):
+    from betdash.app import maintenance
+    from betdash.config import Settings
+
+    captured = {}
+
+    class FakeTrainer:
+        def __init__(self, repository, settings, heavy_work=True):
+            captured["heavy_work"] = heavy_work
+
+        def run_maintenance(self):
+            return {"ok": True}
+
+    monkeypatch.setattr(maintenance, "Trainer", FakeTrainer)
+    result = maintenance.run_maintenance(
+        Settings(db_path=str(tmp_path / "b.sqlite"), checkpoint_dir=str(tmp_path / "ckpt"))
+    )
+    assert result == {"ok": True}
+    assert captured["heavy_work"] is True

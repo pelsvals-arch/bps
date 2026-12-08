@@ -64,3 +64,52 @@ def test_run_maintenance_writes_report_when_artifact_save_fails(tmp_path, monkey
     assert report["artifact_written"] is False
     saved = json.loads((tmp_path / "ckpt" / MAINTENANCE_REPORT_FILENAME).read_text(encoding="utf-8"))
     assert saved["artifact_written"] is False
+
+
+def test_run_maintenance_records_oof_errors(tmp_path, monkeypatch):
+    t = _trainer(tmp_path)
+    t._state["processed_rows"] = [{"event_uid": "e", "observed_at": "2026-01-01", "actual": 1}]
+    monkeypatch.setattr(
+        t,
+        "_walk_forward_oof_rows",
+        lambda rows: (_ for _ in ()).throw(RuntimeError("oof boom")),
+    )
+    monkeypatch.setattr(t, "_walk_forward_summary_from_oof_rows", lambda rows: {})
+    monkeypatch.setattr(
+        t, "_fit_model", lambda rows, **k: {"type": "stub", "model": None, "features": []}
+    )
+    monkeypatch.setattr(t, "_build_metrics", lambda *a, **k: {})
+    report = t.run_maintenance()
+    assert any("oof boom" in error for error in report["errors"])
+
+
+def test_run_maintenance_records_fit_errors(tmp_path, monkeypatch):
+    t = _trainer(tmp_path)
+    t._state["processed_rows"] = [{"event_uid": "e", "observed_at": "2026-01-01", "actual": 1}]
+    monkeypatch.setattr(t, "_walk_forward_oof_rows", lambda rows: [])
+    monkeypatch.setattr(t, "_walk_forward_summary_from_oof_rows", lambda rows: {})
+    monkeypatch.setattr(
+        t,
+        "_fit_model",
+        lambda rows, **k: (_ for _ in ()).throw(RuntimeError("fit boom")),
+    )
+    report = t.run_maintenance()
+    assert any("fit boom" in error for error in report["errors"])
+    assert report["artifact_written"] is False
+
+
+def test_run_maintenance_reports_unreadable_checkpoint(tmp_path, monkeypatch):
+    t = _trainer(tmp_path)
+    t._state["processed_rows"] = [{"event_uid": "e", "observed_at": "2026-01-01", "actual": 1}]
+    monkeypatch.setattr(t, "_walk_forward_oof_rows", lambda rows: [])
+    monkeypatch.setattr(t, "_walk_forward_summary_from_oof_rows", lambda rows: {})
+    monkeypatch.setattr(t, "_build_metrics", lambda *a, **k: {})
+    monkeypatch.setattr(
+        t, "_fit_model", lambda rows, **k: {"type": "stub", "model": None, "features": []}
+    )
+    checkpoint = tmp_path / "ckpt" / "trainer_checkpoint.json"
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint.write_text("not json", encoding="utf-8")
+    report = t.run_maintenance()
+    assert report["artifact_written"] is False
+    assert report["errors"]

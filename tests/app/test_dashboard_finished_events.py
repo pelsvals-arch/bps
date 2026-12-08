@@ -73,3 +73,22 @@ def test_market_depth_skips_finished_events(tmp_path):
 def test_finished_event_uids_without_results_attribute():
     rt = object.__new__(StreamlitRuntime)
     assert rt._finished_event_uids(object()) == set()
+
+
+class _BrokenRepo:
+    def results(self):
+        raise RuntimeError("db down")
+
+
+def test_finished_event_uids_returns_empty_on_error():
+    rt = object.__new__(StreamlitRuntime)
+    assert rt._finished_event_uids(_BrokenRepo()) == set()
+
+
+def test_model_predictions_skips_finished_rows(tmp_path, monkeypatch):
+    _seed(tmp_path, finished=True)
+    rt = StreamlitRuntime(settings=Settings(db_path=str(tmp_path / "db.sqlite")))
+    monkeypatch.setattr(
+        Repository, "predictions", lambda self, limit=200: [{"event_uid": "e1"}]
+    )
+    assert rt.model_predictions() == []
