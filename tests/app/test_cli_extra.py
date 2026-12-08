@@ -110,9 +110,7 @@ def test_doctor_warns_on_degraded_and_stale_state(monkeypatch) -> None:
 
 
 def test_doctor_records_db_and_import_errors(monkeypatch) -> None:
-    monkeypatch.setattr(
-        cli, "Repository", _repo_factory(_FakeRepo(error=RuntimeError("db down")))
-    )
+    monkeypatch.setattr(cli, "Repository", _repo_factory(_FakeRepo(error=RuntimeError("db down"))))
     original_import = builtins.__import__
 
     def fake_import(name, *args, **kwargs):
@@ -556,13 +554,19 @@ def test_main_dispatches_service_flags(monkeypatch) -> None:
     monkeypatch.setattr(cli, "doctor_cmd", lambda: calls.append("doctor"))
     monkeypatch.setattr(cli, "remove_autostart_cmd", lambda: calls.append("remove-autostart"))
     monkeypatch.setattr(cli, "autostart_status_cmd", lambda: calls.append("autostart-status"))
-    monkeypatch.setattr(cli, "install_service_cmd", lambda enable_now=True: calls.append("install-service"))
+    monkeypatch.setattr(
+        cli, "install_service_cmd", lambda enable_now=True: calls.append("install-service")
+    )
     monkeypatch.setattr(cli, "remove_service_cmd", lambda: calls.append("remove-service"))
     monkeypatch.setattr(cli, "service_status_cmd", lambda: calls.append("service-status"))
     monkeypatch.setattr(cli, "worker_cmd", lambda: calls.append("worker"))
     monkeypatch.setattr(cli, "install_worker_cmd", lambda: calls.append("install-worker"))
     monkeypatch.setattr(cli, "remove_worker_cmd", lambda: calls.append("remove-worker"))
-    monkeypatch.setattr(cli, "prune_snapshots_cmd", lambda keep_days, dry_run: calls.append(("prune", keep_days, dry_run)))
+    monkeypatch.setattr(
+        cli,
+        "prune_snapshots_cmd",
+        lambda keep_days, dry_run: calls.append(("prune", keep_days, dry_run)),
+    )
 
     assert cli.main(["--check"]) == 0
     assert cli.main(["--doctor"]) == 0
