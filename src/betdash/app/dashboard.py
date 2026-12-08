@@ -354,6 +354,18 @@ class StreamlitRuntime:
             return f"{prefix} {player} {line_text}".strip()
         return f"{market_key} {line_text} {outcome}".strip()
 
+    def _finished_event_uids(self, repo: Any) -> set[str]:
+        """Event uids that already have a stored result (finished matches)."""
+        results = getattr(repo, "results", None)
+        if results is None:
+            return set()
+        try:
+            rows = results()
+        except Exception:
+            logger.debug("dashboard: failed to read results for filtering", exc_info=True)
+            return set()
+        return {str(row.get("event_uid") or "") for row in rows} - {""}
+
     def opportunity_feed(self) -> list[dict[str, Any]]:
         repo = self.repository
         if repo is None:
@@ -371,6 +383,8 @@ class StreamlitRuntime:
             edge_lookup = {}
 
         events = tennis_only(repo.events_for_resolution())
+        finished = self._finished_event_uids(repo)
+        events = [e for e in events if e.event_uid not in finished]
         labels = self._event_labels(events)
         feed: list[dict[str, Any]] = []
         now = datetime.now(timezone.utc)
@@ -565,6 +579,8 @@ class StreamlitRuntime:
         if repo is None:
             return []
         events = tennis_only(repo.events_for_resolution())
+        finished = self._finished_event_uids(repo)
+        events = [e for e in events if e.event_uid not in finished]
         labels = self._event_labels(events)
         if event_uid:
             events = [e for e in events if e.event_uid == event_uid]
@@ -634,9 +650,14 @@ class StreamlitRuntime:
             events = []
         labels = self._event_labels(events)
         by_uid = {e.event_uid: e for e in events}
+        # Finished matches must never appear among active views; their data is
+        # already stored as results.
+        finished_events = self._finished_event_uids(repo)
         out = []
         for r in rows:
             uid = str(r.get("event_uid"))
+            if uid in finished_events:
+                continue
             ev = by_uid.get(uid)
             out.append(
                 {
