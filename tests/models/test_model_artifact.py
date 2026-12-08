@@ -1,0 +1,83 @@
+import sklearn
+
+from betdash.models.model_artifact import (
+    ModelArtifact,
+    artifact_path,
+    load_model_artifact,
+    rows_digest,
+    save_model_artifact,
+)
+
+ROWS = [
+    {"event_uid": "e1", "observed_at": "2026-01-01T00:00:00", "actual": 1},
+    {"event_uid": "e2", "observed_at": "2026-01-02T00:00:00", "actual": 0},
+]
+
+
+def _artifact(**overrides):
+    payload = dict(
+        features_version="v1",
+        backend_type="logreg",
+        blend_components=(),
+        blend_weight=0.5,
+        model={"type": "logreg", "model": None, "features": []},
+        rows_digest=rows_digest(ROWS),
+        rows_count=len(ROWS),
+        sklearn_version=sklearn.__version__,
+        created_at="2026-12-08T00:00:00+00:00",
+        source="hot",
+    )
+    payload.update(overrides)
+    return ModelArtifact(**payload)
+
+
+def test_save_and_load_roundtrip(tmp_path):
+    assert save_model_artifact(tmp_path, _artifact()) == artifact_path(tmp_path)
+    loaded = load_model_artifact(
+        tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+    )
+    assert loaded is not None
+    assert loaded.backend_type == "logreg"
+    assert loaded.rows_digest == rows_digest(ROWS)
+
+
+def test_load_rejects_other_features_version(tmp_path):
+    save_model_artifact(tmp_path, _artifact())
+    assert (
+        load_model_artifact(
+            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v2"
+        )
+        is None
+    )
+
+
+def test_load_rejects_other_rows_digest(tmp_path):
+    save_model_artifact(tmp_path, _artifact())
+    assert (
+        load_model_artifact(tmp_path, rows_digest_value="deadbeef", features_version="v1")
+        is None
+    )
+
+
+def test_load_rejects_other_sklearn_version(tmp_path):
+    save_model_artifact(tmp_path, _artifact(sklearn_version="0.0.1"))
+    assert (
+        load_model_artifact(
+            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+        )
+        is None
+    )
+
+
+def test_load_rejects_corrupt_file(tmp_path):
+    artifact_path(tmp_path).write_bytes(b"not a pickle")
+    assert (
+        load_model_artifact(
+            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+        )
+        is None
+    )
+
+
+def test_rows_digest_ignores_order():
+    assert rows_digest(ROWS) == rows_digest(list(reversed(ROWS)))
