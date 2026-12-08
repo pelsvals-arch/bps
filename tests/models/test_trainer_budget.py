@@ -4,6 +4,7 @@ from tests.models.test_trainer import _add_future_event, _seed_repo
 
 from betdash.config import Settings
 from betdash.db.repository import Repository
+from betdash.models import trainer as trainer_module
 from betdash.models.trainer import Trainer
 
 
@@ -106,6 +107,31 @@ def test_deferred_events_keep_stored_predictions(tmp_path, monkeypatch):
     second.step()
     assert any(row["event_uid"] == "f1" for row in repo.predictions_for_run(run_id))
     assert "f1" in second._state["pending_prediction_uids"]
+
+
+def test_budget_exhaustion_stops_feature_work_for_remaining_events(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    for uid in ("f1", "f2", "f3"):
+        _add_future_event(repo, uid)
+    t = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), prediction_refresh_budget_seconds=0.0),
+    )
+    t._state["last_run_id"] = "base"
+    monkeypatch.setattr(t, "_collect_new_rows", lambda *a, **k: [])
+    monkeypatch.setattr("betdash.models.trainer.compare_backends_by_simulation", lambda *a, **k: {})
+    monkeypatch.setattr(t, "_score_distribution_rows", lambda *a, **k: [])
+    feature_calls = []
+    original = trainer_module.build_features
+
+    def counting(event, *args, **kwargs):
+        feature_calls.append(event.event_uid)
+        return original(event, *args, **kwargs)
+
+    monkeypatch.setattr(trainer_module, "build_features", counting)
+    t.step()
+    assert feature_calls == ["f1"]
+    assert set(t._state["pending_prediction_uids"]) == {"f1", "f2", "f3"}
 
 
 def test_pending_state_capped_but_rows_survive(tmp_path, monkeypatch):

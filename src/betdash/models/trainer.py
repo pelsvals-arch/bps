@@ -1753,6 +1753,7 @@ class Trainer:
         )
         deadline = time.monotonic() + max(0.0, budget)
         pending: list[str] = []
+        budget_exhausted = False
         preds: list[dict[str, Any]] = []
         score_rows: list[dict[str, Any]] = []
         for event in events:
@@ -1780,6 +1781,9 @@ class Trainer:
             if seconds_to_start < 0:
                 continue
             if seconds_to_start > horizon_hours * 3600:
+                continue
+            if budget_exhausted:
+                pending.append(event.event_uid)
                 continue
             p1, p2 = event.participant_ids[0], event.participant_ids[1]
             er = elo.setdefault(sport, EloRating())
@@ -1867,6 +1871,7 @@ class Trainer:
                 else:
                     if time.monotonic() >= deadline:
                         pending.append(event.event_uid)
+                        budget_exhausted = True
                         continue
                     event_score_rows = self._score_distribution_rows(
                         event, p1_prob, run_id, now, cached_results=all_results
