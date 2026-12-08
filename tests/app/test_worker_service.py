@@ -64,8 +64,8 @@ def test_worker_unit_sets_memory_limits(monkeypatch, tmp_path):
 
     unit = service.render_worker_unit()
 
-    assert "MemoryHigh=4G\n" in unit
-    assert "MemoryMax=6G\n" in unit
+    assert "MemoryHigh=2G\n" in unit
+    assert "MemoryMax=3G\n" in unit
     assert "MemorySwapMax=1G\n" in unit
     assert "TimeoutStopSec=30\n" in unit
 

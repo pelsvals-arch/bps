@@ -463,7 +463,7 @@ def run_worker(settings: Settings | None = None, stop_event: threading.Event | N
         EntityRegistry.default() if hasattr(EntityRegistry, "default") else EntityRegistry({})
     )
     collector = Collector(settings, repository, adapters, registry)
-    trainer = Trainer(repository, settings)
+    trainer = Trainer(repository, settings, heavy_work=False)
     stop_event = stop_event or threading.Event()
     _install_signal_handlers(stop_event)
     lock_path = worker_lock_path(settings.db_path)

@@ -10,6 +10,8 @@ from pathlib import Path
 
 SERVICE_NAME = "betdash.service"
 WORKER_SERVICE_NAME = "betdash-worker.service"
+MAINTENANCE_SERVICE_NAME = "betdash-maintenance.service"
+MAINTENANCE_TIMER_NAME = "betdash-maintenance.timer"
 
 
 def _project_root() -> Path:
@@ -28,6 +30,14 @@ def service_path() -> Path:
 
 def worker_service_path() -> Path:
     return _user_systemd_dir() / WORKER_SERVICE_NAME
+
+
+def maintenance_service_path() -> Path:
+    return _user_systemd_dir() / MAINTENANCE_SERVICE_NAME
+
+
+def maintenance_timer_path() -> Path:
+    return _user_systemd_dir() / MAINTENANCE_TIMER_NAME
 
 
 def logs_dir() -> Path:
@@ -91,8 +101,8 @@ WorkingDirectory={root}
 Environment="PYTHONPATH={src}"
 Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
-MemoryHigh=4G
-MemoryMax=6G
+MemoryHigh=2G
+MemoryMax=3G
 MemorySwapMax=1G
 ExecStart="{py}" -m betdash.app --worker
 Restart=always
@@ -104,6 +114,44 @@ StandardError=append:{log_dir / "betdash-worker.err.log"}
 [Install]
 WantedBy=default.target
 """
+
+
+def render_maintenance_units() -> tuple[str, str]:
+    root = _project_root()
+    src = root / "src"
+    py = _python_exec()
+    log_dir = logs_dir()
+    db_path = _db_path()
+    service = f"""[Unit]
+Description=betdash maintenance
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory={root}
+Environment="PYTHONPATH={src}"
+Environment="DB_PATH={db_path}"
+Environment=PYTHONUNBUFFERED=1
+ExecStart="{py}" -m betdash.app --maintenance
+Nice=10
+MemoryHigh=4G
+MemoryMax=6G
+MemorySwapMax=2G
+StandardOutput=append:{log_dir / "betdash-maintenance.log"}
+StandardError=append:{log_dir / "betdash-maintenance.err.log"}
+"""
+    timer = """[Unit]
+Description=betdash maintenance timer
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target
+"""
+    return service, timer
 
 
 def _systemctl(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -165,22 +213,31 @@ def install_worker(enable_now: bool = True) -> dict[str, object]:
     path = worker_service_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_worker_unit(), encoding="utf-8")
+    maintenance_service, maintenance_timer = render_maintenance_units()
+    maintenance_service_path().write_text(maintenance_service, encoding="utf-8")
+    maintenance_timer_path().write_text(maintenance_timer, encoding="utf-8")
     daemon = _systemctl("daemon-reload")
     enable = _systemctl("enable", WORKER_SERVICE_NAME) if enable_now else None
     start = _systemctl("restart", WORKER_SERVICE_NAME) if enable_now else None
+    timer = _systemctl("enable", "--now", MAINTENANCE_TIMER_NAME) if enable_now else None
     return {
         "ok": daemon.returncode == 0
         and (enable is None or enable.returncode == 0)
-        and (start is None or start.returncode == 0),
+        and (start is None or start.returncode == 0)
+        and (timer is None or timer.returncode == 0),
         "path": str(path),
+        "maintenance_service": str(maintenance_service_path()),
+        "maintenance_timer": str(maintenance_timer_path()),
         "daemon_reload": daemon.returncode,
         "enable": None if enable is None else enable.returncode,
         "start": None if start is None else start.returncode,
+        "timer": None if timer is None else timer.returncode,
         "stderr": "\n".join(
             x
             for x in [
                 (enable.stderr if enable else ""),
                 (start.stderr if start else ""),
+                (timer.stderr if timer else ""),
                 daemon.stderr,
             ]
             if x
@@ -192,16 +249,23 @@ def remove_worker() -> dict[str, object]:
     if shutil.which("systemctl") is None:
         return {"ok": False, "error": "systemctl not found"}
     stop = _systemctl("disable", "--now", WORKER_SERVICE_NAME)
+    timer_stop = _systemctl("disable", "--now", MAINTENANCE_TIMER_NAME)
     path = worker_service_path()
     if path.exists():
         path.unlink()
+    for extra in (maintenance_service_path(), maintenance_timer_path()):
+        if extra.exists():
+            extra.unlink()
     daemon = _systemctl("daemon-reload")
     return {
         "ok": daemon.returncode == 0,
         "path": str(path),
         "stop_disable": stop.returncode,
+        "timer_disable": timer_stop.returncode,
         "daemon_reload": daemon.returncode,
-        "stderr": "\n".join(x for x in [stop.stderr, daemon.stderr] if x).strip(),
+        "stderr": "\n".join(
+            x for x in [stop.stderr, timer_stop.stderr, daemon.stderr] if x
+        ).strip(),
     }
 
 
