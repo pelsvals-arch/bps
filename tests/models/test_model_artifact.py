@@ -1,3 +1,4 @@
+import logging
 import os
 
 import sklearn
@@ -83,6 +84,17 @@ def test_load_rejects_corrupt_file(tmp_path):
 
 def test_rows_digest_ignores_order():
     assert rows_digest(ROWS) == rows_digest(list(reversed(ROWS)))
+
+
+def test_missing_artifact_is_not_a_warning(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING):
+        assert (
+            load_model_artifact(
+                tmp_path, rows_digest_value="deadbeef", features_version="v1"
+            )
+            is None
+        )
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 def test_save_survives_concurrent_writer(tmp_path, monkeypatch):

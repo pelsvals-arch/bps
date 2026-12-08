@@ -401,7 +401,11 @@ class Trainer:
             created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             source=source,
         )
-        path = save_model_artifact(self.checkpoint_dir, artifact)
+        try:
+            path = save_model_artifact(self.checkpoint_dir, artifact)
+        except Exception:  # noqa: BLE001 - a failed artifact save must not kill the step
+            logger.exception("Could not save trainer model artifact")
+            return None
         self._artifact_signature = signature
         self._artifact_mtime_ns = self._artifact_mtime()
         return path

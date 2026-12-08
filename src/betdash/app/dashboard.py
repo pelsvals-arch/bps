@@ -159,7 +159,7 @@ class StreamlitRuntime:
         if self.collector is None:
             self.collector = Collector(self.settings, self.repository, self.adapters, self.registry)
         if self.trainer is None:
-            self.trainer = Trainer(self.repository, self.settings)
+            self.trainer = Trainer(self.repository, self.settings, heavy_work=False)
 
     def _acquire_worker_lock(self) -> bool:
         # Local import: the worker module imports default_adapters from here.

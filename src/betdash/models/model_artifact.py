@@ -103,6 +103,9 @@ def load_model_artifact(
 ) -> ModelArtifact | None:
     """Load the artifact when it matches the requested identity, else None."""
     path = artifact_path(checkpoint_dir)
+    if not path.exists():
+        logger.debug("No trainer model artifact at %s", path)
+        return None
     try:
         with path.open("rb") as handle:
             artifact = pickle.load(handle)

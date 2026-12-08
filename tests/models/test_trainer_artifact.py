@@ -1,3 +1,5 @@
+import logging
+
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models.model_artifact import (
@@ -87,3 +89,15 @@ def test_reload_picks_up_new_artifact_mtime(tmp_path):
     assert t._reload_model_artifact_if_changed() is True
     assert t._state["model_backend"] == "artifact-backend"
     assert artifact_path(tmp_path / "ckpt").exists()
+
+
+def test_save_artifact_failure_is_contained(tmp_path, monkeypatch, caplog):
+    t = _trainer(tmp_path)
+    t._model = {"type": "stub", "model": None, "features": []}
+    monkeypatch.setattr(
+        "betdash.models.trainer.save_model_artifact",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    with caplog.at_level(logging.ERROR):
+        assert t._save_model_artifact("hot") is None
+    assert any("artifact" in record.message for record in caplog.records)

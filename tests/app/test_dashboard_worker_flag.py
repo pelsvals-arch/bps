@@ -46,6 +46,18 @@ def _runtime(settings, collector, trainer):
     )
 
 
+def test_dashboard_trainer_runs_in_light_mode(tmp_path):
+    runtime = StreamlitRuntime(
+        settings=_settings(tmp_path),
+        repository=object(),
+        collector=object(),
+        trainer=None,
+        adapters=[object()],
+        risk_engine=object(),
+    )
+    assert runtime.trainer._heavy_work is False
+
+
 def test_start_workers_skips_when_disabled():
     collector = FakeCollector()
     trainer = FakeTrainer()

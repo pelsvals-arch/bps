@@ -44,7 +44,7 @@ systemctl --user status betdash-worker.service
 systemctl --user list-timers betdash-maintenance.timer
 ```
 
-`install-worker` пишет `~/.config/systemd/user/betdash-worker.service`, `betdash-maintenance.service` и `betdash-maintenance.timer`, включает worker и таймер и сразу их перезапускает. `DB_PATH` фиксируется в юнитах на момент установки — это важно, если код запускается из worktree, а данные лежат в другом каталоге.
+`install-worker` пишет `~/.config/systemd/user/betdash-worker.service`, `betdash-maintenance.service` и `betdash-maintenance.timer`, включает worker и таймер (`systemctl --user enable --now`) и сразу их запускает. `DB_PATH` фиксируется в юнитах на момент установки — это важно, если код запускается из worktree, а данные лежат в другом каталоге.
 
 ## Диагностика
 

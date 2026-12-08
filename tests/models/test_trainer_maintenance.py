@@ -45,3 +45,20 @@ def test_run_maintenance_skips_artifact_when_checkpoint_changed(tmp_path, monkey
     report = t.run_maintenance()
     assert report["artifact_written"] is False
     assert not artifact_path(tmp_path / "ckpt").exists()
+
+
+def test_run_maintenance_writes_report_when_artifact_save_fails(tmp_path, monkeypatch):
+    t = _trainer(tmp_path)
+    t._state["processed_rows"] = [{"event_uid": "e", "observed_at": "2026-01-01", "actual": 1}]
+    monkeypatch.setattr(t, "_walk_forward_oof_rows", lambda rows: [])
+    monkeypatch.setattr(t, "_walk_forward_summary_from_oof_rows", lambda rows: {})
+    monkeypatch.setattr(t, "_build_metrics", lambda *a, **k: {})
+    monkeypatch.setattr(t, "_fit_model", lambda rows, **k: {"type": "stub", "model": None, "features": []})
+    monkeypatch.setattr(
+        "betdash.models.trainer.save_model_artifact",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    report = t.run_maintenance()
+    assert report["artifact_written"] is False
+    saved = json.loads((tmp_path / "ckpt" / MAINTENANCE_REPORT_FILENAME).read_text(encoding="utf-8"))
+    assert saved["artifact_written"] is False
