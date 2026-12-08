@@ -84,3 +84,49 @@ def test_pending_queue_capped(tmp_path):
     t._cap_pending_prediction_uids()
     assert len(t._state["pending_prediction_uids"]) == 1000
     assert t._state["pending_prediction_uids"][-1] == "e999"
+
+
+def test_deferred_events_keep_stored_predictions(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    _add_future_event(repo, "f1")
+    checkpoint = tmp_path / "ckpt"
+    monkeypatch.setattr("betdash.models.trainer.compare_backends_by_simulation", lambda *a, **k: {})
+    first = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(checkpoint), prediction_refresh_budget_seconds=10_000.0),
+    )
+    first.step()
+    run_id = first._state["last_run_id"]
+    assert any(row["event_uid"] == "f1" for row in repo.predictions_for_run(run_id))
+    second = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(checkpoint), prediction_refresh_budget_seconds=0.0),
+    )
+    second._state["last_snapshot_id"] = 1
+    second.step()
+    assert any(row["event_uid"] == "f1" for row in repo.predictions_for_run(run_id))
+    assert "f1" in second._state["pending_prediction_uids"]
+
+
+def test_pending_state_capped_but_rows_survive(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    for uid in ("f1", "f2", "f3"):
+        _add_future_event(repo, uid)
+    checkpoint = tmp_path / "ckpt"
+    monkeypatch.setattr("betdash.models.trainer.compare_backends_by_simulation", lambda *a, **k: {})
+    first = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(checkpoint), prediction_refresh_budget_seconds=10_000.0),
+    )
+    first.step()
+    run_id = first._state["last_run_id"]
+    monkeypatch.setattr("betdash.models.trainer.MAX_PENDING_PREDICTION_UIDS", 2)
+    second = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(checkpoint), prediction_refresh_budget_seconds=0.0),
+    )
+    second._state["last_snapshot_id"] = 1
+    second.step()
+    assert len(second._state["pending_prediction_uids"]) == 2
+    kept_uids = {row["event_uid"] for row in repo.predictions_for_run(run_id)}
+    assert {"f1", "f2", "f3"} <= kept_uids

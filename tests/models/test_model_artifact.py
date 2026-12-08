@@ -1,3 +1,5 @@
+import os
+
 import sklearn
 
 from betdash.models.model_artifact import (
@@ -81,3 +83,24 @@ def test_load_rejects_corrupt_file(tmp_path):
 
 def test_rows_digest_ignores_order():
     assert rows_digest(ROWS) == rows_digest(list(reversed(ROWS)))
+
+
+def test_save_survives_concurrent_writer(tmp_path, monkeypatch):
+    from betdash.models import model_artifact as module
+
+    real_replace = os.replace
+    calls = []
+
+    def racing_replace(src, dst):
+        calls.append(1)
+        if len(calls) == 1:
+            save_model_artifact(tmp_path, _artifact(backend_type="other"))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(module.os, "replace", racing_replace)
+    save_model_artifact(tmp_path, _artifact(backend_type="outer"))
+    loaded = load_model_artifact(
+        tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+    )
+    assert loaded is not None
+    assert loaded.backend_type == "outer"

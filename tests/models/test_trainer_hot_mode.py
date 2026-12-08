@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from tests.models.test_trainer import _add_future_event, _seed_repo
+from tests.models.test_trainer import _add_future_event, _add_result_event, _seed_repo
 
 from betdash.config import Settings
 from betdash.db.repository import Repository
@@ -47,12 +47,39 @@ def test_predictions_stay_on_last_run_id(tmp_path):
     assert repo.predictions_for_run(run_id)
 
 
+def test_new_rows_reuse_prediction_run(tmp_path):
+    repo = _seed_repo(tmp_path)
+    _add_future_event(repo, "f1")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")), heavy_work=False)
+    t.step()
+    first_run = t._state["last_run_id"]
+    _add_result_event(repo, uid="e2")
+    t.step()
+    assert t._state["last_run_id"] == first_run
+    with repo.connection() as conn:
+        run_ids = {
+            str(row[0]) for row in conn.execute("SELECT DISTINCT model_run_id FROM predictions")
+        }
+    assert run_ids == {first_run}
+
+
 def test_backend_comparison_meta_marks_maintenance_source(tmp_path):
     t = _trainer(tmp_path)
-    write_maintenance_report(t.checkpoint_dir, {"created_at": "2026-12-08T04:30:00+00:00"})
-    tagged = t._tag_backend_comparison({"best": "logreg"}, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    write_maintenance_report(t.checkpoint_dir, {"created_at": now.isoformat()})
+    tagged = t._tag_backend_comparison({"best": "logreg"}, now)
     assert tagged["_meta"]["source"] == "maintenance"
     assert tagged["_meta"]["stale"] is False
+
+
+def test_backend_comparison_meta_marks_stale_report(tmp_path):
+    t = _trainer(tmp_path)
+    now = datetime.now(timezone.utc)
+    write_maintenance_report(
+        t.checkpoint_dir, {"created_at": (now - timedelta(days=8)).isoformat()}
+    )
+    tagged = t._tag_backend_comparison({"best": "logreg"}, now)
+    assert tagged["_meta"]["stale"] is True
 
 
 def test_backend_comparison_meta_is_stale_without_report(tmp_path):

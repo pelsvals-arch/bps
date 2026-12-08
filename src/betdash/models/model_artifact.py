@@ -61,7 +61,9 @@ def _report_path(checkpoint_dir: str | Path) -> Path:
 
 
 def _atomic_write_bytes(path: Path, payload: bytes) -> None:
-    tmp = path.with_name(path.name + ".tmp")
+    # Unique per writer: the hot worker and the maintenance process may
+    # write the same artifact files concurrently.
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{os.urandom(8).hex()}.tmp")
     tmp.write_bytes(payload)
     os.replace(tmp, path)
 

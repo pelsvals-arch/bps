@@ -2075,6 +2075,41 @@ class Trainer:
             keep.append(dict(row))
         return keep
 
+    @staticmethod
+    def _prediction_row_key(row: Mapping[str, Any]) -> str:
+        prediction_id = str(row.get("prediction_id") or "")
+        if prediction_id:
+            return prediction_id
+        return "|".join(
+            str(row.get(field) or "") for field in ("event_uid", "market", "outcome", "line")
+        )
+
+    def _merge_deferred_rows(
+        self,
+        existing: Sequence[Mapping[str, Any]],
+        keep: Sequence[dict[str, Any]],
+        preds: Sequence[dict[str, Any]],
+        *,
+        now: datetime,
+    ) -> list[dict[str, Any]]:
+        """Keep stored rows of events the budget deferred in this pass."""
+        regenerated = {str(row.get("event_uid")) for row in preds}
+        merged: dict[str, dict[str, Any]] = {}
+        for row in keep:
+            if str(row.get("event_uid")) in regenerated:
+                continue
+            merged[self._prediction_row_key(row)] = row
+        deferred = set(self._pending_after_generation)
+        for row in existing:
+            uid = str(row.get("event_uid"))
+            if uid not in deferred or uid in regenerated:
+                continue
+            start = _to_dt(row.get("event_start_at"))
+            if start is not None and start < now:
+                continue
+            merged.setdefault(self._prediction_row_key(row), dict(row))
+        return list(merged.values()) + list(preds)
+
     def step(self) -> ModelRun:
         self._reload_model_artifact_if_changed()
         if self._stop_event.is_set():
@@ -2284,13 +2319,10 @@ class Trainer:
                     now=now,
                     event_uids=changed_uids,
                 )
-                if changed_uids is not None:
-                    # Rows kept for deferred events must not collide with rows
-                    # regenerated in this pass: prediction ids repeat and the
-                    # table has a primary key on prediction_id.
-                    regenerated = {str(r.get("event_uid")) for r in preds}
-                    keep = [row for row in keep if str(row.get("event_uid")) not in regenerated]
-                    preds = keep + preds
+                # Rows of events deferred by the budget are preserved even
+                # when they were regenerated in this pass: dropping them
+                # would delete predictions that are merely late.
+                preds = self._merge_deferred_rows(existing, keep, preds, now=now)
                 if self._stop_event.is_set():
                     return self._stopped_run()
                 # Always replace, even with an empty set, so predictions for
@@ -2306,7 +2338,9 @@ class Trainer:
                     self._state["last_snapshot_id"] = snap_id
                     self._state["last_result_id"] = result_id
                     self._state["backlog"] = False
-                    self._state["pending_prediction_uids"] = list(self._pending_after_generation)
+                    # pending_prediction_uids was capped and stored by
+                    # _generate_predictions; _pending_after_generation keeps the
+                    # uncapped list so deferred rows are never dropped.
                     self._atomic_write_checkpoint()
                 if self._model is not None:
                     self._save_model_artifact("hot")
@@ -2381,8 +2415,16 @@ class Trainer:
             processed_rows, new_rows, wf, oof_rows=oof_rows, run_id=run.run_id
         )
         self._write_model_run(run, metrics=metrics)
+        # Predictions live in one long-lived run: the model run above is only
+        # the metrics record. Reusing the id keeps the prediction table small
+        # and lets deferred events keep their stored rows.
+        previous_run_id = str(state_snapshot.get("last_run_id") or "")
+        prediction_run_id = previous_run_id or run.run_id
+        existing = (
+            self.repo.predictions_for_run(prediction_run_id) if previous_run_id else []
+        )
         preds = self._generate_predictions(
-            run.run_id,
+            prediction_run_id,
             model_next,
             elo_next,
             glicko_next,
@@ -2392,7 +2434,10 @@ class Trainer:
         logger.info("trainer: prediction generation took %.1fs", time.monotonic() - phase_started)
         if self._stop_event.is_set():
             return self._stopped_run()
-        self.repo.save_predictions(preds)
+        preds = self._merge_deferred_rows(
+            existing, [], preds, now=datetime.now(timezone.utc)
+        )
+        self.repo.replace_predictions(prediction_run_id, preds)
         feedback = self._settled_prediction_feedback()
         if feedback:
             metrics["settled_prediction_feedback"] = feedback
@@ -2402,8 +2447,13 @@ class Trainer:
             self._elo = elo_next
             self._glicko = glicko_next
             self._model = model_next
-            self._state["last_run_id"] = run.run_id
-            self._state["last_run_created_at"] = run.created_at
+            self._state["last_run_id"] = prediction_run_id
+            if previous_run_id:
+                self._state["last_run_created_at"] = (
+                    state_snapshot.get("last_run_created_at") or run.created_at
+                )
+            else:
+                self._state["last_run_created_at"] = run.created_at
             self._state["features_version"] = run.features_version
             self._state["blend_alpha"] = float(metrics.get("blend_alpha") or 0.0)
             self._state["calibration_breakpoints"] = metrics.get("calibration_breakpoints")
