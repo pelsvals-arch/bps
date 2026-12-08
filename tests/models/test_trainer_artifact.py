@@ -1,0 +1,89 @@
+from betdash.config import Settings
+from betdash.db.repository import Repository
+from betdash.models.model_artifact import (
+    ModelArtifact,
+    artifact_path,
+    rows_digest,
+    save_model_artifact,
+)
+from betdash.models.trainer import Trainer
+
+ROWS = [{"event_uid": "e1", "observed_at": "2026-01-01T00:00:00", "actual": 1}]
+
+
+def _trainer(tmp_path, **kwargs) -> Trainer:
+    return Trainer(
+        Repository(str(tmp_path / "b.sqlite")),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt")),
+        **kwargs,
+    )
+
+
+def test_artifact_wins_over_checkpoint_state(tmp_path):
+    t1 = _trainer(tmp_path)
+    t1._state["processed_rows"] = ROWS
+    t1._state["model_backend"] = "checkpoint-backend"
+    t1._atomic_write_checkpoint()
+    save_model_artifact(
+        tmp_path / "ckpt",
+        ModelArtifact(
+            features_version=t1._state["features_version"],
+            backend_type="artifact-backend",
+            blend_components=("a", "b"),
+            blend_weight=0.7,
+            model={"type": "stub", "model": None, "features": []},
+            rows_digest=rows_digest(ROWS),
+            rows_count=1,
+            sklearn_version=__import__("sklearn").__version__,
+            created_at="2026-12-08T00:00:00+00:00",
+            source="maintenance",
+        ),
+    )
+    t2 = _trainer(tmp_path)
+    assert t2._model == {"type": "stub", "model": None, "features": []}
+    assert t2._state["model_backend"] == "artifact-backend"
+
+
+def test_artifact_with_other_rows_is_ignored(tmp_path):
+    t1 = _trainer(tmp_path)
+    t1._state["processed_rows"] = ROWS
+    t1._atomic_write_checkpoint()
+    save_model_artifact(
+        tmp_path / "ckpt",
+        ModelArtifact(
+            features_version=t1._state["features_version"],
+            backend_type="artifact-backend",
+            blend_components=(),
+            blend_weight=0.5,
+            model={"type": "stub", "model": None, "features": []},
+            rows_digest="deadbeef",
+            rows_count=1,
+            sklearn_version=__import__("sklearn").__version__,
+            created_at="2026-12-08T00:00:00+00:00",
+            source="maintenance",
+        ),
+    )
+    assert _trainer(tmp_path)._model is None
+
+
+def test_reload_picks_up_new_artifact_mtime(tmp_path):
+    t = _trainer(tmp_path)
+    assert t._reload_model_artifact_if_changed() is False
+    save_model_artifact(
+        tmp_path / "ckpt",
+        ModelArtifact(
+            features_version=t._state["features_version"],
+            backend_type="artifact-backend",
+            blend_components=(),
+            blend_weight=0.5,
+            model={"type": "stub", "model": None, "features": []},
+            rows_digest=t._rows_digest(),
+            rows_count=0,
+            sklearn_version=__import__("sklearn").__version__,
+            created_at="2026-12-08T00:00:00+00:00",
+            source="maintenance",
+        ),
+    )
+    assert t._reload_model_artifact_if_changed() is True
+    assert t._state["model_backend"] == "artifact-backend"
+    assert artifact_path(tmp_path / "ckpt").exists()

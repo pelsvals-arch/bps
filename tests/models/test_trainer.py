@@ -8,7 +8,13 @@ import pytest
 
 from betdash.config import Settings
 from betdash.db.repository import Repository, Snapshot
-from betdash.models.trainer import MAX_PROCESSED_ROWS, Trainer
+from betdash.models import trainer as trainer_module
+from betdash.models.trainer import (
+    FEATURES_VERSION,
+    MAX_PROCESSED_ROWS,
+    MAX_SCORE_CACHE_ENTRIES,
+    Trainer,
+)
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
@@ -404,13 +410,13 @@ def test_step_reuses_model_when_no_new_rows(tmp_path, monkeypatch):
     trainer.step()
 
 
-def test_step_fits_when_model_is_not_loaded_after_restart(tmp_path):
+def test_restart_loads_persisted_model(tmp_path):
     repo = _seed_repo(tmp_path)
     first = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     first.step()
 
     restarted = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
-    assert restarted._model is None
+    assert restarted._model is not None
 
     restarted.step()
 
@@ -1021,3 +1027,918 @@ def test_restart_without_training_rows_skips_prediction_rewrite(tmp_path, monkey
 
     assert restarted.last_run_id == run_id
     assert [r["prediction_id"] for r in repo.predictions_for_run(run_id)] == ids
+
+
+def test_to_dt_rejects_unparseable_values_and_assumes_utc_for_naive():
+    from betdash.models.trainer import _to_dt
+
+    assert _to_dt("not-a-date") is None
+    assert _to_dt(datetime(2026, 1, 2, 3, 4)) == datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
+
+
+def test_calibration_exposure_treats_non_numeric_sample_count_as_zero():
+    from betdash.models.trainer import _calibration_exposure
+
+    group, samples = _calibration_exposure({"total_games": {"n": "many"}}, "total_games")
+
+    assert group == "total_games"
+    assert samples == 0
+
+
+def test_norm_pid_strips_known_prefixes():
+    assert Trainer._norm_pid("name:Alice Smith") == Trainer._norm_pid("Alice Smith")
+    assert Trainer._norm_pid("unresolved:Bob Jones") == Trainer._norm_pid("Bob Jones")
+
+
+def test_actual_for_event_rejects_unusable_inputs():
+    from types import SimpleNamespace
+
+    two_players = SimpleNamespace(participant_ids=("p1", "p2"))
+
+    assert Trainer._actual_for_event(SimpleNamespace(participant_ids=("p1",)), {}) is None
+    assert (
+        Trainer._actual_for_event(two_players, {"participant_a": "p1", "participant_b": "p2"})
+        is None
+    )
+    assert (
+        Trainer._actual_for_event(
+            two_players,
+            {"participant_a": "", "participant_b": "p2", "score": "6-4 6-4"},
+        )
+        is None
+    )
+    assert (
+        Trainer._actual_for_event(
+            two_players,
+            {"participant_a": "q1", "participant_b": "q2", "score": "6-4 6-4"},
+        )
+        is None
+    )
+
+
+def test_event_decision_time_skips_live_and_unusable_snapshots(tmp_path):
+    repo = Repository(str(tmp_path / "decision.sqlite"))
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    start = datetime(2026, 1, 10, 18, tzinfo=timezone.utc)
+    rows = [
+        ("not-a-date", 0),
+        ((start + timedelta(hours=1)).isoformat(), 0),
+        ((start - timedelta(hours=1)).isoformat(), 1),
+    ]
+    with repo.connection() as conn:
+        for observed_at, is_live in rows:
+            conn.execute(
+                """
+                INSERT INTO odds_snapshots(
+                    event_uid, bookmaker, market, outcome, odds_decimal,
+                    observed_at, adapter_version, is_live
+                ) VALUES ('e1', 'b', 'match_winner', 'p1', 2.0, ?, 'v1', ?)
+                """,
+                (observed_at, is_live),
+            )
+        conn.commit()
+
+    assert trainer._event_decision_time("e1", start) is None
+
+    with repo.connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO odds_snapshots(
+                event_uid, bookmaker, market, outcome, odds_decimal,
+                observed_at, adapter_version, is_live
+            ) VALUES ('e1', 'b', 'match_winner', 'p1', 2.0, ?, 'v1', 0)
+            """,
+            ((start - timedelta(hours=2)).isoformat(),),
+        )
+        conn.commit()
+    assert trainer._event_decision_time("e1", start) == start - timedelta(hours=2)
+
+
+def test_market_p1_from_snapshots_skips_unusable_observations():
+    from types import SimpleNamespace
+
+    start = datetime(2026, 1, 10, 18, tzinfo=timezone.utc)
+    snapshots = [
+        SimpleNamespace(is_live=False, observed_at=None),
+        SimpleNamespace(is_live=False, observed_at="not-a-date"),
+        SimpleNamespace(is_live=False, observed_at=start + timedelta(hours=1)),
+    ]
+
+    assert Trainer._market_p1_from_snapshots(snapshots, start) == (None, 0)
+
+
+def test_fit_fold_model_returns_none_for_empty_rows(tmp_path):
+    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    assert trainer._fit_fold_model([]) is None
+
+
+def test_fit_fold_model_degrades_when_logreg_fails(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(
+        trainer_module,
+        "fit_backend",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("backend down")),
+    )
+
+    single_class = [
+        {"actual": 1, "features": {"f": 1.0}},
+        {"actual": 1, "features": {"f": 2.0}},
+    ]
+    assert trainer._fit_fold_model(single_class) == {
+        "type": "constant",
+        "p": 1.0,
+        "features": ["f"],
+    }
+
+    mixed = [
+        {"actual": 0, "features": {"f": 1.0}},
+        {"actual": 1, "features": {"f": 2.0}},
+    ]
+    assert trainer._fit_fold_model(mixed) is None
+
+
+def test_fit_model_returns_constant_when_tabpfn_import_fails_for_single_class(
+    tmp_path, monkeypatch
+):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "tabpfn", None)
+    trainer = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True),
+    )
+    rows = [
+        {"actual": 1, "features": {"f": 1.0}},
+        {"actual": 1, "features": {"f": 2.0}},
+    ]
+
+    model = trainer._fit_model(rows)
+
+    assert model == {"type": "constant", "p": 1.0, "features": ["f"]}
+
+
+def test_load_checkpoint_starts_fresh_for_invalid_json(tmp_path, caplog):
+    checkpoint_dir = tmp_path / "ckpt"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "trainer_checkpoint.json").write_text("{not json", encoding="utf-8")
+    trainer = Trainer(
+        Repository(str(tmp_path / "a.sqlite")), Settings(checkpoint_dir=str(checkpoint_dir))
+    )
+
+    trainer._load_checkpoint()
+
+    assert trainer._state["processed_count"] == 0
+    assert "starting fresh" in caplog.text
+
+
+def test_load_checkpoint_starts_fresh_for_non_dict_payload(tmp_path, caplog):
+    checkpoint_dir = tmp_path / "ckpt"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "trainer_checkpoint.json").write_text("[]", encoding="utf-8")
+    trainer = Trainer(
+        Repository(str(tmp_path / "a.sqlite")), Settings(checkpoint_dir=str(checkpoint_dir))
+    )
+
+    trainer._load_checkpoint()
+
+    assert trainer._state["processed_count"] == 0
+    assert "not a dict" in caplog.text
+
+
+def test_load_checkpoint_resets_state_on_features_version_mismatch(tmp_path, caplog):
+    checkpoint_dir = tmp_path / "ckpt"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "trainer_checkpoint.json").write_text(
+        json.dumps(
+            {"features_version": "old", "processed_count": 42, "processed_event_uids": ["e1"]}
+        ),
+        encoding="utf-8",
+    )
+    trainer = Trainer(
+        Repository(str(tmp_path / "a.sqlite")), Settings(checkpoint_dir=str(checkpoint_dir))
+    )
+
+    trainer._load_checkpoint()
+
+    assert trainer._state["features_version"] == FEATURES_VERSION
+    assert trainer._state["processed_count"] == 0
+    assert trainer._state["processed_event_uids"] == []
+    assert "will be reset" in caplog.text
+
+
+def test_load_checkpoint_resets_ratings_when_restore_fails(tmp_path, monkeypatch):
+    checkpoint_dir = tmp_path / "ckpt"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "trainer_checkpoint.json").write_text("{}", encoding="utf-8")
+    trainer = Trainer(
+        Repository(str(tmp_path / "a.sqlite")), Settings(checkpoint_dir=str(checkpoint_dir))
+    )
+    trainer._elo = {"tennis": object()}  # type: ignore[dict-item]
+    trainer._glicko = {"tennis": object()}  # type: ignore[dict-item]
+    monkeypatch.setattr(
+        trainer,
+        "_restore_ratings",
+        lambda: (_ for _ in ()).throw(RuntimeError("bad checkpoint ratings")),
+    )
+
+    trainer._load_checkpoint()
+
+    assert trainer._elo == {}
+    assert trainer._glicko == {}
+
+
+def test_collect_new_rows_skips_candidates_without_actual(tmp_path):
+    repo = Repository(str(tmp_path / "collect.sqlite"))
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="e-no-actual",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("p1", "p2"),
+            start_at=START,
+            mapping_confidence=0.99,
+        )
+    )
+    repo.save_result(
+        "e-no-actual",
+        ResultRow(
+            participant_a="other1",
+            participant_b="other2",
+            date="2026-01-01",
+            score="2-0",
+            league="ATP",
+        ),
+    )
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    assert trainer._collect_new_rows({}, {}, set()) == []
+
+
+def test_collect_new_rows_skips_events_without_usable_start(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    repo = Repository(str(tmp_path / "collect.sqlite"))
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(
+        repo,
+        "events_for_resolution",
+        lambda: [SimpleNamespace(event_uid="e1", participant_ids=("p1", "p2"), start_at=None)],
+    )
+    monkeypatch.setattr(
+        repo,
+        "results",
+        lambda: [
+            {
+                "event_uid": "e1",
+                "participant_a": "p1",
+                "participant_b": "p2",
+                "score": "6-4 6-4",
+            }
+        ],
+    )
+
+    assert trainer._collect_new_rows({}, {}, set()) == []
+
+
+def test_collect_new_rows_skips_non_tennis_events(tmp_path):
+    repo = Repository(str(tmp_path / "collect.sqlite"))
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="e-football",
+            sport="football",
+            league="League",
+            participant_ids=("p1", "p2"),
+            start_at=START,
+            mapping_confidence=0.99,
+        )
+    )
+    repo.save_result(
+        "e-football",
+        ResultRow(
+            participant_a="p1", participant_b="p2", date="2026-01-01", score="2-0", league="League"
+        ),
+    )
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    assert trainer._collect_new_rows({}, {}, set()) == []
+
+
+def test_collect_new_rows_stops_between_candidates(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    repo = Repository(str(tmp_path / "collect.sqlite"))
+    _add_result_event(repo, uid="e1", p1="p1", p2="p2")
+    _add_result_event(repo, uid="e2", p1="p3", p2="p4")
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    calls = iter([False, False, False, True])
+    monkeypatch.setattr(trainer, "_stop_event", SimpleNamespace(is_set=lambda: next(calls, True)))
+
+    rows = trainer._collect_new_rows({}, {}, set())
+
+    assert [row["event_uid"] for row in rows] == ["e1"]
+
+
+def test_predict_with_model_handles_degenerate_models(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    assert Trainer._predict_with_model({"type": "blend_top2", "models": []}, {}) == 0.5
+    monkeypatch.setattr(
+        trainer_module,
+        "predict_backend",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("model broke")),
+    )
+    assert (
+        Trainer._predict_with_model(
+            {"type": "logreg", "features": ["f"], "model": object()}, {"f": 1.0}
+        )
+        == 0.5
+    )
+    assert Trainer._predict_with_model({"type": "mystery"}, {}) == 0.5
+
+
+def test_implied_probs_from_outcomes_skips_unparseable_odds():
+    assert Trainer._implied_probs_from_outcomes({"p1": ("oops", None)}) == {}
+    assert Trainer._implied_probs_from_outcomes({"p1": (2.0, None), "p2": (4.0, None)}) == {
+        "p1": pytest.approx(2.0 / 3.0),
+        "p2": pytest.approx(1.0 / 3.0),
+    }
+
+
+def test_write_model_run_falls_back_to_empty_metrics_when_unserializable(tmp_path, caplog):
+    from betdash.models.trainer import ModelRun
+
+    class Unserializable:
+        def __str__(self) -> str:
+            raise RuntimeError("no string form")
+
+    repo = Repository(str(tmp_path / "runs.sqlite"))
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    trainer._write_model_run(
+        ModelRun(run_id="run-x", features_version=FEATURES_VERSION, created_at="2026-01-01"),
+        {"broken": Unserializable()},
+    )
+
+    with repo.connection() as conn:
+        row = conn.execute("SELECT metrics_json FROM model_runs WHERE run_id='run-x'").fetchone()
+    assert row["metrics_json"] == "{}"
+    assert "Failed to serialize metrics" in caplog.text
+
+
+def test_settled_prediction_feedback_returns_empty_when_report_fails(tmp_path, monkeypatch):
+    import betdash.analytics.forecast_quality as forecast_quality
+
+    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(
+        forecast_quality,
+        "forecast_quality_report",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("report broke")),
+    )
+
+    assert trainer._settled_prediction_feedback() == {}
+
+
+def test_count_bad_actual_counts_unusable_results_and_ignores_unknown_events(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    event = SimpleNamespace(event_uid="e1", participant_ids=("p1", "p2"))
+    monkeypatch.setattr(trainer.repo, "events_for_resolution", lambda: [event])
+    monkeypatch.setattr(
+        trainer.repo,
+        "results",
+        lambda: [
+            {"event_uid": "missing"},
+            {
+                "event_uid": "e1",
+                "participant_a": "p1",
+                "participant_b": "p2",
+                "score": "",
+            },
+        ],
+    )
+
+    assert trainer._count_bad_actual() == 1
+
+
+def test_count_bad_actual_returns_zero_when_repository_fails(tmp_path, monkeypatch):
+    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(
+        trainer.repo,
+        "events_for_resolution",
+        lambda: (_ for _ in ()).throw(RuntimeError("db down")),
+    )
+
+    assert trainer._count_bad_actual() == 0
+
+
+def _add_resolved_event(repo, uid, start, p1="p7", p2="p8", score="2-0"):
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid=uid,
+            sport="tennis",
+            league="ATP",
+            participant_ids=(p1, p2),
+            start_at=start,
+            mapping_confidence=0.99,
+        )
+    )
+    repo.save_result(
+        uid,
+        ResultRow(
+            participant_a=p1,
+            participant_b=p2,
+            date="2026-01-11",
+            score=score,
+            league="ATP",
+        ),
+    )
+
+
+def test_generate_predictions_skips_ineligible_events(tmp_path, monkeypatch, caplog):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    _add_future_event(repo, "eligible", start=now + timedelta(hours=5))
+    _add_future_event(repo, "resolved", start=now + timedelta(hours=5))
+    repo.save_result(
+        "resolved",
+        ResultRow(
+            participant_a="p5",
+            participant_b="p6",
+            date="2026-01-09",
+            score="2-0",
+            league="ATP",
+        ),
+    )
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="solo",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("p5",),
+            start_at=now + timedelta(hours=5),
+            mapping_confidence=0.99,
+        )
+    )
+    _add_future_event(repo, "badstart", start=now + timedelta(hours=5))
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="football",
+            sport="football",
+            league="NFL",
+            participant_ids=("p5", "p6"),
+            start_at=now + timedelta(hours=5),
+            mapping_confidence=0.99,
+        )
+    )
+    _add_future_event(repo, "far", start=now + timedelta(hours=1000))
+    _add_future_event(repo, "broken", start=now + timedelta(hours=5))
+
+    from dataclasses import replace
+
+    events = repo.events_for_resolution()
+    monkeypatch.setattr(
+        repo,
+        "events_for_resolution",
+        lambda: [
+            replace(event, start_at=None) if event.event_uid == "badstart" else event
+            for event in events
+        ],
+    )
+
+    original = trainer_module.build_features
+
+    def flaky(event, repo, **kwargs):
+        if event.event_uid == "broken":
+            raise RuntimeError("boom")
+        return original(event, repo, **kwargs)
+
+    monkeypatch.setattr(trainer_module, "build_features", flaky)
+
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    preds = t._generate_predictions("run-1", None, {}, {}, now=now)
+
+    assert {p["event_uid"] for p in preds} == {"eligible", "broken"}
+    assert "build_features failed for event broken" in caplog.text
+
+
+def test_generate_predictions_stops_between_events(tmp_path):
+    from types import SimpleNamespace
+
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t._stop_event = SimpleNamespace(is_set=lambda: True)  # type: ignore[assignment]
+
+    assert t._generate_predictions("run-1", None, {}, {}) == []
+
+
+def test_generate_predictions_uses_sackmann_fallback_when_elo_is_neutral(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1")
+    monkeypatch.setattr(
+        trainer_module,
+        "build_features",
+        lambda *args, **kwargs: {
+            "p1_elo_blend": 1600.0,
+            "p2_elo_blend": 1500.0,
+            "best_of": 3,
+        },
+    )
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    preds = t._generate_predictions("run-1", None, {}, {})
+
+    winner_p1 = next(p for p in preds if p["market"] == "match_winner" and p["outcome"] == "p1")
+    assert winner_p1["raw_model_prob"] == pytest.approx(1.0 / (1.0 + 10**-0.25))
+
+
+def test_generate_predictions_ignores_unparseable_sackmann_elo(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1")
+    monkeypatch.setattr(
+        trainer_module,
+        "build_features",
+        lambda *args, **kwargs: {
+            "p1_elo_blend": "bad",
+            "p2_elo_blend": 1500.0,
+            "best_of": 3,
+        },
+    )
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    preds = t._generate_predictions("run-1", None, {}, {})
+
+    winner_p1 = next(p for p in preds if p["market"] == "match_winner" and p["outcome"] == "p1")
+    assert winner_p1["raw_model_prob"] == pytest.approx(0.5)
+
+
+def test_generate_predictions_reuses_and_bounds_score_cache(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    _add_future_event(repo, "f1", start=now + timedelta(hours=5))
+    _add_future_event(repo, "f2", start=now + timedelta(hours=5))
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    calls: list[str] = []
+    original = t._score_distribution_rows
+
+    def counting(event, *args, **kwargs):
+        calls.append(event.event_uid)
+        return original(event, *args, **kwargs)
+
+    monkeypatch.setattr(t, "_score_distribution_rows", counting)
+
+    first = t._generate_predictions("run-1", None, {}, {}, now=now)
+    second = t._generate_predictions("run-1", None, {}, {}, now=now)
+
+    assert sorted(calls) == ["f1", "f2"]
+    assert len(first) == len(second) > 0
+
+    t._score_cache = {f"dummy-{index}": [] for index in range(MAX_SCORE_CACHE_ENTRIES)}
+    third = t._generate_predictions("run-2", None, {}, {}, now=now)
+
+    assert len(calls) == 4
+    assert len(t._score_cache) == 2
+    assert third
+
+
+def test_generate_predictions_survives_score_distribution_failure(tmp_path, monkeypatch, caplog):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("no distribution")
+
+    monkeypatch.setattr(t, "_score_distribution_rows", boom)
+
+    preds = t._generate_predictions("run-1", None, {}, {})
+
+    assert preds
+    assert all(p["market"] == "match_winner" for p in preds)
+    assert "score distribution failed for event f1" in caplog.text
+
+
+def test_generate_predictions_keeps_predictions_when_score_save_fails(
+    tmp_path, monkeypatch, caplog
+):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    def fail(rows):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(t.repo, "save_score_distributions", fail)
+
+    preds = t._generate_predictions("run-1", None, {}, {})
+
+    assert preds
+    assert "score distribution batch failed" in caplog.text
+
+
+def test_generate_predictions_skips_markets_without_probabilities(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(t, "_market_probs", lambda *args, **kwargs: {})
+
+    assert t._generate_predictions("run-1", None, {}, {}) == []
+
+
+def test_generate_predictions_ignores_consensus_failure(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_future_event(repo, "f1")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    original = trainer_module.consensus_prob
+    calls: list[str] = []
+
+    def flaky(snaps, outcome):
+        calls.append(outcome)
+        if len(calls) == 1:
+            return original(snaps, outcome)
+        raise RuntimeError("bad book")
+
+    monkeypatch.setattr(trainer_module, "consensus_prob", flaky)
+
+    preds = t._generate_predictions("run-1", None, {}, {})
+
+    assert preds
+    assert all(p["market_prob"] is None for p in preds)
+
+
+def test_generate_predictions_caps_rows_per_event(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    _add_future_event(repo, "f1", start=now + timedelta(hours=5), with_handicap=True)
+    observed = now - timedelta(minutes=5)
+    repo.save_snapshots(
+        [
+            Snapshot("f1", "b1", "game_handicap", "p1", 1.9, observed, "s", "v1", line=-3.5),
+            Snapshot("f1", "b1", "game_handicap", "p2", 1.9, observed, "s", "v1", line=-3.5),
+        ]
+    )
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt"), max_predictions=100))
+
+    preds = t._generate_predictions("run-1", None, {}, {}, now=now)
+
+    assert len(preds) == 4
+    assert {p["event_uid"] for p in preds} == {"f1"}
+
+
+def test_build_metrics_skips_unparseable_offered_odds(tmp_path):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    metrics = t._build_metrics(
+        [{"event_uid": "e1", "market_coverage": 2, "offered_odds": "bad", "market_p1": 0.5}],
+        [],
+        {"folds": []},
+        oof_rows=[],
+    )
+
+    assert metrics["suggested_stake"] == 0.0
+
+
+def test_step_returns_stopped_run_when_stop_requested(tmp_path):
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t._stop_event.set()
+
+    run = t.step()
+
+    assert run.run_id
+    assert run.features_version == FEATURES_VERSION
+
+
+def test_start_is_idempotent(tmp_path):
+    t = Trainer(
+        _seed_repo(tmp_path),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), poll_seconds=3600),
+    )
+    t.start()
+    try:
+        scheduler = t._scheduler
+        t.start()
+        assert t._scheduler is scheduler
+    finally:
+        t.stop()
+
+
+def test_step_rebuilds_when_earlier_result_arrives_late(tmp_path, monkeypatch, caplog):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    _add_resolved_event(repo, "e-later", now + timedelta(hours=1))
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t.step()
+    t._state["oof_cache_uids"] = ["stale"]
+    _add_resolved_event(repo, "e-earlier", now - timedelta(hours=10), p1="p9", p2="p10")
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="e-bad",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("p11", "p12"),
+            start_at=now - timedelta(hours=5),
+            mapping_confidence=0.99,
+        )
+    )
+    repo.save_result(
+        "e-bad",
+        ResultRow(
+            participant_a="q1",
+            participant_b="q2",
+            date="2026-01-11",
+            score="6-4 6-4",
+            league="ATP",
+        ),
+    )
+    events = repo.events_for_resolution()
+    order = {"e-bad": 0, "e-earlier": 1, "e-later": 2}
+    monkeypatch.setattr(
+        repo, "events_for_resolution", lambda: sorted(events, key=lambda e: order[e.event_uid])
+    )
+    caplog.set_level("INFO")
+    caplog.clear()
+
+    t.step()
+
+    assert "late-arriving earlier result detected" in caplog.text
+    uids = {r["event_uid"] for r in t._state["processed_rows"]}
+    assert {"e-earlier", "e-later"} <= uids
+
+
+def test_step_persists_watermarks_when_backlog_drains_without_changes(tmp_path):
+    repo = _seed_repo(tmp_path)
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    first = t.step()
+    t._state["backlog"] = True
+
+    second = t.step()
+
+    assert second.run_id == first.run_id
+    assert t._state["backlog"] is False
+    checkpoint = json.loads(
+        (tmp_path / "ckpt" / "trainer_checkpoint.json").read_text(encoding="utf-8")
+    )
+    assert checkpoint["backlog"] is False
+
+
+def test_noop_refresh_logs_failure_and_keeps_run(tmp_path, monkeypatch, caplog):
+    repo = _seed_repo(tmp_path)
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    first = t.step()
+    monkeypatch.setattr(
+        t.repo,
+        "event_uids_with_snapshots_after",
+        lambda snapshot_id: (_ for _ in ()).throw(RuntimeError("db down")),
+    )
+
+    second = t.step()
+
+    assert second.run_id == first.run_id
+    assert "No-op prediction refresh failed" in caplog.text
+
+
+def test_step_exits_after_collection_when_stopped(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_resolved_event(repo, "e1", datetime.now(timezone.utc) + timedelta(hours=1))
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    def stop_collect(*args, **kwargs):
+        t._stop_event.set()
+        return []
+
+    monkeypatch.setattr(t, "_collect_new_rows", stop_collect)
+
+    run = t.step()
+
+    assert run.features_version == FEATURES_VERSION
+
+
+def test_initial_noop_step_exits_when_stopped_during_predictions(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    def stop_predict(*args, **kwargs):
+        t._stop_event.set()
+        return []
+
+    monkeypatch.setattr(t, "_generate_predictions", stop_predict)
+
+    run = t.step()
+
+    assert run.features_version == FEATURES_VERSION
+
+
+def test_noop_refresh_exits_when_stopped_after_generation(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t.step()
+    _add_future_event(repo, "f1", start=datetime.now(timezone.utc) + timedelta(hours=5))
+
+    def stop_predict(*args, **kwargs):
+        t._stop_event.set()
+        return []
+
+    monkeypatch.setattr(t, "_generate_predictions", stop_predict)
+
+    run = t.step()
+
+    assert run.run_id == t.last_run_id
+
+
+def test_step_exits_when_stopped_after_fit(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_resolved_event(repo, "e1", datetime.now(timezone.utc) + timedelta(hours=1))
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    def stop_fit(*args, **kwargs):
+        t._stop_event.set()
+        return None
+
+    monkeypatch.setattr(t, "_fit_model", stop_fit)
+
+    run = t.step()
+
+    assert run.features_version == FEATURES_VERSION
+
+
+def test_step_exits_when_stopped_after_generation(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_resolved_event(repo, "e1", datetime.now(timezone.utc) + timedelta(hours=1))
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    def stop_predict(*args, **kwargs):
+        t._stop_event.set()
+        return []
+
+    monkeypatch.setattr(t, "_generate_predictions", stop_predict)
+
+    run = t.step()
+
+    assert run.features_version == FEATURES_VERSION
+
+
+def test_noop_refresh_prunes_started_predictions(tmp_path):
+    repo = _seed_repo(tmp_path)
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t.step()
+    run_id = t.last_run_id
+    assert run_id is not None
+    now = datetime.now(timezone.utc)
+    repo.replace_predictions(
+        run_id,
+        [
+            {
+                "prediction_id": "old",
+                "model_run_id": run_id,
+                "event_uid": "f1",
+                "market": "match_winner",
+                "outcome": "p1",
+                "event_start_at": (now - timedelta(hours=1)).isoformat(),
+            }
+        ],
+    )
+    _add_future_event(repo, "f1", start=now + timedelta(hours=5))
+    repo.save_snapshots([Snapshot("f1", "b9", "match_winner", "p1", 2.0, now, "s", "v9")])
+
+    t.step()
+
+    assert all(row["prediction_id"] != "old" for row in repo.predictions_for_run(run_id))
+
+
+def test_step_deduplicates_processed_rows(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    _add_resolved_event(repo, "e1", datetime.now(timezone.utc) + timedelta(hours=1))
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    t.step()
+    duplicate = dict(t._state["processed_rows"][0])
+    t._state["processed_rows"] = [duplicate, dict(duplicate)]
+    _add_resolved_event(
+        repo, "e2", datetime.now(timezone.utc) + timedelta(hours=2), p1="p9", p2="p10"
+    )
+
+    t.step()
+
+    uids = [r["event_uid"] for r in t._state["processed_rows"]]
+    assert uids.count("e1") == 1
+    assert "e2" in uids
+
+
+def test_generate_predictions_stops_at_max_predictions(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime.now(timezone.utc)
+    for index in range(25):
+        _add_future_event(
+            repo,
+            f"f{index}",
+            start=now + timedelta(hours=5),
+            with_handicap=True,
+        )
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt"), max_predictions=100))
+
+    preds = t._generate_predictions("run-1", None, {}, {}, now=now)
+
+    assert len(preds) == 100

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
 from uuid import uuid4
 
+import sklearn
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from betdash.analytics.calibration import (
@@ -56,6 +57,13 @@ from betdash.models.estimators import (
     predict_backend,
 )
 from betdash.models.features import build_features
+from betdash.models.model_artifact import (
+    ModelArtifact,
+    artifact_path,
+    load_model_artifact,
+    rows_digest,
+    save_model_artifact,
+)
 from betdash.models.simulation_comparison import (
     compare_backends_by_simulation,
     summarize_backend_simulation,
@@ -233,10 +241,14 @@ class Trainer:
         repo: Repository,
         settings: Settings,
         embargo: timedelta = timedelta(hours=4),
+        heavy_work: bool = True,
     ):
         self.repo = repo
         self.settings = settings
         self.embargo = embargo
+        self._heavy_work = heavy_work
+        self._artifact_signature: tuple[Any, ...] | None = None
+        self._artifact_mtime_ns: int | None = None
         self.checkpoint_dir = Path(settings.checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.checkpoint_path = self.checkpoint_dir / "trainer_checkpoint.json"
@@ -317,6 +329,75 @@ class Trainer:
             logger.exception("Failed to restore ratings from checkpoint; resetting ratings")
             self._elo = {}
             self._glicko = {}
+        self._load_model_artifact()
+
+    def _rows_digest(self) -> str:
+        rows = self._state.get("processed_rows") or []
+        return rows_digest(rows if isinstance(rows, list) else [])
+
+    def _artifact_signature_value(self) -> tuple[Any, ...]:
+        return (
+            self._rows_digest(),
+            str(self._state.get("model_backend") or ""),
+            tuple(str(v) for v in (self._state.get("blend_components") or ())),
+            float(self._state.get("blend_weight") or 0.0),
+        )
+
+    def _load_model_artifact(self) -> None:
+        artifact = load_model_artifact(
+            self.checkpoint_dir,
+            rows_digest_value=self._rows_digest(),
+            features_version=str(self._state.get("features_version") or FEATURES_VERSION),
+        )
+        if artifact is None:
+            return
+        with self._lock:
+            self._model = artifact.model
+            self._state["model_backend"] = artifact.backend_type
+            self._state["blend_components"] = list(artifact.blend_components)
+            self._state["blend_weight"] = artifact.blend_weight
+            self._artifact_signature = self._artifact_signature_value()
+            self._artifact_mtime_ns = self._artifact_mtime()
+
+    def _artifact_mtime(self) -> int | None:
+        try:
+            return artifact_path(self.checkpoint_dir).stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def _reload_model_artifact_if_changed(self) -> bool:
+        mtime = self._artifact_mtime()
+        if mtime is None or mtime == self._artifact_mtime_ns:
+            return False
+        previous = self._model
+        self._score_cache.clear()
+        self._load_model_artifact()
+        self._artifact_mtime_ns = mtime
+        return self._model is not None and self._model is not previous
+
+    def _save_model_artifact(self, source: str) -> Path | None:
+        if self._model is None:
+            return None
+        signature = self._artifact_signature_value()
+        if signature == self._artifact_signature:
+            return None
+        rows = self._state.get("processed_rows") or []
+        artifact = ModelArtifact(
+            features_version=str(self._state.get("features_version") or FEATURES_VERSION),
+            backend_type=str(self._state.get("model_backend") or ""),
+            blend_components=tuple(str(v) for v in (self._state.get("blend_components") or ())),
+            blend_weight=float(self._state.get("blend_weight") or 0.0),
+            model=self._model,
+            rows_digest=signature[0],
+            rows_count=len(rows) if isinstance(rows, list) else 0,
+            sklearn_version=sklearn.__version__,
+            created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            source=source,
+        )
+        path = save_model_artifact(self.checkpoint_dir, artifact)
+        self._artifact_signature = signature
+        self._artifact_mtime_ns = self._artifact_mtime()
+        return path
 
     def _trim_processed_rows(self) -> None:
         """Keep only the newest training rows; processed uids remain complete."""
@@ -675,9 +756,17 @@ class Trainer:
         if fallback_to_backend:
             if len(set(y)) < 2:
                 return {"type": "constant", "p": sum(y) / len(y), "features": feature_names}
+            # Same pipeline as estimators.fit_backend(): scale first so lbfgs converges reliably.
             from sklearn.linear_model import LogisticRegression
+            from sklearn.pipeline import Pipeline
+            from sklearn.preprocessing import StandardScaler
 
-            model = LogisticRegression(max_iter=500)
+            model = Pipeline(
+                [
+                    ("scale", StandardScaler()),
+                    ("model", LogisticRegression(max_iter=1000)),
+                ]
+            )
             model.fit(X, y)
             return {"type": "logreg", "model": model, "features": feature_names}
 
@@ -953,59 +1042,7 @@ class Trainer:
                 out.setdefault(k, 0.5)
             s = sum(out.values())
             return {k: v / s for k, v in out.items()} if s > 0 else {}
-        if implied:
-            s = sum(implied.values())
-            return {k: v / s for k, v in implied.items()} if s > 0 else {}
-        if len(outcomes) == 2:
-            ks = list(outcomes.keys())
-            return {ks[0]: 0.5, ks[1]: 0.5}
-        return {}
-
-    def _walk_forward(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
-        if not rows:
-            return {"folds": [], "predictions": 0, "correct": 0, "accuracy": None}
-        min_train = 1
-        test_window = DEFAULT_TEST_WINDOW
-        folds: list[dict[str, Any]] = []
-        predictions = 0
-        correct = 0
-
-        def _row_time(row: dict[str, Any]) -> datetime:
-            dt = _to_dt(row.get("event_start_at")) or _to_dt(row.get("observed_at"))
-            return dt or datetime.min.replace(tzinfo=timezone.utc)
-
-        ordered = sorted(rows, key=_row_time)
-        windows = walk_forward_windows(ordered, test_window, self.embargo, _row_time)
-        for fold_no, (train_rows, test_rows) in enumerate(windows, start=1):
-            model = self._fit_fold_model(train_rows)
-            fold_preds = 0
-            fold_correct = 0
-            for row in test_rows:
-                prob = self._predict_with_model(model, row["features"])
-                pred = 1 if prob >= 0.5 else 0
-                fold_preds += 1
-                predictions += 1
-                if pred == int(row["actual"]):
-                    fold_correct += 1
-                    correct += 1
-            folds.append(
-                {
-                    "fold": fold_no,
-                    "train_size": len(train_rows),
-                    "test_size": len(test_rows),
-                    "train_end_event_uid": train_rows[-1]["event_uid"],
-                    "test_event_uids": [r["event_uid"] for r in test_rows],
-                    "accuracy": (fold_correct / fold_preds) if fold_preds else None,
-                }
-            )
-        return {
-            "folds": folds,
-            "predictions": predictions,
-            "correct": correct,
-            "accuracy": (correct / predictions) if predictions else None,
-            "min_train_samples": min_train,
-            "test_window": test_window,
-        }
+        return {}  # pragma: no cover - every non-winner tennis market is a line market
 
     def _walk_forward_summary_from_oof_rows(
         self,
@@ -1678,11 +1715,7 @@ class Trainer:
                     reason_model = {"type": "elo_sackmann_fallback"}
                 else:
                     p1_prob = rt_elo
-                    if abs(rt_elo - 0.5) < 1e-9 and sackmann_prob is not None:
-                        p1_prob = sackmann_prob
-                        reason_model = {"type": "elo_sackmann_fallback"}
-                    else:
-                        reason_model = {"type": "elo_glicko_fallback"}
+                    reason_model = {"type": "elo_glicko_fallback"}
             p1_prob = min(max(float(p1_prob), 1e-6), 1 - 1e-6)
             p1_prob, calibration_group, calibration_samples = apply_market_calibration(
                 calibration, "match_winner", p1_prob
@@ -1894,6 +1927,7 @@ class Trainer:
         return kept
 
     def step(self) -> ModelRun:
+        self._reload_model_artifact_if_changed()
         if self._stop_event.is_set():
             return self._stopped_run()
         snap_id, result_id = self._watermarks()
@@ -2031,6 +2065,8 @@ class Trainer:
                     self._state["last_result_id"] = result_id
                     self._state["backlog"] = batch_full
                     self._atomic_write_checkpoint()
+                if self._model is not None:
+                    self._save_model_artifact("hot")
                 return run
 
             last_run_id = str(state_snapshot["last_run_id"])
@@ -2116,6 +2152,8 @@ class Trainer:
                     self._state["last_result_id"] = result_id
                     self._state["backlog"] = False
                     self._atomic_write_checkpoint()
+                if self._model is not None:
+                    self._save_model_artifact("hot")
             except Exception:
                 logger.exception("No-op prediction refresh failed")
             return ModelRun(
@@ -2227,6 +2265,8 @@ class Trainer:
             self._state["predictions_count"] = len(preds)
             self._atomic_write_checkpoint()
 
+        if self._model is not None:
+            self._save_model_artifact("hot")
         return run
 
     def start(self) -> None:
