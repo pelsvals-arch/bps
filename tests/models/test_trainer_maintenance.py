@@ -31,6 +31,7 @@ def test_run_maintenance_writes_artifact_and_report_without_db_writes(tmp_path, 
 def test_run_maintenance_skips_artifact_when_checkpoint_changed(tmp_path, monkeypatch):
     t = _trainer(tmp_path)
     t._state["processed_rows"] = [{"event_uid": "e", "observed_at": "2026-01-01", "actual": 1}]
+    t._state["model_backend"] = "logreg"
     t._atomic_write_checkpoint()
     monkeypatch.setattr(t, "_walk_forward_oof_rows", lambda rows: [])
     monkeypatch.setattr(t, "_walk_forward_summary_from_oof_rows", lambda rows: {})
@@ -44,6 +45,7 @@ def test_run_maintenance_skips_artifact_when_checkpoint_changed(tmp_path, monkey
     monkeypatch.setattr(t, "_fit_model", _fit_and_change)
     report = t.run_maintenance()
     assert report["artifact_written"] is False
+    assert report["backend_type"] is None
     assert not artifact_path(tmp_path / "ckpt").exists()
 
 
