@@ -435,9 +435,6 @@ class StreamlitRuntime:
                     (sum(1.0 / p for p in best_prices) - 1.0) if len(best_prices) >= 2 else None
                 )
 
-                if not outcomes_data:
-                    continue
-
                 # weighted pick: highest consensus prob when coverage is adequate; else highest best odds
                 with_cov = [
                     o for o in outcomes_data if o["coverage_books"] >= 2 and o["consensus_prob"] > 0
@@ -587,8 +584,6 @@ class StreamlitRuntime:
                     current = best_by_outcome.get(outcome)
                     if current is None or odds > current[0]:
                         best_by_outcome[outcome] = (odds, str(snap.bookmaker))
-                if not best_by_outcome:
-                    continue
                 top_outcome, (top_odds, top_bookmaker) = max(
                     best_by_outcome.items(), key=lambda kv: kv[1][0]
                 )

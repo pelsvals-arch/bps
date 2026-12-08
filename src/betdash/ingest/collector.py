@@ -204,29 +204,19 @@ class Collector:
                 continue
 
             if not raw_odds:
-                if fetch_error is None:
-                    logger.info("Adapter %s returned empty snapshot", bookmaker)
-                    # No frames is a no-data condition, not a transport/parse failure.
-                    # Keep health visible but avoid inflating error_count across polls.
-                    self._mark_degraded(
-                        adapter,
-                        bookmaker,
-                        last_error="empty_snapshot",
-                        rows_last_poll=0,
-                        rows_parsed=0,
-                        rows_dropped=0,
-                        parse_errors=0,
-                        increment_errors=False,
-                    )
-                    continue
+                logger.info("Adapter %s returned empty snapshot", bookmaker)
+                # No frames is a no-data condition, not a transport/parse failure.
+                # Keep health visible but avoid inflating error_count across polls.
+                # The loop head already continued on a real fetch error.
                 self._mark_degraded(
                     adapter,
                     bookmaker,
-                    last_error=fetch_error,
+                    last_error="empty_snapshot",
                     rows_last_poll=0,
                     rows_parsed=0,
                     rows_dropped=0,
                     parse_errors=0,
+                    increment_errors=False,
                 )
                 continue
 
