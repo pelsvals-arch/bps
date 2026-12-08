@@ -270,6 +270,10 @@ class BetJournal:
             else float(max_daily_exposure)
         )
         br = float(bankroll) if bankroll is not None else self.current_bankroll()
+        if not math.isfinite(br):
+            # NaN/inf would slip past both the ``br <= 0`` guard and the
+            # ``kelly_stake > 0`` exposure checks and yield a NaN stake.
+            br = 0.0
 
         b = odds - 1.0
         kelly_full = (lower * odds - 1.0) / b if b > 0 else 0.0
@@ -347,10 +351,10 @@ class BetJournal:
         risk_override: bool = False,
     ) -> dict[str, Any]:
         """Record a real bet. Stake is subtracted from bankroll immediately."""
-        if stake <= 0:
-            raise ValueError("stake must be > 0")
-        if odds_taken <= 1.0:
-            raise ValueError("odds must be > 1.0")
+        if math.isnan(stake) or stake <= 0:
+            raise ValueError("stake must be a finite number > 0")
+        if math.isnan(odds_taken) or odds_taken <= 1.0:
+            raise ValueError("odds must be a finite number > 1.0")
 
         with self.repo.connection() as conn:
             pred = conn.execute(
