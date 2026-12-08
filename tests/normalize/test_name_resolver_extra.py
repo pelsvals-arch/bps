@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+from betdash.normalize.name_resolver import (
+    SackmannNameResolver,
+    _clean_name,
+    _initial_compatible,
+    _surname_initial,
+    resolve_event_ids,
+)
+
+
+def _canonical_db(tmp_path: Path) -> Path:
+    path = tmp_path / "events.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE canonical_events (event_uid TEXT, sport TEXT, participant_ids TEXT)")
+    conn.executemany(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        [
+            ("espn:1", "tennis", '["name:Novak Djokovic"]'),
+            ("te:1", "tennis", '["name:Rafael Nadal"]'),
+            ("espn:2", "football", '["name:Someone Else"]'),
+            ("espn:3", "tennis", '[""]'),
+        ],
+    )
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_clean_name_strips_known_prefixes() -> None:
+    assert _clean_name("name: A B") == "A B"
+    assert _clean_name("unresolved: C") == "C"
+    assert _clean_name("  plain  ") == "plain"
+
+
+def test_initial_compatibility_requires_both_tokens() -> None:
+    assert _initial_compatible("", "a") is False
+    assert _initial_compatible("k", "c") is True
+    assert _initial_compatible("k", "x") is False
+
+
+def test_surname_initial_returns_surname_and_initial_pair() -> None:
+    assert _surname_initial(["ivanov", "i"]) == ("ivanov", "i")
+    assert _surname_initial(["i", "ivanov"]) == ("ivanov", "i")
+    assert _surname_initial(["ivanov", "petrov"]) is None
+    assert _surname_initial(["ivanov"]) is None
+
+
+def test_from_canonical_events_keeps_tennis_names(tmp_path: Path) -> None:
+    resolver = SackmannNameResolver.from_canonical_events(_canonical_db(tmp_path))
+    assert resolver.names == ["Novak Djokovic", "Rafael Nadal"]
+    assert resolver.resolve("Novak Djokovic") is not None
+
+
+def test_from_espn_events_uses_only_espn_prefix(tmp_path: Path) -> None:
+    resolver = SackmannNameResolver.from_espn_events(_canonical_db(tmp_path))
+    assert resolver.names == ["Novak Djokovic"]
+
+
+def test_from_recent_events_without_prefixes_is_empty(tmp_path: Path) -> None:
+    resolver = SackmannNameResolver.from_recent_events(_canonical_db(tmp_path), prefixes=())
+    assert resolver.names == []
+
+
+def test_from_recent_events_matches_each_prefix(tmp_path: Path) -> None:
+    resolver = SackmannNameResolver.from_recent_events(_canonical_db(tmp_path))
+    assert resolver.names == ["Novak Djokovic", "Rafael Nadal"]
+
+
+def test_resolve_handles_prefixes_empty_names_and_low_thresholds() -> None:
+    resolver = SackmannNameResolver(["Ivanov Ivan"])
+    assert resolver.resolve("unresolved: Ivanov Ivan") is not None
+    assert resolver.resolve("") is None
+    # The surname/initial heuristic scores 0.95, below an impossible 0.99 bar.
+    assert resolver.resolve("Ivanov Z", min_score=0.99) is None
+
+
+def test_resolve_skips_candidates_without_multi_token_overlap() -> None:
+    resolver = SackmannNameResolver(["Ivanov Y"])
+    assert resolver.resolve("Ivan X") is None
+
+
+def test_resolve_rejects_two_multi_tokens_with_one_match() -> None:
+    resolver = SackmannNameResolver(["Ivanov Sidorov"])
+    assert resolver.resolve("Ivanov Petrov") is None
+
+
+def test_resolve_rejects_two_single_tokens_without_a_match() -> None:
+    resolver = SackmannNameResolver(["Zed Qu"])
+    assert resolver.resolve("Z Q") is None
+
+
+def test_resolve_surname_with_incompatible_initial_is_not_boosted() -> None:
+    resolver = SackmannNameResolver(["Ivanov X"])
+    # The surname matches, but the initial is incompatible, so the 0.95 boost
+    # is skipped and the transliteration variants keep the score under 0.72.
+    assert resolver.resolve("Ivanov Z") is None
+
+
+def test_resolve_single_surname_and_three_tokens() -> None:
+    assert SackmannNameResolver(["Ivanov Y"]).resolve("Ivanov") is not None
+    three = SackmannNameResolver(["Ivanov Ivan Y"])
+    resolved = three.resolve("Ivanov Ivan Y")
+    assert resolved is not None
+    assert resolved.score >= 0.9
+
+
+def test_from_db_reads_sackmann_names(tmp_path: Path) -> None:
+    path = tmp_path / "sackmann.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE sackmann_matches (winner_name TEXT, loser_name TEXT)")
+    conn.executemany(
+        "INSERT INTO sackmann_matches VALUES (?, ?)",
+        [("Novak Djokovic", "Rafael Nadal"), ("Novak Djokovic", None), (" ", "X Y")],
+    )
+    conn.commit()
+    conn.close()
+
+    resolver = SackmannNameResolver.from_db(path)
+
+    assert set(resolver.names) == {"Novak Djokovic", "X Y", "Rafael Nadal"}
+    assert resolver.resolve("Novak Djokovic") is not None
+
+
+def test_resolve_event_ids_returns_none_for_unresolvable_half_mapped_or_undated_events() -> None:
+    resolver = SackmannNameResolver(["A B", "C D"])
+    good_start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    unresolvable = SimpleNamespace(
+        event_uid="E1", participant_ids=("name:A B", "name:Zzz Qqq"), start_at=good_start
+    )
+    assert resolve_event_ids(unresolvable, resolver) is None
+
+    single = SimpleNamespace(event_uid="E2", participant_ids=("name:A B",), start_at=good_start)
+    assert resolve_event_ids(single, resolver) is None
+
+    undated = SimpleNamespace(
+        event_uid="E3", participant_ids=("name:A B", "name:C D"), start_at="not-a-date"
+    )
+    assert resolve_event_ids(undated, resolver) is None
+
+    resolved = resolve_event_ids(
+        SimpleNamespace(
+            event_uid="E4",
+            participant_ids=("name:A B", "unresolved: C D"),
+            start_at=good_start,
+        ),
+        resolver,
+    )
+    assert resolved is not None
+    assert resolved.participant_ids == ("name:A B", "name:C D")
