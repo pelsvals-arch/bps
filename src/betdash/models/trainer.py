@@ -61,6 +61,7 @@ from betdash.models.model_artifact import (
     ModelArtifact,
     artifact_path,
     load_model_artifact,
+    read_maintenance_report,
     rows_digest,
     save_model_artifact,
 )
@@ -717,6 +718,35 @@ class Trainer:
     @staticmethod
     def _should_compare_backends(runs: int, selected_backend: str | None) -> bool:
         return selected_backend is None or runs % BACKEND_COMPARISON_RUN_INTERVAL == 0
+
+    def _comparison_enabled(self) -> bool:
+        """Backend comparison is expensive and belongs to the heavy contour only."""
+        return self._heavy_work and self._should_compare_backends(
+            int(self._state.get("runs") or 0), self._state.get("model_backend")
+        )
+
+    def _tag_backend_comparison(
+        self, comparison: Mapping[str, Any] | None, now: datetime
+    ) -> dict[str, Any] | None:
+        """Attach provenance and staleness to a backend comparison payload."""
+        if not comparison:
+            return None
+        report = read_maintenance_report(self.checkpoint_dir) or {}
+        generated_at = report.get("created_at")
+        stale = True
+        if generated_at is not None:
+            parsed = _to_dt(str(generated_at))
+            stale = parsed is None or parsed < now - timedelta(days=7)
+        if stale:
+            logger.warning("backend comparison is stale (generated_at=%s)", generated_at)
+        return {
+            **comparison,
+            "_meta": {
+                "source": "maintenance" if report else "worker",
+                "generated_at": generated_at,
+                "stale": stale,
+            },
+        }
 
     def _fit_model(
         self,
@@ -1459,7 +1489,9 @@ class Trainer:
                 "data_version": data_version,
                 "model_version": model_version,
                 "model_backend": model_backend,
-                "backend_comparison": dict(self._state.get("backend_comparison") or {}),
+                "backend_comparison": self._tag_backend_comparison(
+                    self._state.get("backend_comparison"), datetime.now(timezone.utc)
+                ),
                 "backend_simulation_summary": dict(
                     self._state.get("backend_simulation_summary") or {}
                 ),
@@ -2072,7 +2104,13 @@ class Trainer:
 
         if not new_rows:
             model_loaded = self._model is not None
-            model_next = self._model if model_loaded else self._fit_model(processed_rows)
+            model_next = (
+                self._model
+                if model_loaded
+                else self._fit_model(
+                    processed_rows, skip_comparison=not self._comparison_enabled()
+                )
+            )
             # Without any training rows the fallback model is deterministic, so
             # existing predictions stay valid across restarts even though the
             # fitted model object itself is not persisted.
@@ -2267,9 +2305,7 @@ class Trainer:
             return self._stopped_run()
         wf = self._walk_forward_summary_from_oof_rows(oof_rows)
         selected_backend = str(state_snapshot.get("model_backend") or "") or None
-        should_compare = self._should_compare_backends(
-            int(state_snapshot.get("runs") or 0), selected_backend
-        )
+        should_compare = self._comparison_enabled()
         model_next = self._fit_model(
             processed_rows,
             skip_comparison=not should_compare,
