@@ -256,6 +256,11 @@ def test_line_endpoints_without_host_is_empty() -> None:
     assert _line_endpoints({"line": "//"}, "https://pari.ru") == []
 
 
+def test_line_endpoints_skips_relative_urls_without_host() -> None:
+    endpoints = _line_endpoints(["relative/path", "https://line.example.ru/x"], "")
+    assert endpoints == ["https://line.example.ru"]
+
+
 def test_string_values_walks_containers() -> None:
     assert _string_values("a") == ["a"]
     assert _string_values({"x": ["b", {"y": "c"}], "z": 1}) == ["b", "c"]
@@ -306,3 +311,12 @@ def test_merge_rows_by_id_handles_both_tables_and_non_list_base() -> None:
 
     events = _merge_rows_by_id(None, [{"id": "1"}, 5, {"id": "2"}], key="events")
     assert sorted(row["id"] for row in events) == ["1", "2"]
+
+
+def test_merge_rows_by_id_skips_rows_without_identity() -> None:
+    merged = _merge_rows_by_id(
+        [1, {"name": "no-id"}, {"id": "a", "v": 1}],
+        ["bad", {"name": "delta-no-id"}, {"id": "a", "v": 2}, {"id": "b"}],
+        key="events",
+    )
+    assert merged == [{"id": "a", "v": 2}, {"id": "b"}]

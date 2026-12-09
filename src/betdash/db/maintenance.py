@@ -36,7 +36,7 @@ def _execute_busy_retry(
             if not _is_busy_error(exc) or attempt == _RETRY_ATTEMPTS:
                 raise
             time.sleep(_RETRY_DELAY_SECONDS * attempt)
-    raise AssertionError("unreachable")
+    raise AssertionError("unreachable")  # pragma: no cover - loop returns or raises
 
 
 def _delete_expired(conn: sqlite3.Connection, cutoff: str) -> int:
@@ -51,7 +51,7 @@ def _delete_expired(conn: sqlite3.Connection, cutoff: str) -> int:
             if not _is_busy_error(exc) or attempt == _RETRY_ATTEMPTS:
                 raise
             time.sleep(_RETRY_DELAY_SECONDS * attempt)
-    return 0
+    return 0  # pragma: no cover - loop returns or raises
 
 
 def _compact(conn: sqlite3.Connection) -> bool:

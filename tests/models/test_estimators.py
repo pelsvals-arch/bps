@@ -1,4 +1,9 @@
-from datetime import timedelta
+import math
+import sys
+import types
+from datetime import datetime, timedelta, timezone
+
+import pytest
 
 import betdash.models.estimators as estimators
 from betdash.models.estimators import (
@@ -118,3 +123,154 @@ def test_compare_backends_forwards_embargo(monkeypatch):
 
     assert estimators.compare_backends([], ["logreg"], embargo=timedelta(hours=4)) == {}
     assert seen == [timedelta(hours=4)]
+
+
+def test_available_backends_skips_dependencies_that_fail_to_probe(monkeypatch):
+    def failing_find_spec(name):
+        raise ImportError(name)
+
+    monkeypatch.setattr(estimators.importlib.util, "find_spec", failing_find_spec)
+
+    assert estimators.available_backends() == ["logreg", "hist_gb"]
+
+
+def test_fit_backend_rejects_unavailable_optional_backends(monkeypatch):
+    monkeypatch.setattr(estimators, "available_backends", lambda: ["logreg", "hist_gb"])
+
+    with pytest.raises(RuntimeError, match="xgboost is not installed"):
+        estimators.fit_backend("xgboost", [[0.0], [1.0]], [0, 1])
+    with pytest.raises(RuntimeError, match="lightgbm is not installed"):
+        estimators.fit_backend("lightgbm", [[0.0], [1.0]], [0, 1])
+    with pytest.raises(RuntimeError, match="tabpfn is not installed"):
+        estimators.fit_backend("tabpfn_v2", [[0.0], [1.0]], [0, 1])
+
+
+def test_fit_backend_tabpfn_wires_version_path_and_device(monkeypatch):
+    created = {}
+
+    class FakeTabPFN:
+        @classmethod
+        def create_default_for_version(cls, version, model_path, device):
+            created["args"] = (version, model_path, device)
+            return cls()
+
+        def fit(self, X, y):
+            created["fit"] = (X, y)
+            return self
+
+    fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: True))
+    fake_tabpfn = types.SimpleNamespace(TabPFNClassifier=FakeTabPFN)
+    fake_constants = types.SimpleNamespace(ModelVersion=types.SimpleNamespace(V2="v2"))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "tabpfn", fake_tabpfn)
+    monkeypatch.setitem(sys.modules, "tabpfn.constants", fake_constants)
+    monkeypatch.setattr(estimators, "available_backends", lambda: ["tabpfn_v2"])
+
+    model = estimators.fit_backend("tabpfn_v2", [[0.0], [1.0]], [0, 1], model_path="/models/tabpfn")
+
+    assert isinstance(model, FakeTabPFN)
+    assert created["args"] == ("v2", "/models/tabpfn", "cuda")
+    assert created["fit"] == ([[0.0], [1.0]], [0, 1])
+
+
+def test_predict_backend_falls_back_to_last_class_when_one_is_missing():
+    class FakeEstimator:
+        classes_ = [0, 2]
+
+        def predict_proba(self, row):
+            return [[0.3, 0.7]]
+
+    assert estimators.predict_backend(FakeEstimator(), [1.0]) == 0.7
+
+
+def test_row_time_treats_naive_timestamps_as_utc():
+    parsed = estimators._row_time({"event_start_at": "2026-01-02T03:04:05"})
+
+    assert parsed == datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+
+
+def test_vector_derives_feature_names_and_accepts_plain_sequences():
+    assert estimators._vector({"features": {"b": 2, "a": "1"}}) == [1.0, 2.0]
+    assert estimators._vector({"features": ["1.5", None]}) == [1.5, 0.0]
+
+
+def test_scores_of_no_pairs_is_nan():
+    scores = estimators._scores([])
+
+    assert scores["n"] == 0
+    assert math.isnan(scores["brier"])
+    assert math.isnan(scores["log_loss"])
+
+
+def test_collect_backend_oof_skips_backend_that_fails_to_fit(monkeypatch):
+    rows = [
+        {"features": {"x": 0.0}, "actual": 0, "event_start_at": "2026-01-01T00:00:00+00:00"},
+        {"features": {"x": 1.0}, "actual": 1, "event_start_at": "2026-01-02T00:00:00+00:00"},
+    ]
+
+    def broken_fit(name, X, y):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(estimators, "fit_backend", broken_fit)
+
+    assert estimators.collect_backend_oof(rows, ["logreg"], window=1) == {"logreg": []}
+
+
+def test_collect_backend_holdout_fits_on_train_and_predicts_holdout():
+    train = [
+        {"features": {"x": 0.0}, "actual": 0, "event_uid": "a"},
+        {"features": {"x": 1.0}, "actual": 1, "event_uid": "b"},
+    ]
+    holdout = [{"features": {"x": 2.0}, "actual": 1, "event_uid": "c"}]
+
+    pairs = estimators.collect_backend_holdout(train, holdout, ["logreg"])["logreg"]
+
+    assert len(pairs) == 1
+    probability, actual, row = pairs[0]
+    assert 0.0 < probability < 1.0
+    assert actual == 1
+    assert row["event_uid"] == "c"
+
+
+def test_collect_backend_holdout_returns_empty_when_a_side_is_empty():
+    assert estimators.collect_backend_holdout([], [{"actual": 1}], ["logreg"]) == {"logreg": []}
+    assert estimators.collect_backend_holdout([{"actual": 1}], [], ["logreg"]) == {"logreg": []}
+
+
+def test_collect_backend_holdout_skips_backend_that_fails_to_fit(monkeypatch):
+    def broken_fit(name, X, y):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(estimators, "fit_backend", broken_fit)
+
+    result = estimators.collect_backend_holdout(
+        [{"features": {"x": 0.0}, "actual": 0}],
+        [{"features": {"x": 1.0}, "actual": 1}],
+        ["logreg"],
+    )
+
+    assert result == {"logreg": []}
+
+
+def test_fit_backend_rejects_unknown_backend():
+    with pytest.raises(ValueError, match="unknown backend"):
+        estimators.fit_backend("bogus", [[0.0], [1.0]], [0, 1])
+
+
+def test_row_time_falls_back_for_unparseable_timestamps():
+    assert estimators._row_time({"event_start_at": "garbage"}) == datetime.min.replace(
+        tzinfo=timezone.utc
+    )
+
+
+def test_blend_pairs_skips_rows_missing_on_the_right():
+    left = [(0.2, 0, {"event_uid": "e1"})]
+
+    assert estimators.blend_pairs(left, []) == []
+
+
+def test_blend_pairs_skips_rows_with_conflicting_actuals():
+    left = [(0.2, 0, {"event_uid": "e1"}), (0.6, 1, {"event_uid": "e2"})]
+    right = [(0.4, 1, {"event_uid": "e1"}), (0.8, 1, {"event_uid": "e2"})]
+
+    assert estimators.blend_pairs(left, right) == [(0.7, 1, {"event_uid": "e2"})]

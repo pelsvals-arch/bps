@@ -155,6 +155,7 @@ def simulation_markets_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]
         "set1_game_handicap": [],
         "set2_game_handicap": [],
     }
+    set_handicap_index = {"set1_game_handicap": 0, "set2_game_handicap": 1}
 
     for pair in ordered:
         distribution = pair.get("distribution") or {}
@@ -174,18 +175,14 @@ def simulation_markets_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]
         score_log_loss.append(-math.log(_clamp(score_probability)))
         actuals = _actual_totals(atom)
         for market, values in market_log_loss.items():
-            if market == "set1_game_handicap":
-                diff = _set_game_diff(atom, 0)
-                if diff is None:
-                    continue
-                mass = _distribution_set_diff_mass(distribution, 0, diff)
-            elif market == "set2_game_handicap":
-                diff = _set_game_diff(atom, 1)
-                if diff is None:
-                    continue
-                mass = _distribution_set_diff_mass(distribution, 1, diff)
-            else:
+            set_index = set_handicap_index.get(market)
+            if set_index is None:
                 mass = _distribution_value_mass(distribution, market, actuals[market])
+            else:
+                diff = _set_game_diff(atom, set_index)
+                if diff is None:
+                    continue
+                mass = _distribution_set_diff_mass(distribution, set_index, diff)
             values.append(-math.log(_clamp(mass)))
 
     def _avg(values: list[float]) -> float | None:

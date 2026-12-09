@@ -75,6 +75,28 @@ def test_build_prediction_reasons_includes_key_factors() -> None:
     assert "Контекст факторов (база — Sackmann Elo; прочие факторы — контекст)" in sackmann_text
 
 
+def test_build_prediction_reasons_ignores_non_numeric_features() -> None:
+    event = CanonicalEvent(
+        event_uid="e1",
+        sport="tennis",
+        league="ATP",
+        participant_ids=["p1", "p2"],
+        start_at="2026-12-03T12:00:00Z",
+        mapping_confidence=1.0,
+    )
+
+    reasons = Trainer._build_prediction_reasons(
+        event,
+        {"p1_elo_sackmann": "not-a-number", "p2_elo_sackmann": 1700.0},
+        p1_prob=0.5,
+        market_p1=None,
+        market_coverage=0,
+        score_distribution=None,
+    )
+
+    assert not any("Elo Sackmann" in reason for reason in reasons)
+
+
 def test_predictions_roundtrip_reasons(tmp_path) -> None:
     db = tmp_path / "t.db"
     init_db(str(db))

@@ -240,3 +240,59 @@ def test_summarize_reports_bootstrap_confidence_intervals() -> None:
     assert roi_ci[0] <= summary["roi"] <= roi_ci[1]
     assert hit_rate_ci[0] <= summary["hit_rate"] <= hit_rate_ci[1]
     assert summary["roi_ci95"] == summarize(records, bankroll=1000.0)["roi_ci95"]
+
+
+def test_paper_signal_key_is_stable_and_state_aware() -> None:
+    first = _signal()
+    same = _signal()
+    different = _signal(state={"games": [0, 0]})
+
+    assert first.key == same.key
+    assert first.key != different.key
+    assert first.key[0] == "M1"
+
+
+def test_load_signals_skips_blank_lines(tmp_path) -> None:
+    path = tmp_path / "signals.jsonl"
+    path.write_text("\n" + json.dumps(_signal().as_dict()) + "\n\n", encoding="utf-8")
+
+    assert len(load_signals(path)) == 1
+
+
+def test_final_match_from_entry_skips_bad_periods_and_derives_sets() -> None:
+    entry = _entry(
+        periods=[
+            "not a mapping",
+            {"home": "six", "away": 4},
+            {"home": 6, "away": 4},
+            {"home": 7, "away": 5},
+        ],
+        home_score="bad",
+        away_score=None,
+    )
+
+    final = final_match_from_entry(entry)
+
+    assert final == FinalMatch(2, 0, ((6, 4), (7, 5)))
+
+
+def test_settle_signal_returns_none_for_tied_set_and_void_for_unknown_market() -> None:
+    final = _final(set_scores=((6, 6),))
+
+    assert settle_signal(_signal(market="set_winner", set_index=0), final) is None
+    assert settle_signal(_signal(market="odd_market"), final) == "void"
+
+
+def test_settle_records_keeps_undecidable_signals_open() -> None:
+    record = _signal(match_id="M1", market="set_winner", set_index=0)
+
+    settled = settle_records([record], {"M1": _final(set_scores=((6, 6),))})
+
+    assert settled[0].status == "open"
+
+
+def test_bootstrap_intervals_are_none_without_settled_signals() -> None:
+    from betdash.live.paper_trade import _bootstrap_hit_rate_ci, _bootstrap_roi_ci
+
+    assert _bootstrap_roi_ci([], 1000.0) is None
+    assert _bootstrap_hit_rate_ci([]) is None

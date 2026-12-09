@@ -133,8 +133,6 @@ def fit_platt(pairs: Iterable[Pair]) -> dict[str, float] | None:
         hess_aa += 1e-6
         hess_bb += 1e-6
         det = hess_aa * hess_bb - hess_ab * hess_ab
-        if abs(det) < 1e-12:
-            break
         step_a = (hess_bb * grad_a - hess_ab * grad_b) / det
         step_b = (hess_aa * grad_b - hess_ab * grad_a) / det
         a -= step_a

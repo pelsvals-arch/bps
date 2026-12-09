@@ -61,8 +61,6 @@ class EloRating:
             safe_weight = min(2.0, max(0.75, float(weight)))
         except (TypeError, ValueError):
             safe_weight = 1.0
-        if not isfinite(safe_weight):
-            safe_weight = 1.0
         pa = self.probability(a, b)
         ra = self.get(a)
         rb = self.get(b)

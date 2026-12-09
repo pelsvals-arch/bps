@@ -66,3 +66,17 @@ def test_invalid_fractional_raises() -> None:
         fractional_to_decimal("bad")
     with pytest.raises(ValueError):
         fractional_to_decimal("1/0")
+
+
+def test_no_vig_of_empty_odds_is_empty() -> None:
+    assert no_vig([]) == []
+
+
+def test_fractional_with_non_numeric_parts_raises() -> None:
+    with pytest.raises(ValueError, match="look like"):
+        fractional_to_decimal("x/2")
+
+
+def test_expected_value_rejects_probability_outside_unit_interval() -> None:
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        expected_value(2.0, 1.5)

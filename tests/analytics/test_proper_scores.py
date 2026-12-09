@@ -23,6 +23,7 @@ def test_empty_and_invalid_inputs():
     assert brier_score([]) is None
     assert brier_score([(0.5, 2)]) is None
     assert roc_auc([(0.5, 0)]) is None
+    assert log_loss([("oops", 1), (float("nan"), 0)]) is None
 
 
 def test_roc_auc_perfect_and_reversed():
@@ -62,3 +63,9 @@ def test_calibration_slope_identity_on_two_groups():
 def test_calibration_slope_none_for_degenerate_input():
     assert calibration_slope_intercept([(0.5, 1)] * 20)["slope"] is None
     assert calibration_slope_intercept([(0.5, 1)])["slope"] is None
+
+
+def test_calibration_slope_stops_when_design_is_singular():
+    # All logits are equal, so the Hessian determinant is zero on the first pass.
+    fit = calibration_slope_intercept([(0.5, 1), (0.5, 0)] * 5)
+    assert fit == {"slope": 1.0, "intercept": 0.0}

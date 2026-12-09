@@ -388,3 +388,46 @@ def test_canon_sport_aliases() -> None:
     assert _canon_sport("Теннис") == "tennis"
     assert _canon_sport("Table Tennis") == "tabletennis"
     assert _canon_sport(None) == ""
+
+
+def test_parse_json_dedupes_repeated_selections() -> None:
+    selection = {"name": "1", "coeff": {"price": 2.0}}
+    payload = {
+        "items": [
+            {
+                "name": "Tennis",
+                "events": [
+                    {
+                        "eventId": "E1",
+                        "sportCode": "tennis",
+                        "markets": {
+                            "m1": {"model": "MTCH_R", "selections": {"s1": dict(selection)}},
+                            "m2": {"model": "MTCH_R", "selections": {"s2": dict(selection)}},
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+
+    rows = MarathonAdapter(Settings()).parse_json(payload)
+
+    assert [(r.market, r.outcome) for r in rows] == [("match_winner", "p1")]
+
+
+def test_json_objects_from_script_skips_unparseable_blobs() -> None:
+    assert _json_objects_from_script('window.__INIT_DATA__ = {"events": ') == []
+    assert _json_objects_from_script('prefix {"events": not-json}') == []
+
+
+def test_is_unrecognized_or_blocked_treats_unparseable_html_as_blocked(monkeypatch) -> None:
+    def boom(_text):
+        raise ValueError("bad html")
+
+    monkeypatch.setattr(marathon.lxml_html, "fromstring", boom)
+
+    assert _is_unrecognized_or_blocked("<html>") is True
+
+
+def test_json_outcome_prefers_longer_matching_participant() -> None:
+    assert _json_outcome("match_winner", "Alexander vs Al", ("Al", "Alexander")) == "p2"

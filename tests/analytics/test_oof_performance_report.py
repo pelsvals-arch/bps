@@ -99,3 +99,25 @@ def test_zero_market_probability_is_not_scored_as_a_real_market():
     assert report["market_log_loss"] is None
     assert report["delta_log_loss"] is None
     assert calibration_holdout_metrics(rows)["holdout_denominator"] == 0
+
+
+def test_report_skips_rows_with_non_finite_probabilities():
+    rows = [_row("e1", "2026-01-01T10:00:00+00:00", model_prob=float("inf"))]
+
+    report = oof_performance_report(rows)
+
+    assert report["denominator"] == 0
+
+
+def test_report_skips_rows_with_bad_coverage_and_clv():
+    rows = [
+        _row("e1", "2026-01-01T10:00:00+00:00", coverage="bad"),
+        _row("e2", "2026-01-02T10:00:00+00:00", coverage=1),
+        _row("e3", "2026-01-03T10:00:00+00:00", coverage=2, clv="oops"),
+    ]
+
+    report = oof_performance_report(rows)
+
+    assert report["denominator"] == 3
+    assert report["roi_denominator"] == 1
+    assert report["clv_denominator"] == 0

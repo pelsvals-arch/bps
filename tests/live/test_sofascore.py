@@ -325,3 +325,35 @@ def test_cached_live_events_uses_monotonic_clock_by_default():
 
     source = Path(sofascore.__file__).read_text(encoding="utf-8")
     assert "time.monotonic()" in source
+
+
+def test_row_parses_digit_string_timestamp():
+    event = _event(12, "A", "B")
+    event["startTimestamp"] = " 1764253200 "
+
+    row = fetch_live_events("tennis", opener=_opener({"events": [event]}))[0]
+
+    assert row["start_at"] == "2025-11-27T14:20:00+00:00"
+
+
+def test_now_value_coerces_supported_inputs(monkeypatch):
+    import betdash.live.sofascore as sofascore
+
+    monkeypatch.setattr(sofascore.time, "monotonic", lambda: 42.0)
+
+    assert sofascore._now_value(None) == 42.0
+    assert sofascore._now_value(lambda: 7) == 7.0
+    assert sofascore._now_value(lambda: 1 / 0) == 42.0
+    assert sofascore._now_value(lambda: "bad") == 42.0
+    assert sofascore._now_value(lambda: []) == 42.0
+    assert sofascore._now_value("12.5") == 12.5
+    assert sofascore._now_value("bad") == 42.0
+    assert sofascore._now_value(object()) == 42.0
+
+
+def test_provider_fetch_live_delegates_to_cached_fetch(monkeypatch):
+    import betdash.live.sofascore as sofascore
+
+    monkeypatch.setattr(sofascore, "fetch_live_events_cached", lambda sport: [{"event_id": sport}])
+
+    assert sofascore.SofaScoreLiveProvider().fetch_live("tennis") == [{"event_id": "tennis"}]

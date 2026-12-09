@@ -160,3 +160,53 @@ def test_build_features_exposes_surface_for_score_context(tmp_path, monkeypatch)
 
     assert result["surface_name"] == "hard"
     assert isinstance(result["surface"], float)
+
+
+def _simple_event() -> CanonicalEvent:
+    return CanonicalEvent(
+        event_uid="e5",
+        sport="tennis",
+        league="ATP",
+        participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
+        start_at=datetime(2026, 11, 28, 12, tzinfo=timezone.utc),
+        mapping_confidence=1.0,
+    )
+
+
+@pytest.mark.parametrize("raw_best_of", ["many", 7])
+def test_build_score_distribution_rows_normalizes_invalid_best_of(monkeypatch, raw_best_of):
+    monkeypatch.setattr(trainer, "build_features", lambda *a, **k: {"best_of": raw_best_of})
+    monkeypatch.setattr(trainer, "empirical_provider_distribution", lambda repo, p1, p2, target: {})
+    captured = {}
+
+    def fake_exact(p1_point, p2_point, best_of=3):
+        captured["best_of"] = best_of
+        return {}
+
+    monkeypatch.setattr(trainer, "exact_score_distribution", fake_exact)
+    monkeypatch.setattr(trainer, "markov_score_distribution", lambda *a, **k: {})
+
+    trainer.build_score_distribution_rows(
+        _simple_event(), FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+    )
+
+    assert captured["best_of"] == 3
+
+
+def test_build_score_distribution_rows_uses_markov_for_five_sets(monkeypatch):
+    monkeypatch.setattr(trainer, "build_features", lambda *a, **k: {"best_of": 5})
+    monkeypatch.setattr(trainer, "empirical_provider_distribution", lambda repo, p1, p2, target: {})
+    captured = {}
+
+    def fake_markov(p1_point, p2_point, best_of=3):
+        captured["best_of"] = best_of
+        return {}
+
+    monkeypatch.setattr(trainer, "markov_score_distribution", fake_markov)
+    monkeypatch.setattr(trainer, "exact_score_distribution", lambda *a, **k: {})
+
+    trainer.build_score_distribution_rows(
+        _simple_event(), FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+    )
+
+    assert captured["best_of"] == 5

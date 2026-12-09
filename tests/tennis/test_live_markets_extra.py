@@ -59,6 +59,13 @@ def test_distribution_summary_handles_empty_distribution() -> None:
     }
 
 
+def test_distribution_summary_falls_back_to_last_value_for_nan_probabilities() -> None:
+    # A NaN weight makes every cumulative comparison false, so quantiles fall
+    # back to the largest value instead of returning None or crashing.
+    summary = _distribution_summary({1: float("nan")})
+    assert summary["p10"] == summary["p50"] == summary["p90"] == 1
+
+
 def test_forecast_requires_live_periods() -> None:
     with pytest.raises(ValueError, match="no live periods"):
         forecast_from_flashscore({}, {}, 0.5)

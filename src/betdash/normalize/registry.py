@@ -247,14 +247,9 @@ def canonical_outcome(raw: RawOdd, event: CanonicalEvent) -> str:
     if outcome not in {"p1", "p2"} or len(event.participant_ids) < 2:
         return raw.outcome
     raw_index = 0 if outcome == "p1" else 1
-    if raw_index >= len(event.participant_ids):
-        return raw.outcome
     raw_id = event.participant_ids[raw_index]
     ordered = sorted(event.participant_ids)
-    try:
-        index = ordered.index(raw_id)
-    except ValueError:
-        return raw.outcome
+    index = ordered.index(raw_id)
     return "p1" if index == 0 else "p2"
 
 

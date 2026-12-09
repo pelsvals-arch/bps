@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import statistics
 from datetime import timedelta
 from typing import Iterable
@@ -13,13 +14,15 @@ def margin(odds: Iterable[float]) -> float:
 
 
 def fair_odds(odds: Iterable[float]) -> list[float]:
-    vals = [float(o) for o in odds if o is not None and float(o) > 1.0]
+    vals = [
+        float(o)
+        for o in odds
+        if o is not None and float(o) > 1.0 and math.isfinite(float(o))
+    ]
     if not vals:
         return []
     inv = [1.0 / o for o in vals]
     total = sum(inv)
-    if total <= 0:
-        return vals
     probs = [i / total for i in inv]
     return [1.0 / p for p in probs]
 

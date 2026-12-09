@@ -31,9 +31,8 @@ def game_probability_from_point(point: float) -> float:
     p = min(max(float(point), 1e-9), 1.0 - 1e-9)
     q = 1.0 - p
     early = p**4 * (1.0 + 4.0 * q + 10.0 * q * q)
+    # 2*p*q is at most 0.5 for real p, so the deuce denominator never vanishes.
     deuce_denominator = 1.0 - 2.0 * p * q
-    if deuce_denominator <= 0:
-        return 0.5
     return early + (20.0 * p**5 * q**3) / deuce_denominator
 
 

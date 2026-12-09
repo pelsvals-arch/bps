@@ -92,6 +92,20 @@ def test_arbitrage_ignores_stale_quotes_and_no_arb_when_sum_above_one() -> None:
     assert len(arbitrage(quotes, live_only=False)) == 1
 
 
+def test_arbitrage_skips_markets_with_a_single_side() -> None:
+    # Both quoted outcomes collapse onto the same side, so the market is not two-way.
+    quotes = [_quote("A", "match_winner", 2.1, 2.1, side1="home", side2="home")]
+    assert arbitrage(quotes) == []
+
+
+def test_middle_windows_skip_stale_and_non_over_under_quotes() -> None:
+    quotes = [
+        _quote("A", "match_total", 1.9, 2.0, line=20.5, side1="over", side2="under", live=False),
+        _quote("B", "match_total", 2.0, 1.9, line=22.5, side1="yes", side2="no"),
+    ]
+    assert detect_middle_windows(quotes) == []
+
+
 def test_detect_middle_windows_for_totals() -> None:
     quotes = [
         _quote(

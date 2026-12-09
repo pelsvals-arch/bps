@@ -106,3 +106,80 @@ def test_score_market_rows_show_canonical_names_for_market_aliases():
         ("total_points", "total_games"),
         ("spread", "game_handicap"),
     }
+
+
+def test_score_market_rows_skips_other_providers():
+    rows = score_market_rows(
+        [dict(DIST, provider="empirical")], [_snapshot("book-a", "p1", 2.1)], "blend"
+    )
+
+    assert rows == []
+
+
+def test_score_market_rows_without_usable_snapshots_is_empty():
+    assert score_market_rows([DIST], [], "blend") == []
+
+
+def test_score_market_rows_skips_snapshots_stale_relative_to_event():
+    old = datetime(2026, 11, 27, 10, tzinfo=timezone.utc)
+
+    def snap(market, observed_at):
+        return Snapshot(
+            event_uid="e1",
+            bookmaker="book-a",
+            market=market,
+            outcome="p1",
+            odds_decimal=2.0,
+            observed_at=observed_at,
+            source_event_id="s",
+            adapter_version="test",
+        )
+
+    rows = score_market_rows([DIST], [snap("match_winner", NOW), snap("total_games", old)], "blend")
+
+    assert [row["market"] for row in rows] == ["match_winner"]
+
+
+def test_score_market_rows_skips_events_without_distribution():
+    other_event = Snapshot(
+        event_uid="e2",
+        bookmaker="book-a",
+        market="match_winner",
+        outcome="p1",
+        odds_decimal=2.0,
+        observed_at=NOW,
+        source_event_id="s",
+        adapter_version="test",
+    )
+
+    rows = score_market_rows([DIST], [_snapshot("book-a", "p1", 2.1), other_event], "blend")
+
+    assert {row["event_uid"] for row in rows} == {"e1"}
+    assert (
+        score_market_rows([dict(DIST, distribution={})], [_snapshot("book-a", "p1", 2.1)], "blend")
+        == []
+    )
+
+
+def test_score_market_rows_skips_unsupported_market_and_outcome():
+    def snap(market, outcome):
+        return Snapshot(
+            event_uid="e1",
+            bookmaker="book-a",
+            market=market,
+            outcome=outcome,
+            odds_decimal=2.0,
+            observed_at=NOW,
+            source_event_id="s",
+            adapter_version="test",
+        )
+
+    assert score_market_rows([DIST], [snap("bogus", "p1")], "blend") == []
+    assert score_market_rows([DIST], [snap("match_winner", "p3")], "blend") == []
+
+
+def test_distribution_time_key_orders_datetimes_before_text():
+    from betdash.app.dashboard_helpers import _distribution_time_key
+
+    assert _distribution_time_key({"observed_at": NOW}) == (1, NOW.timestamp())
+    assert _distribution_time_key({"observed_at": None}) == (0, "")

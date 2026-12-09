@@ -218,6 +218,15 @@ def test_sackmann_history_skips_old_and_surface_less_rows(tmp_path):
     assert feats["p1_surface_win_rate"] == 0.5
 
 
+def test_sackmann_history_normalizes_unusual_best_of(tmp_path):
+    repo = Repository(str(tmp_path / "sack_best_of.db"))
+    _insert_sackmann(repo, [{"best_of": 7}])
+
+    feats = features_module.build_features(_event(), repo)
+
+    assert feats["best_of"] == 3
+
+
 def test_sackmann_canonical_name_strips_prefix_before_resolving(monkeypatch):
     resolver = _RecordingResolver()
     monkeypatch.setattr(features_module, "_SACKMANN_RESOLVER", resolver)

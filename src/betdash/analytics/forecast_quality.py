@@ -37,8 +37,6 @@ def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
         odds_p2 = float(raw_odds["p2"])
         inverse = {"p1": 1.0 / odds_p1, "p2": 1.0 / odds_p2}
         total = inverse["p1"] + inverse["p2"]
-        if total <= 0.0:
-            continue
         for side in ("p1", "p2"):
             row = outcomes[side]
             try:

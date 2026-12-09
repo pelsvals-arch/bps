@@ -80,8 +80,6 @@ def walk_forward_windows(
     ordered = list(rows)
     for i in range(1, len(ordered), window):
         test_rows = ordered[i : i + window]
-        if not test_rows:
-            break
         try:
             cutoff = row_time(test_rows[0]) - embargo
         except OverflowError:

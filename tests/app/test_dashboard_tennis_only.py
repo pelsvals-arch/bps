@@ -22,6 +22,10 @@ def test_tennis_filter_accepts_event_objects():
     assert [e.event_uid for e in tennis_only(events)] == ["t1"]
 
 
+def test_tennis_filter_handles_missing_rows():
+    assert tennis_only(None) == []
+
+
 def test_dashboard_has_no_sport_selector():
     source = Path(__file__).resolve().parents[2] / "src" / "betdash" / "app" / "dashboard.py"
     text = source.read_text(encoding="utf-8")

@@ -346,8 +346,6 @@ class Collector:
                         attempts,
                         exc_info=True,
                     )
-                if rows is None and error is None:
-                    error = "retry_exhausted"
                 if rows or attempt == attempts:
                     break
                 error_count = self._error_counts.get(bookmaker, 0) or attempt

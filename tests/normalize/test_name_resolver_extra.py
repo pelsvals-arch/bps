@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from betdash.normalize.name_resolver import (
     SackmannNameResolver,
     _clean_name,
@@ -125,6 +127,30 @@ def test_from_db_reads_sackmann_names(tmp_path: Path) -> None:
 
     assert set(resolver.names) == {"Novak Djokovic", "X Y", "Rafael Nadal"}
     assert resolver.resolve("Novak Djokovic") is not None
+
+
+def test_resolve_returns_none_when_name_has_no_usable_tokens() -> None:
+    # "ъ" survives normalize_name but transliterates to nothing.
+    assert SackmannNameResolver(["Ivanov Ivan"]).resolve("ъ") is None
+
+
+def test_resolve_scans_key_prefixes_for_small_candidate_sets() -> None:
+    # "swer" has no direct key hit, but the prefix scan finds the "swerew"
+    # transliteration key of "zverev".
+    assert SackmannNameResolver(["Alexander Zverev"]).resolve("Swer") is None
+
+
+def test_resolve_three_token_query_gets_ninety_percent_floor() -> None:
+    resolved = SackmannNameResolver(["Ivanov Ivan Yakovlevich"]).resolve("Ivanov Ivan Yakov")
+    assert resolved is not None
+    assert resolved.score >= 0.9
+
+
+def test_resolve_leading_token_equal_to_candidate_last_token_gets_bonus() -> None:
+    resolver = SackmannNameResolver(["Xq Bq"])
+    resolved = resolver.resolve("Bq Z", min_score=0.5)
+    assert resolved is not None
+    assert resolved.score == pytest.approx(2 / 3 + 0.04)
 
 
 def test_resolve_event_ids_returns_none_for_unresolvable_half_mapped_or_undated_events() -> None:

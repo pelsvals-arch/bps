@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from betdash.analytics.settled_metrics import settled_prediction_report
+from betdash.analytics.settled_metrics import _parse_dt, settled_prediction_report
+from betdash.backtest.metrics import MIN_EDGE_SAMPLES
 from betdash.db.repository import Repository
 
 NOW = datetime(2026, 11, 28, 12, tzinfo=timezone.utc).isoformat()
@@ -293,3 +294,60 @@ def test_recency_prefers_observed_at_over_settled_at(tmp_path):
     assert report["settled_count"] == 1
     assert report["roi"] == pytest.approx(2.0)
     assert report["clv"] == pytest.approx(0.2)
+
+
+def test_parse_dt_handles_none_datetime_and_garbage():
+    aware = datetime(2026, 1, 2, tzinfo=timezone.utc)
+
+    assert _parse_dt(None) is None
+    assert _parse_dt(aware) == aware
+    assert _parse_dt(datetime(2026, 1, 2)) == aware
+    assert _parse_dt("garbage") is None
+
+
+def test_rows_without_event_start_are_skipped(tmp_path):
+    repo = _seed(tmp_path / "no-start.db", [(2.0, 0.5, 1, 0.1)])
+    with repo._connect() as conn:
+        conn.execute("UPDATE predictions SET event_start_at=NULL")
+        conn.execute("DELETE FROM canonical_events")
+
+    report = settled_prediction_report(repo)
+
+    assert report["settled_count"] == 0
+    assert report["coverage_settled"] == 0.0
+
+
+def test_infinite_clv_is_ignored(tmp_path):
+    repo = _seed(tmp_path / "clv.db", [(2.0, 0.5, 1, float("inf"))])
+
+    report = settled_prediction_report(repo)
+
+    assert report["clv_sample_count"] == 0
+
+
+def test_edge_report_is_allowed_with_enough_priced_rows(tmp_path):
+    db_path = tmp_path / "enough.db"
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
+        ("e1", "tennis", "ATP", '["name:A","name:B"]', NOW, 1.0),
+    )
+    for index in range(MIN_EDGE_SAMPLES):
+        prediction_id = f"p{index}"
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,event_start_at) VALUES(?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", f"m{index}", "p1", 0.5, 2.0, NOW, NOW),
+        )
+        conn.execute(
+            "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,actual,brier,log_loss,clv,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (prediction_id, "e1", f"m{index}", "p1", 0.5, 2.0, 1, 0.0, 0.0, None, NOW),
+        )
+    conn.commit()
+    conn.close()
+
+    report = settled_prediction_report(repo)
+
+    assert report["priced_count"] == MIN_EDGE_SAMPLES
+    assert report["edge_report_allowed"] is True
+    assert "edge_warning" not in report

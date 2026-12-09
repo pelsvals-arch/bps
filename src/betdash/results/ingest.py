@@ -135,8 +135,6 @@ def _xlsx_rows(path: str | Path) -> list[dict[str, str]]:
                 t = c.attrib.get("t")
                 v = c.find("m:v", _XL_NS)
                 is_elem = c.find("m:is", _XL_NS)
-                if v is None and is_elem is None:
-                    continue
                 if v is not None:
                     val = v.text or ""
                 elif is_elem is not None:

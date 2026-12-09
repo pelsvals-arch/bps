@@ -216,15 +216,7 @@ class MarathonAdapter:
                             p1_lines = [
                                 ln for outcome, ln, _ in grp if outcome == "p1" and ln is not None
                             ]
-                            p2_lines = [
-                                ln for outcome, ln, _ in grp if outcome == "p2" and ln is not None
-                            ]
-                            if handicap and p1_lines:
-                                stored_line = p1_lines[0]
-                            elif handicap and p2_lines:
-                                stored_line = -p2_lines[0]
-                            else:
-                                stored_line = line
+                            stored_line = p1_lines[0] if handicap and p1_lines else line
                             for outcome, _, odds in grp:
                                 if outcome in need:
                                     sel_rows.append((outcome, stored_line, odds))
@@ -614,10 +606,7 @@ def _selection_line(market: str, name: object) -> float | None:
         m = re.search(r"([+-]?\d+(?:[.,]\d+)?)", text)
     if not m:
         return None
-    try:
-        return float(m.group(1).replace(",", "."))
-    except ValueError:
-        return None
+    return float(m.group(1).replace(",", "."))
 
 
 def _json_outcome(market: str, name: object, participants: tuple[str, ...] = ()) -> str | None:

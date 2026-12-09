@@ -19,6 +19,10 @@ def test_snapshot_state_badges_shows_model_version():
     assert badges == ["устарело", "версия v3", "правок: 2", "модель m4"]
 
 
+def test_snapshot_state_badges_marks_fresh_data_current():
+    assert snapshot_state_badges(0, "v1") == ["актуально", "версия v1"]
+
+
 def test_adapter_status_includes_corrections_and_model_version():
     health = AdapterHealth(
         bookmaker="B",

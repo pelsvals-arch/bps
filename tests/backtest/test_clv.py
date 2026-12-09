@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from betdash.backtest.clv import backfill_clv, clv_report, compute_clv
+from betdash.backtest.clv import _pct, backfill_clv, clv_report, compute_clv
 from betdash.db.repository import Repository
 
 
@@ -73,10 +73,27 @@ def test_clv_report_buckets_by_decision_odds(tmp_path):
     with repo.connection() as conn:
         _insert_prediction(conn, "p-fav", now, 0.1, odds=1.4)
         _insert_prediction(conn, "p-dog", now, -0.1, odds=4.0)
+        _insert_prediction(conn, "p-longshot", now, -0.2, odds=5.5)
 
     report = clv_report(repo, min_samples=1)
 
-    assert set(report["by_odds_bucket"]) == {"1.01-1.50", "3.00-5.00"}
+    assert set(report["by_odds_bucket"]) == {"1.01-1.50", "3.00-5.00", "5.00+"}
+
+
+def test_clv_report_of_empty_repository_returns_empty_aggregates(tmp_path):
+    repo = Repository(str(tmp_path / "empty.sqlite"))
+
+    report = clv_report(repo, min_samples=1)
+
+    assert report["overall"]["n"] == 0
+    assert report["overall"]["mean"] is None
+    assert report["by_market"] == {}
+    assert report["by_odds_bucket"] == {}
+
+
+def test_pct_of_empty_values_is_none():
+    assert _pct([], 0.5) is None
+    assert _pct([1.0, 3.0, 5.0], 0.5) == 3.0
 
 
 def test_backfill_clv_is_idempotent(tmp_path):

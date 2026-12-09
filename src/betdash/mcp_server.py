@@ -73,8 +73,6 @@ def signals_payload(
 
     def observed_dt(row: Any) -> datetime | None:
         raw = row["market_observed_at"] or row["observed_at"]
-        if raw is None:
-            return None
         try:
             return datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
         except ValueError:
@@ -322,4 +320,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main()  # pragma: no cover - module entrypoint

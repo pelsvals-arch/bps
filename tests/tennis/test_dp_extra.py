@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from betdash.tennis.dp import _set_distribution
+from betdash.tennis.dp import _set_distribution, exact_score_distribution
 
 
 def test_set_distribution_without_tiebreak_uses_advantage_sets() -> None:
@@ -12,3 +12,8 @@ def test_set_distribution_without_tiebreak_uses_advantage_sets() -> None:
     for a, b in dist:
         assert max(a, b) >= 6
         assert abs(a - b) >= 2
+
+
+def test_exact_score_distribution_with_nan_point_probability_is_empty() -> None:
+    # A NaN point probability poisons every atom weight; the guard returns no scores.
+    assert exact_score_distribution(float("nan"), 0.5) == {}

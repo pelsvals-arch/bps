@@ -134,3 +134,52 @@ def test_value_signals_sorted_by_edge() -> None:
     signals = value_signals(quotes, {"match_winner": {"p1": 0.55, "p2": 0.45}}, min_edge=0.0)
     assert [s.bookmaker for s in signals] == ["B", "A"]
     assert signals[0].edge >= signals[1].edge
+
+
+def test_value_signal_as_dict_rounds_floats() -> None:
+    quote = OddsQuote("Book", "match_winner", "FULL_TIME", None, 2.2, 1.75, True)
+    signal = value_signals([quote], {"match_winner": {"p1": 0.6, "p2": 0.4}})[0]
+
+    assert signal.as_dict() == {
+        "bookmaker": "Book",
+        "market": "match_winner",
+        "scope": "FULL_TIME",
+        "line": None,
+        "side": "home",
+        "odds": 2.2,
+        "model_probability": 0.6,
+        "market_probability": round(signal.market_probability, 4),
+        "edge": round(signal.edge, 4),
+        "kelly_fraction": round(signal.kelly_fraction, 4),
+    }
+
+
+def test_normalize_skips_non_mapping_market_entries() -> None:
+    assert normalize_odds({"markets": [42, None]}) == []
+
+
+def test_normalize_skips_unparseable_handicap_and_missing_values() -> None:
+    payload = _payload(
+        _market("HOME_AWAY", "FULL_TIME", [dict(_selection("home", 1.8), handicap="x")]),
+        _market("HOME_AWAY", "FULL_TIME", [dict(_selection("home", 1.8), handicap=[1])]),
+        _market(
+            "HOME_AWAY",
+            "FULL_TIME",
+            [dict(_selection("home", 1.8), value=None), _selection("away", 2.1)],
+        ),
+        _market(
+            "HOME_AWAY",
+            "FULL_TIME",
+            [dict(_selection("home", 1.8), value="oops"), _selection("away", 2.1)],
+        ),
+    )
+
+    assert normalize_odds(payload) == []
+
+
+def test_value_signals_skips_side_without_model_probability() -> None:
+    quote = OddsQuote("Book", "match_winner", "FULL_TIME", None, 2.2, 1.75, True)
+
+    signals = value_signals([quote], {"match_winner": {"p1": 0.6}})
+
+    assert [s.side for s in signals] == ["home"]

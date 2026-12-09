@@ -342,13 +342,12 @@ def _tennis_sackmann_features(
     )
     evt_best_of = int(best_of or 0)
     if evt_best_of not in (3, 5):
+        # last_best_of is only recorded for 3- or 5-set matches, defaulting to 3.
         evt_best_of = int(
             (stats.get(p1) or {}).get("last_best_of")
             or (stats.get(p2) or {}).get("last_best_of")
             or 3
         )
-    if evt_best_of not in (3, 5):
-        evt_best_of = 3
 
     surface_index: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
     for row in rows:
@@ -561,22 +560,19 @@ def build_features(
 
     results = cached_results if cached_results is not None else repo.results()
     event_day = start_at.date()
-    history: list[dict[str, Any]] = []
+    history: list[tuple[dict[str, Any], datetime]] = []
     for row in results:
         row_dt = _parse_result_date(row.get("event_date"))
         if row_dt is None or row_dt.date() >= event_day:
             continue
-        history.append(row)
+        history.append((row, row_dt))
 
     # One chronological (date, won) list per player, built from the already
     # as-of filtered history. Callers may pass cached_results, so this is the
     # same source that the previous per-feature scans used, just parsed once.
     player_history: dict[str, list[tuple[datetime, bool]]] = {}
     last_played: dict[str, datetime] = {}
-    for row in history:
-        row_dt = _parse_result_date(row.get("event_date"))
-        if row_dt is None:
-            continue
+    for row, row_dt in history:
         pa = _norm_pid(str(row.get("participant_a") or ""))
         pb = _norm_pid(str(row.get("participant_b") or ""))
         # Rest days only need the date, even when the score is unparseable.
@@ -638,7 +634,7 @@ def build_features(
 
     h2h_p1_wins = 0
     h2h_total = 0
-    for row in history:
+    for row, _row_dt in history:
         pa = _norm_pid(str(row.get("participant_a") or ""))
         pb = _norm_pid(str(row.get("participant_b") or ""))
         if {pa, pb} != {p1, p2}:

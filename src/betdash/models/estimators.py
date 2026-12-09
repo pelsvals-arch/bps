@@ -56,7 +56,18 @@ def fit_backend(
     if not targets or len(set(targets)) < 2:
         return _constant_model(targets or [0])
     if name == "logreg":
-        return LogisticRegression(max_iter=500).fit(X, targets)
+        # Logistic regression on raw numeric features often fails to converge
+        # within the iteration budget (sklearn logs ConvergenceWarning). Scale
+        # first so lbfgs converges quickly and reliably.
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+
+        return Pipeline(
+            [
+                ("scale", StandardScaler()),
+                ("model", LogisticRegression(max_iter=1000)),
+            ]
+        ).fit(X, targets)
     if name == "hist_gb":
         from sklearn.ensemble import HistGradientBoostingClassifier
 

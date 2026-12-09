@@ -86,6 +86,30 @@ def test_benchmark_backends_parses_and_guards_metrics(monkeypatch) -> None:
     assert json.loads(result.output)["backend_comparison"] == {}
 
 
+def test_benchmark_backends_ignores_non_mapping_metrics(monkeypatch) -> None:
+    runs = [{"run_id": "r1", "created_at": "t1", "metrics": ["not", "a", "dict"]}]
+    monkeypatch.setattr(cli, "Repository", _repo_factory(_FakeRepo(runs=runs)))
+
+    result = _invoke(["benchmark-backends"])
+
+    assert json.loads(result.output)["backend_comparison"] == {}
+
+
+def test_worker_install_and_remove_commands_exit_on_failure(monkeypatch) -> None:
+    monkeypatch.setattr(cli, "install_worker", lambda: {"ok": False})
+    monkeypatch.setattr(cli, "remove_worker", lambda: {"ok": False})
+
+    assert _invoke(["install-worker"]).exit_code == 1
+    assert _invoke(["remove-worker"]).exit_code == 1
+
+
+def test_flashscore_client_factory_builds_client(monkeypatch) -> None:
+    sentinel = object()
+    monkeypatch.setattr(cli, "FlashscoreClient", lambda: sentinel)
+
+    assert cli._flashscore_client() is sentinel
+
+
 def test_doctor_warns_on_degraded_and_stale_state(monkeypatch) -> None:
     status = {
         "warnings": "not-a-list",
@@ -685,10 +709,12 @@ def test_main_without_arguments_prints_help(capsys) -> None:
 
 
 def test_module_entrypoint_raises_system_exit(monkeypatch) -> None:
-    import runpy
+    import importlib.util
     import sys
 
     monkeypatch.setattr(sys, "argv", ["betdash"])
+    spec = importlib.util.spec_from_file_location("__main__", cli.__file__)
+    assert spec is not None and spec.loader is not None
     with pytest.raises(SystemExit) as exc:
-        runpy.run_module("betdash.app.cli", run_name="__main__")
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
     assert exc.value.code == 0

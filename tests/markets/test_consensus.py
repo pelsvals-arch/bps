@@ -171,3 +171,30 @@ def test_clv_excluded_without_closing_snapshot():
 
     assert clv_included(True) is True
     assert clv_included(False) is False
+
+
+def test_consensus_skips_books_whose_de_vig_fails(monkeypatch):
+    from betdash.markets import consensus as consensus_module
+
+    def boom(odds):
+        raise ValueError("invalid odds total")
+
+    monkeypatch.setattr(consensus_module, "implied_probs", boom)
+    snaps = [make_snapshot("a", "p1", 2.0), make_snapshot("a", "p2", 2.0)]
+
+    prob, coverage = consensus_prob(snaps, "p1")
+
+    assert prob == 0.0
+    assert coverage == 0
+
+
+def test_consensus_skips_out_of_range_outcome_probability(monkeypatch):
+    from betdash.markets import consensus as consensus_module
+
+    monkeypatch.setattr(consensus_module, "implied_probs", lambda odds: [-0.1, 1.1])
+    snaps = [make_snapshot("a", "p1", 2.0), make_snapshot("a", "p2", 2.0)]
+
+    prob, coverage = consensus_prob(snaps, "p1")
+
+    assert prob == 0.0
+    assert coverage == 0

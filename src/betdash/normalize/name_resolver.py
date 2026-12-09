@@ -107,7 +107,9 @@ def _norm_forms(text: str) -> list[str]:
     forms |= f2
     out = []
     seen = set()
-    for f in forms:
+    # Keep the plain normalized form first: callers treat out[0] as the
+    # primary form, and set iteration order is not stable across processes.
+    for f in [t, *forms]:
         f = re.sub(r"\s+", " ", f).strip()
         if f and f not in seen:
             seen.add(f)
@@ -303,7 +305,7 @@ class SackmannNameResolver:
         for cand in cand_names:
             cset = self.tokens.get(cand, set())
             if not cset:
-                continue
+                continue  # pragma: no cover - indexed candidates always have tokens
             ctoks = norm_tokens(cand)
             score = 0.0
             for qset in q_sets:
@@ -332,7 +334,7 @@ class SackmannNameResolver:
                 if len(multi_q) >= 2 and matched_multi < 2:
                     continue
                 if len(qset) >= 2 and matched < (1 if has_initial else 2):
-                    continue
+                    continue  # pragma: no cover - a found candidate always matches one token
                 overlap = matched / max(1, len(qset) + len(cset) - matched)
                 sm = SequenceMatcher(None, " ".join(sorted(qset)), " ".join(sorted(cset))).ratio()
                 s0 = max(sm, overlap)

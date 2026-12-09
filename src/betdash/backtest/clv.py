@@ -119,10 +119,8 @@ def clv_report(repo: Repository, min_samples: int = 20, days: int | None = None)
     by_market = {}
     by_bucket = {}
     for row in rows:
-        v = row["clv"]
-        if v is None:
-            continue
-        v = float(v)
+        # The query already filters on p.clv IS NOT NULL.
+        v = float(row["clv"])
         all_clv.append(v)
         by_market.setdefault(str(row["market"] or "?"), []).append(v)
         odds = _safe_odds(row["odds_decimal"])

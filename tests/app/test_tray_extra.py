@@ -266,6 +266,20 @@ def test_build_icon_falls_back_when_asset_is_broken(monkeypatch: pytest.MonkeyPa
     assert isinstance(image, _FakeImage)
 
 
+def test_build_icon_reads_running_state_when_not_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_pil(monkeypatch)
+    controller = TrayController()
+    monkeypatch.setattr(Path, "exists", lambda self: False)
+    monkeypatch.setattr(controller, "dashboard_running", lambda: True)
+    _FakeDraw.calls.clear()
+
+    image = controller._build_icon_image()
+
+    assert isinstance(image, _FakeImage)
+    kinds = [call[0] for call in _FakeDraw.calls]
+    assert kinds == ["rectangle", "text", "rectangle"]
+
+
 def test_refresh_icon_swallows_build_errors() -> None:
     class _Icon:
         icon = None

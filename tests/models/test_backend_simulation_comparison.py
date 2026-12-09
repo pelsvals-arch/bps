@@ -145,6 +145,35 @@ def test_trainer_backend_comparison_includes_simulation(monkeypatch, tmp_path):
     assert cfg.get("seed") == 7
 
 
+def test_trainer_records_empty_simulation_state_when_comparison_fails(monkeypatch, tmp_path):
+    from betdash.config import Settings
+    from betdash.db.repository import Repository
+    from betdash.models.trainer import Trainer
+
+    trainer = Trainer(Repository(str(tmp_path / "sim.sqlite")), Settings(model_backend="auto"))
+    rows = [
+        {
+            "event_uid": "e1",
+            "event_start_at": "2026-01-01T10:00:00+00:00",
+            "actual": 1,
+            "features": {"f": 1.0},
+        }
+    ]
+    monkeypatch.setattr("betdash.models.trainer.collect_backend_oof", lambda *a, **k: {})
+    monkeypatch.setattr(
+        "betdash.models.trainer.compare_backends_by_simulation",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("simulation broke")),
+    )
+    monkeypatch.setattr(
+        "betdash.models.trainer.fit_backend",
+        lambda name, X, y, **kwargs: {"type": name, "model": object()},
+    )
+
+    assert trainer._fit_model(rows) is not None
+    assert trainer._state["backend_simulation_summary"] == {}
+    assert trainer._state["backend_simulation_config"] == {}
+
+
 def test_bo5_uses_markov_not_exact_dp():
     oof = {
         "logreg": [

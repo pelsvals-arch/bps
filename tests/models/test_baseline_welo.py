@@ -13,5 +13,11 @@ def test_welo_missing_score_uses_neutral_weight():
     assert _welo_weight(score_margin(None)) == 1.0
 
 
+def test_welo_weight_falls_back_for_missing_or_invalid_margins():
+    assert _welo_weight(None) == 1.0
+    assert _welo_weight("nope") == 1.0
+    assert _welo_weight(float("inf")) == 1.0
+
+
 def test_score_margin_ignores_tiebreak_points():
     assert score_margin("6-7(4-6) 7-5") == 3.0

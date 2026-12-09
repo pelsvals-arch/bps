@@ -226,3 +226,82 @@ def test_main_runs_with_explicit_paths(tmp_path, capsys):
     assert rc == 0
     assert report["canonical_events"]["basketball"] == 1
     assert set(json.loads(checkpoint.read_text(encoding="utf-8"))["elo"]) == {"tennis"}
+
+
+def test_archive_and_purge_backs_up_existing_archive(tmp_path):
+    db = tmp_path / "work.sqlite"
+    archive = tmp_path / "archive.sqlite"
+    conn = _db(db)
+    conn.close()
+    archive.write_text("stale", encoding="utf-8")
+
+    archive_and_purge_non_tennis(Repository(str(db)), archive)
+
+    backups = list(tmp_path.glob("archive.*.sqlite"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "stale"
+
+
+def test_migrate_checkpoint_ignores_non_mapping_sections(tmp_path):
+    from betdash.db.tennis_migration import migrate_checkpoint
+
+    path = tmp_path / "trainer_checkpoint.json"
+    path.write_text(json.dumps({"elo": "not a map", "glicko": {"tennis": {}}}), encoding="utf-8")
+
+    assert migrate_checkpoint(path) == {"glicko": 0}
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["elo"] == "not a map"
+
+
+def test_main_rejects_non_object_checkpoint(tmp_path):
+    from betdash.db.tennis_migration import main
+
+    db = tmp_path / "db.sqlite"
+    conn = _db(db)
+    conn.close()
+    checkpoint = tmp_path / "trainer_checkpoint.json"
+    checkpoint.write_text("[]", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="JSON object"):
+        main(
+            [
+                "--db",
+                str(db),
+                "--archive",
+                str(tmp_path / "archive.sqlite"),
+                "--checkpoint",
+                str(checkpoint),
+            ]
+        )
+
+
+def test_module_entrypoint_exits_with_main_status(tmp_path, monkeypatch, capsys):
+    import runpy
+    import sys
+
+    import betdash.db.tennis_migration as migration
+
+    db = tmp_path / "db.sqlite"
+    conn = _db(db)
+    conn.close()
+    checkpoint = tmp_path / "trainer_checkpoint.json"
+    checkpoint.write_text(json.dumps({"elo": {}}), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tennis_migration",
+            "--db",
+            str(db),
+            "--archive",
+            str(tmp_path / "archive.sqlite"),
+            "--checkpoint",
+            str(checkpoint),
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_path(str(migration.__file__), run_name="__main__")
+
+    assert exc.value.code == 0
+    assert json.loads(capsys.readouterr().out)["checkpoint"] == {"elo": 0}

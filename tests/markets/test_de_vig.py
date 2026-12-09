@@ -20,7 +20,11 @@ def test_implied_probs_rejects_non_positive():
 
 
 def test_implied_probs_rejects_invalid_total():
-    # extremely large odds produce tiny inverses but still valid; simulate total<=0 impossible via normal inputs
-    # use negative check covered above; this ensures normal path
+    # Infinite odds pass the positivity check but make every inverse zero.
+    with pytest.raises(ValueError, match="invalid odds total"):
+        implied_probs([float("inf")])
+
+
+def test_implied_probs_normalizes_typical_book():
     probs = implied_probs([1.5, 3.0])
     assert sum(probs) == pytest.approx(1.0)

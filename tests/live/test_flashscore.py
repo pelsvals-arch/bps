@@ -259,3 +259,73 @@ def test_flashscore_cli_requires_a_selector(monkeypatch):
 
     assert result.exit_code == 2
     assert "pass one of" in json.loads(result.output)["error"]
+
+
+def test_dedupe_sections_returns_payload_unchanged():
+    from betdash.live.flashscore import _dedupe_sections
+
+    non_list = {"sections": "not-a-list"}
+    assert _dedupe_sections(non_list) is non_list
+
+    unique = {"sections": [{"a": 1}, {"b": 2}]}
+    assert _dedupe_sections(unique) is unique
+
+
+def test_request_creates_and_closes_owned_client(monkeypatch):
+    import betdash.live.flashscore as flashscore
+
+    closed = []
+
+    class FakeClient:
+        def __init__(self, timeout=None):
+            self.timeout = timeout
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(flashscore.httpx, "Client", FakeClient)
+    client = FlashscoreClient("http://sidecar.test")
+    monkeypatch.setattr(
+        client,
+        "_fetch",
+        lambda _client, url, path, params: (200, b'{"ok": true}', "application/json"),
+    )
+
+    assert client._request("/sports") == {"ok": True}
+    assert closed == [True]
+
+
+def test_non_object_json_maps_to_flashscore_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[1, 2])
+
+    with pytest.raises(FlashscoreError) as info:
+        _client(handler).sports()
+
+    assert "unexpected JSON list" in str(info.value)
+
+
+def test_endpoint_methods_delegate_to_request(monkeypatch):
+    client = _client(lambda request: httpx.Response(200, json={}))
+    calls = []
+    monkeypatch.setattr(
+        client, "_request", lambda path, params=None: calls.append((path, params)) or {}
+    )
+
+    assert client.live_updates() == {}
+    assert client.match_point_by_point("m") == {}
+    assert client.match_odds("m") == {}
+    assert client.match_summary("m") == {}
+    assert client.player_statistics("m") == {}
+    assert client.search("q") == {}
+    assert client.rankings() == {}
+
+    assert calls == [
+        ("/matches/live-updates", {"sport": "tennis"}),
+        ("/matches/point-by-point", {"match": "m"}),
+        ("/matches/odds", {"match": "m"}),
+        ("/matches/summary", {"match": "m"}),
+        ("/matches/player-statistics", {"match": "m"}),
+        ("/search", {"query": "q"}),
+        ("/rankings", {"sport": "tennis"}),
+    ]

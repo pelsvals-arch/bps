@@ -5,7 +5,7 @@ import pytest
 from typer.testing import CliRunner
 
 from betdash.app.__main__ import app as app_module_app
-from betdash.bets.signals import list_signals
+from betdash.bets.signals import _observed_datetime, list_signals
 from betdash.cli import app as console_app
 from betdash.db.repository import Repository
 
@@ -130,3 +130,51 @@ def test_signals_use_raw_model_probability(tmp_path):
     assert signals[0]["edge_pct"] == pytest.approx(6.0)
     assert signals[0]["edge_status"] == "ok"
     assert signals[0]["market_prob"] == pytest.approx(0.56)
+
+
+def test_observed_datetime_handles_missing_and_bad_timestamps():
+    assert _observed_datetime({"market_observed_at": None, "observed_at": None}) is None
+    assert _observed_datetime({"market_observed_at": None, "observed_at": "garbage"}) is None
+    assert _observed_datetime(
+        {"market_observed_at": "2026-01-01T00:00:00Z", "observed_at": None}
+    ) == datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def test_list_signals_skips_prices_at_or_below_one(tmp_path):
+    repo = _repo(tmp_path)
+    with repo.connection() as conn:
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                "short-odds",
+                "e9",
+                "match_winner",
+                "p1",
+                0.9,
+                1.0,
+                "2026-01-05T00:00:00+00:00",
+                "2026-01-05T00:00:00+00:00",
+            ),
+        )
+
+    signals = list_signals(repo)
+
+    assert all(signal["prediction_id"] != "short-odds" for signal in signals)
+
+
+def test_list_signals_respects_limit(tmp_path):
+    signals = list_signals(_repo(tmp_path), limit=1)
+
+    assert [s["prediction_id"] for s in signals] == ["new-observed"]
+
+
+def test_list_signals_skips_stale_market_edges(tmp_path):
+    repo = _repo_with_provenance(tmp_path)
+    with repo.connection() as conn:
+        conn.execute(
+            "UPDATE predictions SET market_observed_at='2026-01-01T00:00:00+00:00' "
+            "WHERE prediction_id='edge-1'"
+        )
+
+    assert list_signals(repo) == []

@@ -343,3 +343,18 @@ def test_link_prediction_results_skips_unparsable_start(tmp_path):
         )
 
     assert link_prediction_results(repo)["linked"] == 0
+
+
+def test_resolved_key_returns_cached_value():
+    from betdash.analytics.prediction_links import _resolved_key
+
+    cache = {"roger federer": "Roger Federer".lower()}
+    called = []
+
+    class Boom:
+        def resolve(self, key):  # pragma: no cover - must not be called
+            called.append(key)
+            raise RuntimeError("nope")
+
+    assert _resolved_key("Roger Federer", Boom(), cache) == "roger federer"
+    assert called == []

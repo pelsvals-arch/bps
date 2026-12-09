@@ -68,15 +68,6 @@ def _finite_setting(setting: Any, explicit: float) -> float:
     return explicit
 
 
-def _stake(signal: Any) -> float:
-    value = _get(signal, "stake", 0.0)
-    try:
-        stake = float(value)
-    except (TypeError, ValueError):
-        return 0.0
-    return stake if math.isfinite(stake) and stake >= 0 else 0.0
-
-
 def _health_ratio(health: Iterable[AdapterHealth] | None) -> tuple[float | None, bool]:
     """Return (healthy_ratio, health_known).
 

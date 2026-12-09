@@ -51,6 +51,8 @@ def _seed(settings: Settings) -> Repository:
             ("r1", "e1", "match_winner", "p1", 0.70, 0.70, 0.55, 3, now, 2.1, "[]"),
             # legacy row without a raw model probability
             ("r1", "e1", "match_winner", "p2", 0.60, None, None, None, None, 2.5, "[]"),
+            # unparseable market timestamp: freshness is unknown
+            ("r1", "e1", "match_winner", "p3", 0.70, 0.70, 0.55, 3, "garbage", 2.1, "[]"),
             # invalid odds: skipped
             ("r1", "e1", "total_games", "over", 0.60, 0.60, 0.50, 3, now, 1.0, "[]"),
             # low coverage: model_edge is not ok, so the row is skipped
@@ -101,6 +103,8 @@ def test_signal_and_prediction_payload_branches(tmp_path) -> None:
     by_outcome = {(item["event"], item["outcome"]): item for item in signals}
     assert ("e1", "p2") in by_outcome
     assert by_outcome[("e1", "p2")]["edge_status"] == "legacy_implied"
+    assert by_outcome[("e1", "p3")]["edge_status"] == "ok"
+    assert by_outcome[("e1", "p3")]["freshness_sec"] is None
     assert ("e1", "p1") in by_outcome
     # The duplicate p1 row was deduped, the low-coverage and odds<=1 rows dropped.
     assert ("e1", "p1") in by_outcome

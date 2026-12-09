@@ -56,6 +56,15 @@ def test_glicko_probability_range():
     assert 0.0 < p < 1.0
 
 
+def test_elo_update_falls_back_for_invalid_score_and_weight():
+    elo = EloRating()
+
+    elo.update("a", "b", "nope", weight="nope")  # type: ignore[arg-type]
+
+    assert elo.get("a") == 1500.0
+    assert elo.get("b") == 1500.0
+
+
 def test_build_features_returns_float_dict(tmp_path):
     repo = _seed_repo(tmp_path)
     event = repo.events_for_resolution()[0]

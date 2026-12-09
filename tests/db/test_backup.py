@@ -32,6 +32,18 @@ def test_backup_missing_db(tmp_path):
     assert res["error"] == "db_not_found"
 
 
+def test_backup_defaults_to_backups_dir(tmp_path):
+    db = tmp_path / "src.sqlite"
+    sqlite3.connect(db).close()
+
+    res = backup_sqlite(db)
+
+    assert res["ok"] is True
+    out = Path(res["backup_path"])
+    assert out.parent == tmp_path / "backups"
+    assert out.exists()
+
+
 def test_backup_cli_non_destructive(tmp_path):
     db = tmp_path / "src.sqlite"
     sqlite3.connect(db).close()

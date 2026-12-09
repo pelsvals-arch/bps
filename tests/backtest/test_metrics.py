@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 
 from betdash.backtest import metrics
@@ -47,3 +48,32 @@ def test_hit_rate_is_thresholded_accuracy_not_outcome_base_rate():
 
     mixed = [_prediction(0.9, 1), _prediction(0.8, 0), _prediction(0.2, 1), _prediction(0.1, 0)]
     assert metrics.hit_rate(mixed) == 0.5
+
+
+def _unpriced(prob, actual):
+    return PredictionRecord(
+        event_uid="e1",
+        market="match_winner",
+        outcome="p1",
+        odds_decimal=None,
+        model_prob=prob,
+        observed_at=NOW,
+        event_start_at=START,
+        actual=actual,
+    )
+
+
+def test_unpriced_predictions_are_skipped_in_pnl_metrics():
+    unpriced = _unpriced(0.6, 1)
+
+    assert math.isnan(metrics.roi([unpriced]))
+    assert metrics.max_drawdown([unpriced]) == 0.0
+    assert metrics.profit_by_market([unpriced]) == {}
+    assert metrics.profit_by_league([unpriced]) == {}
+
+
+def test_unsettled_predictions_are_skipped_in_profit_breakdowns():
+    unsettled = _prediction(0.6, None)
+
+    assert metrics.profit_by_market([unsettled]) == {}
+    assert metrics.profit_by_league([unsettled]) == {}

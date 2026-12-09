@@ -1,7 +1,9 @@
 import json
 import math
 
-from betdash.analytics.forecast_quality import forecast_quality_report
+import pytest
+
+from betdash.analytics.forecast_quality import _market_pairs, forecast_quality_report
 from betdash.db.repository import Repository, init_db
 
 
@@ -64,3 +66,35 @@ def test_forecast_quality_report_excludes_incomplete_market_pairs(tmp_path):
     report = forecast_quality_report(_seed(tmp_path / "incomplete.db", both_odds=False))
     assert report["model"]["n"] == 1
     assert report["market"]["n"] == 0
+
+
+def test_market_pairs_skips_invalid_rows_and_keeps_valid_pairs():
+    rows = [
+        # invalid odds on one side of the pair
+        {"event_uid": "e1", "outcome": "p1", "odds_decimal": "bad", "actual": 1, "model_prob": 0.5},
+        {"event_uid": "e1", "outcome": "p2", "odds_decimal": 2.0, "actual": 0, "model_prob": 0.5},
+        # non-finite and too-small odds
+        {"event_uid": "e2", "outcome": "p1", "odds_decimal": float("inf"), "actual": 1},
+        {"event_uid": "e2", "outcome": "p2", "odds_decimal": 1.0, "actual": 0},
+        # unusable actual values
+        {"event_uid": "e3", "outcome": "p1", "odds_decimal": 2.0, "model_prob": 0.5},
+        {
+            "event_uid": "e3",
+            "outcome": "p2",
+            "odds_decimal": 2.0,
+            "actual": "oops",
+            "model_prob": 0.5,
+        },
+        # actual outside the settled range
+        {"event_uid": "e4", "outcome": "p1", "odds_decimal": 2.0, "actual": 2, "model_prob": 0.5},
+        {"event_uid": "e4", "outcome": "p2", "odds_decimal": 2.0, "actual": 5, "model_prob": 0.5},
+        # a valid pair
+        {"event_uid": "e5", "outcome": "p1", "odds_decimal": 2.0, "actual": 1, "model_prob": 0.6},
+        {"event_uid": "e5", "outcome": "p2", "odds_decimal": 3.0, "actual": 0, "model_prob": 0.4},
+    ]
+
+    pairs = _market_pairs(rows)
+
+    assert len(pairs) == 2
+    assert pairs[0] == (pytest.approx(0.6), pytest.approx(0.6), 1)
+    assert pairs[1][2] == 0

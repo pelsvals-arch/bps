@@ -47,6 +47,13 @@ def test_blend_top_two_requires_two_backends():
     assert blend_top_two({"only": _pairs([0.9], [1], ["a"])}) is None
 
 
+def test_blend_top_two_returns_none_without_common_rows():
+    left = _pairs([0.5], [1], ["a"])
+    right = _pairs([0.6], [1], ["b"])
+
+    assert blend_top_two({"left": left, "right": right}) is None
+
+
 def test_trainer_refits_blend_from_stored_components_without_comparison(tmp_path, monkeypatch):
     import betdash.models.trainer as trainer_module
 
@@ -118,3 +125,68 @@ def test_trainer_selects_blend_candidate_and_averages_predictions(tmp_path, monk
     assert fitted["type"] == "blend_top2"
     assert trainer._state["model_backend"] == "blend_top2"
     assert trainer._predict_with_model(fitted, {}) == pytest.approx(0.6)
+
+
+def test_trainer_falls_back_when_blend_component_fails(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    trainer = Trainer(
+        Repository(str(tmp_path / "blend.sqlite")),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="blend_top2"),
+    )
+    trainer._state["blend_components"] = ["hist_gb"]
+    rows = [
+        {"event_uid": "e1", "features": {"x": 1.0}, "actual": 0},
+        {"event_uid": "e2", "features": {"x": 0.0}, "actual": 1},
+    ]
+
+    def fake_fit(name, X, y, **kwargs):
+        if name == "hist_gb":
+            raise RuntimeError("component down")
+        return name
+
+    monkeypatch.setattr(trainer_module, "fit_backend", fake_fit)
+
+    fitted = trainer._fit_model(rows)
+
+    assert fitted["type"] == "logreg"
+
+
+def test_trainer_falls_back_when_blend_has_fewer_than_two_components(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    trainer = Trainer(
+        Repository(str(tmp_path / "blend.sqlite")),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="blend_top2"),
+    )
+    trainer._state["blend_components"] = ["logreg"]
+    rows = [
+        {"event_uid": "e1", "features": {"x": 1.0}, "actual": 0},
+        {"event_uid": "e2", "features": {"x": 0.0}, "actual": 1},
+    ]
+    monkeypatch.setattr(trainer_module, "fit_backend", lambda name, X, y, **kwargs: name)
+
+    fitted = trainer._fit_model(rows)
+
+    assert fitted["type"] == "logreg"
+
+
+def test_fit_model_returns_none_when_every_candidate_fails(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    trainer = Trainer(
+        Repository(str(tmp_path / "blend.sqlite")),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="hist_gb"),
+    )
+    rows = [
+        {"event_uid": "e1", "features": {"x": 1.0}, "actual": 0},
+        {"event_uid": "e2", "features": {"x": 0.0}, "actual": 1},
+    ]
+    monkeypatch.setattr(
+        trainer_module,
+        "fit_backend",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("all backends down")),
+    )
+
+    assert trainer._fit_model(rows) is None
+    assert trainer._state["model_backend"] == "logreg"

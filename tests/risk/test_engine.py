@@ -220,3 +220,49 @@ def test_empty_adapter_health_fails_closed():
     decision = engine.evaluate(make_signal(), make_report(loss=0), adapter_health=[])
     assert decision.status == "kill_switch"
     assert "kill_switch_adapter_health_unknown" in decision.reasons
+
+
+def test_finite_setting_falls_back_for_unparseable_values():
+    from betdash.risk.engine import _finite_setting
+
+    assert _finite_setting("not-a-number", 5.0) == 5.0
+    assert _finite_setting(float("inf"), 7.0) == 7.0
+    assert _finite_setting(None, 3.0) == 3.0
+    assert _finite_setting("2.5", 0.0) == 2.5
+
+
+def test_evaluate_treats_unparseable_stake_and_odds_as_invalid():
+    engine = RiskEngine(Settings(max_daily_loss=1000.0))
+
+    decision = engine.evaluate(
+        make_signal(stake="bad", odds_decimal="bad"),
+        make_report(loss=0),
+        adapter_health=healthy_adapter_health(),
+    )
+
+    assert decision.status == "skipped"
+    assert "invalid_stake" in decision.reasons
+    assert decision.stake == 0.0
+
+
+def test_evaluate_without_report_uses_empty_state():
+    engine = RiskEngine(
+        Settings(max_daily_loss=1000.0), limits=RiskLimits(max_stake_per_signal=100.0)
+    )
+
+    decision = engine.evaluate(make_signal(stake=10), adapter_health=healthy_adapter_health())
+
+    assert decision.status == "allowed"
+
+
+def test_evaluate_accepts_mapping_signal():
+    engine = RiskEngine(
+        Settings(max_daily_loss=1000.0), limits=RiskLimits(max_stake_per_signal=100.0)
+    )
+
+    decision = engine.evaluate(
+        {"stake": 10, "event_uid": "e1"}, adapter_health=healthy_adapter_health()
+    )
+
+    assert decision.status == "allowed"
+    assert decision.stake == 10.0

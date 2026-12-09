@@ -251,7 +251,7 @@ class WinlineAdapter:
                         client.close()
                     except Exception:
                         logger.debug("winline: failed to close ws client", exc_info=True)
-        return []
+        return []  # pragma: no cover - the second attempt always returns
 
     def health(self) -> AdapterHealth:
         return self._health

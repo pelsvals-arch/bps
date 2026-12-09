@@ -74,5 +74,6 @@ ignore = ["E501"]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"
 include = ["src"]
+exclude = ["**/__pycache__", ".venv"]
 reportMissingImports = "none"
 reportMissingTypeStubs = "none"

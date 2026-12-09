@@ -308,6 +308,52 @@ def test_registry_rejects_invalid_fixture(tmp_path, payload):
         EntityRegistry.from_json(path)
 
 
+def test_registry_default_falls_back_when_packaged_aliases_are_broken(monkeypatch):
+    from betdash.normalize import registry as registry_module
+
+    monkeypatch.setattr(registry_module.Path, "exists", lambda self: True)
+    monkeypatch.setattr(
+        EntityRegistry,
+        "from_json",
+        classmethod(lambda cls, path: (_ for _ in ()).throw(ValueError("broken"))),
+    )
+
+    reg = EntityRegistry.default()
+
+    assert reg.resolve("Anything") == ()
+
+
+def test_registry_default_is_empty_without_packaged_aliases(monkeypatch):
+    from betdash.normalize import registry as registry_module
+
+    monkeypatch.setattr(registry_module.Path, "exists", lambda self: False)
+
+    assert EntityRegistry.default().resolve("Anything") == ()
+
+
+def test_normalize_event_marks_non_mvp_sports_and_tiny_fields_unresolved():
+    reg = registry()
+
+    hockey = normalize_event(make_raw(sport="hockey"), reg)
+    single = normalize_event(make_raw(participants=("Djokovic N.",)), reg)
+
+    assert hockey.mapping_confidence == 0.0
+    assert single.mapping_confidence == 0.0
+
+
+def test_canonical_outcome_keeps_raw_outcome_for_non_side_markets():
+    reg = registry()
+    raw = make_raw(outcome="over")
+
+    assert canonical_outcome(raw, normalize_event(raw, reg)) == "over"
+
+
+def test_looks_like_prop_participants_flags_single_prop_name():
+    from betdash.normalize.registry import _looks_like_prop_participants
+
+    assert _looks_like_prop_participants(("Djokovic Aces",)) is True
+
+
 # --- market mapping -------------------------------------------------------
 
 
