@@ -1294,10 +1294,17 @@ class Repository:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def linked_prediction_event_uids(self) -> set[str]:
+        """Return prediction-event uids that have a linked result row."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT prediction_event_uid FROM prediction_result_links"
+            ).fetchall()
+        return {str(row[0]) for row in rows}
+
     def save_score_distribution(self, row: dict[str, Any]) -> None:
         """Store one provider's score distribution for an event and model run."""
         self.save_score_distributions([row])
-
     def save_score_distributions(
         self,
         rows: list[dict[str, Any]],

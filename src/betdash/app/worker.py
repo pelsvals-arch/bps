@@ -18,6 +18,7 @@ from apscheduler.schedulers import SchedulerNotRunningError
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from betdash.analytics.calibration import calibration_report
+from betdash.analytics.prediction_links import link_prediction_results
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes
 from betdash.app.dashboard import default_adapters
 from betdash.backtest.closing import refresh_closing_lines
@@ -240,6 +241,9 @@ class Worker:
 
     def _backfill_outcomes(self) -> None:
         try:
+            links = link_prediction_results(self.repository)
+            if links.get("linked"):
+                logger.info("worker: linked %d predictions to results", links["linked"])
             backfill_prediction_outcomes(self.repository)
         except Exception:
             logger.exception("worker: outcome backfill failed")

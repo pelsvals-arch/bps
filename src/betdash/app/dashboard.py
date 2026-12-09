@@ -356,15 +356,22 @@ class StreamlitRuntime:
 
     def _finished_event_uids(self, repo: Any) -> set[str]:
         """Event uids that already have a stored result (finished matches)."""
+        finished: set[str] = set()
         results = getattr(repo, "results", None)
-        if results is None:
-            return set()
-        try:
-            rows = results()
-        except Exception:
-            logger.debug("dashboard: failed to read results for filtering", exc_info=True)
-            return set()
-        return {str(row.get("event_uid") or "") for row in rows} - {""}
+        if results is not None:
+            try:
+                rows = results()
+            except Exception:
+                logger.debug("dashboard: failed to read results for filtering", exc_info=True)
+            else:
+                finished |= {str(row.get("event_uid") or "") for row in rows}
+        linked = getattr(repo, "linked_prediction_event_uids", None)
+        if linked is not None:
+            try:
+                finished |= {str(uid) for uid in linked()}
+            except Exception:
+                logger.debug("dashboard: failed to read result links", exc_info=True)
+        return finished - {""}
 
     def opportunity_feed(self) -> list[dict[str, Any]]:
         repo = self.repository

@@ -2086,24 +2086,28 @@ class Trainer:
         event_starts: Mapping[str, datetime | None],
         now: datetime,
     ) -> list[dict[str, Any]]:
-        """Rows that stay valid: future events that were not regenerated."""
+        """Rows that stay valid: unresolved events, including already started ones."""
+        keep_days = int(getattr(self.settings, "prediction_keep_days", 30))
+        retention_floor = now - timedelta(days=keep_days)
         keep: list[dict[str, Any]] = []
         for row in existing:
             start = _to_dt(row.get("event_start_at"))
-            if start is not None and start < now:
+            if start is not None and start < retention_floor:
+                # Older than the retention window: the result is not coming.
                 continue
             uid = str(row.get("event_uid"))
-            current_start = event_starts.get(uid)
-            if current_start is None or (
-                start is not None and abs((current_start - start).total_seconds()) > 1.0
-            ):
-                # Event moved/disappeared since this prediction row was
-                # written; regenerate it instead of keeping it.
-                changed_uids.add(uid)
             if uid in resolved_uids:
                 continue
-            if uid in changed_uids and uid not in pending_uids:
-                continue
+            if start is None or start >= now:
+                current_start = event_starts.get(uid)
+                if current_start is None or (
+                    start is not None and abs((current_start - start).total_seconds()) > 1.0
+                ):
+                    # Event moved/disappeared since this prediction row was
+                    # written; regenerate it instead of keeping it.
+                    changed_uids.add(uid)
+                if uid in changed_uids and uid not in pending_uids:
+                    continue
             keep.append(dict(row))
         return keep
 
@@ -2123,21 +2127,31 @@ class Trainer:
         preds: Sequence[dict[str, Any]],
         *,
         now: datetime,
+        resolved_uids: set[str] | None = None,
+        started_uids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Keep stored rows of events the budget deferred in this pass."""
+        """Keep stored rows of events the budget deferred or that already started."""
         regenerated = {str(row.get("event_uid")) for row in preds}
+        resolved = resolved_uids or set()
+        started = started_uids or set()
         merged: dict[str, dict[str, Any]] = {}
         for row in keep:
             if str(row.get("event_uid")) in regenerated:
                 continue
             merged[self._prediction_row_key(row)] = row
         deferred = set(self._pending_after_generation)
+        keep_days = int(getattr(self.settings, "prediction_keep_days", 30))
+        retention_floor = now - timedelta(days=keep_days)
         for row in existing:
             uid = str(row.get("event_uid"))
-            if uid not in deferred or uid in regenerated:
+            if uid in regenerated or uid in resolved:
                 continue
             start = _to_dt(row.get("event_start_at"))
-            if start is not None and start < now:
+            if start is not None and start < retention_floor:
+                continue
+            if uid not in deferred and uid not in started and not (
+                start is not None and start < now
+            ):
                 continue
             merged.setdefault(self._prediction_row_key(row), dict(row))
         return list(merged.values()) + list(preds)
@@ -2307,13 +2321,17 @@ class Trainer:
                     )
                 existing = self.repo.predictions_for_run(last_run_id)
                 keep: list[dict[str, Any]] = []
+                resolved_uids = {str(row["event_uid"]) for row in self.repo.results()}
+                resolved_uids |= self.repo.linked_prediction_event_uids()
+                current_starts = {
+                    str(event.event_uid): _to_dt(event.start_at)
+                    for event in self.repo.events_for_resolution()
+                }
+                started_uids = {
+                    uid for uid, start in current_starts.items() if start is not None and start < now
+                }
                 if changed_uids is not None:
                     changed_uids |= pending_before
-                    resolved_uids = {str(row["event_uid"]) for row in self.repo.results()}
-                    current_starts = {
-                        str(event.event_uid): _to_dt(event.start_at)
-                        for event in self.repo.events_for_resolution()
-                    }
                     keep = self._keep_prediction_rows(
                         existing,
                         changed_uids=changed_uids,
@@ -2358,12 +2376,20 @@ class Trainer:
                 )
                 # Rows of events deferred by the budget are preserved even
                 # when they were regenerated in this pass: dropping them
-                # would delete predictions that are merely late.
-                preds = self._merge_deferred_rows(existing, keep, preds, now=now)
+                # would delete predictions that are merely late. Started
+                # events keep their rows until a result resolves them.
+                preds = self._merge_deferred_rows(
+                    existing,
+                    keep,
+                    preds,
+                    now=now,
+                    resolved_uids=resolved_uids,
+                    started_uids=started_uids,
+                )
                 if self._stop_event.is_set():
                     return self._stopped_run()
                 # Always replace, even with an empty set, so predictions for
-                # started/resolved events cannot survive a refresh.
+                # resolved events cannot survive a refresh.
                 self.repo.replace_predictions(last_run_id, preds)
                 with self._lock:
                     # Persist ratings picked up during prediction generation
@@ -2479,8 +2505,19 @@ class Trainer:
         logger.info("trainer: prediction generation took %.1fs", time.monotonic() - phase_started)
         if self._stop_event.is_set():
             return self._stopped_run()
+        merge_now = datetime.now(timezone.utc)
         preds = self._merge_deferred_rows(
-            existing, [], preds, now=datetime.now(timezone.utc)
+            existing,
+            [],
+            preds,
+            now=merge_now,
+            resolved_uids={str(row["event_uid"]) for row in self.repo.results()}
+            | self.repo.linked_prediction_event_uids(),
+            started_uids={
+                str(event.event_uid)
+                for event in self.repo.events_for_resolution()
+                if _to_dt(event.start_at) is not None and _to_dt(event.start_at) < merge_now
+            },
         )
         self.repo.replace_predictions(prediction_run_id, preds)
         feedback = self._settled_prediction_feedback()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -96,7 +96,13 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
                 continue
             pair = (_canonical_key(participants[0]), _canonical_key(participants[1]))
             pair = (min(pair), max(pair))
-            candidates = by_key.get((pair, day), [])
+            # A match may finish after midnight in another timezone, so the
+            # result date can sit one day away from the scheduled start.
+            candidates = [
+                uid
+                for offset in (-1, 0, 1)
+                for uid in by_key.get((pair, day + timedelta(days=offset)), [])
+            ]
             if len(candidates) != 1:
                 report["skipped"] += 1
                 continue

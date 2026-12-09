@@ -736,7 +736,7 @@ def test_noop_refresh_keeps_prediction_ids_when_snapshots_change(tmp_path):
     assert second == first
 
 
-def test_noop_refresh_clears_predictions_for_started_events(tmp_path):
+def test_noop_refresh_keeps_predictions_for_started_events(tmp_path):
     repo = _seed_repo(tmp_path)
     now = datetime.now(timezone.utc)
     _add_future_event(repo, "f1", start=now + timedelta(hours=5))
@@ -758,7 +758,7 @@ def test_noop_refresh_clears_predictions_for_started_events(tmp_path):
     )
     t.step()
 
-    assert repo.predictions_for_run(run_id) == []
+    assert {row["event_uid"] for row in repo.predictions_for_run(run_id)} == {"f1"}
 
 
 def test_handicap_p2_keeps_p1_perspective_line(tmp_path):

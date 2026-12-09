@@ -76,7 +76,7 @@ def test_keep_prediction_rows_keeps_deferred_future_event(tmp_path):
         },
         now=now,
     )
-    assert [row["prediction_id"] for row in keep] == ["a"]
+    assert [row["prediction_id"] for row in keep] == ["a", "b"]
 
 
 def test_pending_queue_capped(tmp_path):
@@ -164,7 +164,7 @@ def test_prediction_row_key_falls_back_without_id(tmp_path):
     assert t._prediction_row_key(row) == "e1|match_winner|p1|"
 
 
-def test_keep_prediction_rows_drops_resolved_and_started(tmp_path):
+def test_keep_prediction_rows_drops_resolved_and_keeps_started(tmp_path):
     t = _trainer(tmp_path)
     now = datetime.now(timezone.utc)
     existing = [
@@ -196,10 +196,97 @@ def test_keep_prediction_rows_drops_resolved_and_started(tmp_path):
         },
         now=now,
     )
-    assert [row["prediction_id"] for row in keep] == ["c"]
+    assert [row["prediction_id"] for row in keep] == ["b", "c"]
 
 
-def test_merge_deferred_rows_skips_regenerated_and_past_events(tmp_path):
+def test_keep_prediction_rows_retires_started_rows_past_retention(tmp_path):
+    t = _trainer(tmp_path, prediction_keep_days=30)
+    now = datetime.now(timezone.utc)
+    existing = [
+        {
+            "prediction_id": "old",
+            "event_uid": "old",
+            "event_start_at": (now - timedelta(days=40)).isoformat(),
+        },
+        {
+            "prediction_id": "recent",
+            "event_uid": "recent",
+            "event_start_at": (now - timedelta(days=2)).isoformat(),
+        },
+        {
+            "prediction_id": "future",
+            "event_uid": "future",
+            "event_start_at": (now + timedelta(hours=2)).isoformat(),
+        },
+    ]
+    keep = t._keep_prediction_rows(
+        existing,
+        changed_uids=set(),
+        pending_uids=set(),
+        resolved_uids=set(),
+        event_starts={
+            "old": now - timedelta(days=40),
+            "recent": now - timedelta(days=2),
+            "future": now + timedelta(hours=2),
+        },
+        now=now,
+    )
+    assert [row["prediction_id"] for row in keep] == ["recent", "future"]
+
+
+def test_started_event_keeps_predictions_until_resolved(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    _add_future_event(repo, "f1")
+    checkpoint = tmp_path / "ckpt"
+    monkeypatch.setattr("betdash.models.trainer.compare_backends_by_simulation", lambda *a, **k: {})
+    first = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(checkpoint), prediction_refresh_budget_seconds=10_000.0),
+    )
+    first.step()
+    run_id = first._state["last_run_id"]
+    assert any(row["event_uid"] == "f1" for row in repo.predictions_for_run(run_id))
+    with repo.connection() as conn:
+        conn.execute(
+            "UPDATE canonical_events SET start_at = ? WHERE event_uid = ?",
+            ((datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), "f1"),
+        )
+    second = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(checkpoint), prediction_refresh_budget_seconds=0.0),
+    )
+    second._state["last_snapshot_id"] = 1
+    second.step()
+    assert any(row["event_uid"] == "f1" for row in repo.predictions_for_run(run_id))
+
+
+def test_resolved_link_drops_started_predictions(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    _add_future_event(repo, "f1")
+    checkpoint = tmp_path / "ckpt"
+    monkeypatch.setattr("betdash.models.trainer.compare_backends_by_simulation", lambda *a, **k: {})
+    first = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(checkpoint), prediction_refresh_budget_seconds=10_000.0),
+    )
+    first.step()
+    run_id = first._state["last_run_id"]
+    with repo.connection() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO prediction_result_links "
+            "(prediction_event_uid, result_event_uid, confidence) VALUES (?,?,?)",
+            ("f1", "espn:1", 1.0),
+        )
+    second = Trainer(
+        repo,
+        Settings(checkpoint_dir=str(checkpoint), prediction_refresh_budget_seconds=0.0),
+    )
+    second._state["last_snapshot_id"] = 1
+    second.step()
+    assert not any(row["event_uid"] == "f1" for row in repo.predictions_for_run(run_id))
+
+
+def test_merge_deferred_rows_skips_regenerated_and_keeps_started(tmp_path):
     t = _trainer(tmp_path)
     now = datetime.now(timezone.utc)
     existing = [
@@ -242,11 +329,29 @@ def test_merge_deferred_rows_skips_regenerated_and_past_events(tmp_path):
     merged = t._merge_deferred_rows(existing, keep, preds, now=now)
     ids = [row["prediction_id"] for row in merged]
     assert "a" not in ids
-    assert "b" not in ids
+    assert "b" in ids
     assert "c" in ids
     assert "m" in ids
     assert "k" not in ids
     assert ids[-1] == "p"
+
+
+def test_merge_deferred_rows_skips_undatable_and_retired_rows(tmp_path):
+    t = _trainer(tmp_path, prediction_keep_days=30)
+    now = datetime.now(timezone.utc)
+    existing = [
+        {"prediction_id": "none", "event_uid": "none", "event_start_at": None},
+        {
+            "prediction_id": "old",
+            "event_uid": "old",
+            "event_start_at": (now - timedelta(days=60)).isoformat(),
+        },
+    ]
+    t._pending_after_generation = ["old"]
+    merged = t._merge_deferred_rows(
+        existing, [], [{"prediction_id": "p", "event_uid": "x"}], now=now
+    )
+    assert [row["prediction_id"] for row in merged] == ["p"]
 
 
 def test_cap_pending_handles_non_list_state(tmp_path):

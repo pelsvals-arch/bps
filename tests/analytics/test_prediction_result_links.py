@@ -98,3 +98,132 @@ def test_prediction_result_links_ddl_has_single_source():
         if ddl in path.read_text(encoding="utf-8")
     ]
     assert offenders == []
+
+
+def test_alias_reverse_ignores_unreadable_and_malformed_alias_files(tmp_path, monkeypatch):
+    from betdash.analytics import prediction_links
+    from betdash.normalize.registry import normalize_name
+
+    monkeypatch.setattr(prediction_links, "DEFAULT_ALIAS_PATH", tmp_path / "missing.json")
+    prediction_links.clear_alias_cache()
+    try:
+        assert prediction_links._alias_reverse() == {}
+
+        alias_path = tmp_path / "aliases.json"
+        alias_path.write_text(
+            json.dumps({"Canonical Name": "not-a-list", "Other Name": ["Alias Name"]}),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(prediction_links, "DEFAULT_ALIAS_PATH", alias_path)
+        prediction_links.clear_alias_cache()
+
+        reverse = prediction_links._alias_reverse()
+
+        assert reverse == {normalize_name("Alias Name"): normalize_name("Other Name")}
+    finally:
+        prediction_links.clear_alias_cache()
+
+
+def test_day_parses_iso_and_slash_dates_and_rejects_garbage():
+    from datetime import date
+
+    from betdash.analytics.prediction_links import _day
+
+    assert _day("") is None
+    assert _day("2026-01-02T10:00:00Z") == date(2026, 1, 2)
+    assert _day("02/01/2026") == date(2026, 1, 2)
+    assert _day("garbage") is None
+
+
+def test_link_prediction_results_tolerates_day_offset(tmp_path):
+    db = tmp_path / "links.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    with repo._connect() as conn:
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "late-night",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Andrey Rublev", "name:Daniil Medvedev"]),
+                "2026-01-02T23:30:00Z",
+                1.0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p1", "late-night", "match_winner", "p1", 0.6, "2026-01-02T22:00:00Z"),
+        )
+        conn.execute(
+            "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("espn:9", "Rublev A.", "Medvedev D.", "2-0", "ATP", "2026-01-03", "tennis-data"),
+        )
+
+    assert link_prediction_results(repo)["linked"] == 1
+
+
+def test_link_prediction_results_skips_unusable_rows(tmp_path):
+    db = tmp_path / "links.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    with repo._connect() as conn:
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "bad-result",
+                "tennis",
+                "ATP",
+                json.dumps(["name:A", "name:B"]),
+                "2026-01-02T10:00:00Z",
+                1.0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("bad-result", "A", "B", "2-0", "ATP", "not-a-date", "src"),
+        )
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            ("bad-json", "tennis", "ATP", "not-json", "2026-01-02T10:00:00Z", 1.0),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p1", "bad-json", "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+        )
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            ("solo", "tennis", "ATP", json.dumps(["name:A"]), "2026-01-02T10:00:00Z", 1.0),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p2", "solo", "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+        )
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "no-match",
+                "tennis",
+                "ATP",
+                json.dumps(["name:X", "name:Y"]),
+                "2026-01-02T10:00:00Z",
+                1.0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p3", "no-match", "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+        )
+
+    assert link_prediction_results(repo) == {"linked": 0, "skipped": 3}
