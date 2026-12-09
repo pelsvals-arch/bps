@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import json
+from datetime import date, timedelta
 
 from _sqlite import sqlite_connection
 from betdash.analytics.prediction_links import link_prediction_results
@@ -166,6 +169,45 @@ def test_link_prediction_results_tolerates_day_offset(tmp_path):
     assert link_prediction_results(repo)["linked"] == 1
 
 
+def test_link_prediction_results_matches_cyrillic_names(tmp_path):
+    db = tmp_path / "links.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    with repo._connect() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sackmann_matches "
+            "(tour TEXT, winner_name TEXT, loser_name TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO sackmann_matches (tour, winner_name, loser_name) VALUES (?,?,?)",
+            ("atp", "Andrej Djokic", "Nina Zabrdac"),
+        )
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "cyr-event",
+                "tennis",
+                "ATP",
+                json.dumps(["name:джокич а", "name:забрдач н"]),
+                "2026-01-02T10:00:00Z",
+                1.0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p1", "cyr-event", "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+        )
+        conn.execute(
+            "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("espn:77", "Andrej Djokic", "Nina Zabrdac", "2-0", "ATP", "2026-01-02", "espn"),
+        )
+
+    assert link_prediction_results(repo)["linked"] == 1
+
+
 def test_link_prediction_results_skips_unusable_rows(tmp_path):
     db = tmp_path / "links.db"
     init_db(str(db))
@@ -227,3 +269,77 @@ def test_link_prediction_results_skips_unusable_rows(tmp_path):
         )
 
     assert link_prediction_results(repo) == {"linked": 0, "skipped": 3}
+
+
+def test_resolver_for_returns_none_without_path():
+    from betdash.analytics.prediction_links import _resolver_for
+
+    assert _resolver_for(object()) is None
+    assert _resolver_for(None) is None
+
+
+def test_resolved_key_survives_resolver_errors():
+    from betdash.analytics.prediction_links import _resolved_key
+
+    class Boom:
+        def resolve(self, key):
+            raise RuntimeError("nope")
+
+    cache: dict[str, str] = {}
+
+    assert _resolved_key("Roger Federer", Boom(), cache) == "roger federer"
+    assert cache["roger federer"] == "roger federer"
+
+
+def test_link_prediction_results_skips_future_matches(tmp_path):
+    db = tmp_path / "links.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    future = date.today() + timedelta(days=1)
+    with repo._connect() as conn:
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "future",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Andrey Rublev", "name:Daniil Medvedev"]),
+                future.isoformat() + "T10:00:00Z",
+                1.0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p1", "future", "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+        )
+        conn.execute(
+            "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("espn:1", "Rublev A.", "Medvedev D.", "2-0", "ATP", future.isoformat(), "tennis-data"),
+        )
+
+    report = link_prediction_results(repo)
+
+    assert report["linked"] == 0
+    assert report["skipped"] == 1
+
+
+def test_link_prediction_results_skips_unparsable_start(tmp_path):
+    db = tmp_path / "links.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    with repo._connect() as conn:
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            ("nostart", "tennis", "ATP", json.dumps(["name:A", "name:B"]), "", 1.0),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p1", "nostart", "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+        )
+
+    assert link_prediction_results(repo)["linked"] == 0

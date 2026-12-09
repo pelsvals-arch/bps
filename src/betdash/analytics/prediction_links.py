@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +47,35 @@ def _canonical_key(value: Any) -> str:
     return _alias_reverse().get(normalized, normalized)
 
 
+def _resolver_for(repo: Any) -> Any:
+    """Build a cross-script name resolver from the local Sackmann corpus."""
+    path = getattr(repo, "path", None)
+    if not path:
+        return None
+    try:
+        from betdash.normalize.name_resolver import SackmannNameResolver
+
+        return SackmannNameResolver.from_db(path)
+    except Exception:  # pragma: no cover - missing corpus is a normal state
+        return None
+
+
+def _resolved_key(value: Any, resolver: Any, cache: dict[str, str]) -> str:
+    key = _canonical_key(value)
+    if resolver is None or not key:
+        return key
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        resolved = resolver.resolve(key)
+    except Exception:
+        resolved = None
+    target = normalize_name(resolved.canonical_name) if resolved is not None else key
+    cache[key] = target
+    return target
+
+
 def _day(value: Any) -> date | None:
     text = str(value or "").strip()
     if not text:
@@ -77,12 +106,24 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
         result_rows = conn.execute(
             "SELECT event_uid, participant_a, participant_b, event_date FROM results"
         ).fetchall()
+        now = datetime.now(timezone.utc)
+        target_days: set[date] = set()
+        for row in prediction_rows:
+            start = _day(row["start_at"])
+            if start is None or start > now.date():
+                continue
+            target_days.update(start + timedelta(days=offset) for offset in (-1, 0, 1))
+        resolver = _resolver_for(repo)
+        cache: dict[str, str] = {}
         by_key: dict[tuple[tuple[str, str], date], list[str]] = {}
         for row in result_rows:
             day = _day(row["event_date"])
-            if day is None:
+            if day is None or day not in target_days:
                 continue
-            pair = (_canonical_key(row["participant_a"]), _canonical_key(row["participant_b"]))
+            pair = (
+                _resolved_key(row["participant_a"], resolver, cache),
+                _resolved_key(row["participant_b"], resolver, cache),
+            )
             pair = (min(pair), max(pair))
             by_key.setdefault((pair, day), []).append(str(row["event_uid"]))
         for row in prediction_rows:
@@ -94,7 +135,14 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
             if not isinstance(participants, list) or len(participants) != 2 or day is None:
                 report["skipped"] += 1
                 continue
-            pair = (_canonical_key(participants[0]), _canonical_key(participants[1]))
+            if day > now.date():
+                # A match that has not started cannot have a result yet.
+                report["skipped"] += 1
+                continue
+            pair = (
+                _resolved_key(participants[0], resolver, cache),
+                _resolved_key(participants[1], resolver, cache),
+            )
             pair = (min(pair), max(pair))
             # A match may finish after midnight in another timezone, so the
             # result date can sit one day away from the scheduled start.

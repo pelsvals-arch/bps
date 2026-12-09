@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import sqlite3
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -150,6 +151,45 @@ def test_prediction_outcome_skips_malformed_rows(tmp_path):
     assert backfill_prediction_outcomes(repo)["skipped"] == 1
 
 
+def test_prediction_outcome_skips_non_list_participant_ids(tmp_path):
+    repo = _seed(tmp_path / "non-list.db")
+    with repo._connect() as conn:
+        conn.execute("UPDATE canonical_events SET participant_ids='\"e1\"' WHERE event_uid='e1'")
+
+    assert backfill_prediction_outcomes(repo)["skipped"] == 1
+
+
+def test_outcome_returns_none_for_mismatched_participants():
+    row = {
+        "participant_a": "Someone Else",
+        "participant_b": "Another Player",
+        "score": "6-4 6-4",
+        "source": "test",
+    }
+
+    assert prediction_outcomes_module._outcome(["name:A", "name:B"], row) is None
+
+
+def test_outcome_handles_missing_comment_and_unparseable_score(monkeypatch):
+    monkeypatch.setattr(
+        prediction_outcomes_module, "winner_side_with_source_fallback", lambda *args: None
+    )
+    row = {
+        "participant_a": "A",
+        "participant_b": "B",
+        "score": "",
+        "source": "test",
+    }
+
+    assert prediction_outcomes_module._outcome(["name:A", "name:B"], row) is None
+
+
+def test_safe_prob_rejects_unparseable_and_non_finite_values():
+    assert prediction_outcomes_module._safe_prob("nope") is None
+    assert prediction_outcomes_module._safe_prob(float("inf")) is None
+    assert prediction_outcomes_module._safe_prob(0.5) == 0.5
+
+
 def test_backfill_updates_prediction_actual_outcome(tmp_path):
     repo = _seed(tmp_path / "actual.db")
 
@@ -161,3 +201,81 @@ def test_backfill_updates_prediction_actual_outcome(tmp_path):
         ).fetchone()
     assert row is not None
     assert row[0] == 1
+
+
+def test_prediction_outcome_settles_linked_cross_script_result(tmp_path):
+    db_path = tmp_path / "linked.db"
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE IF NOT EXISTS sackmann_matches (tour TEXT, winner_name TEXT, loser_name TEXT)")
+    conn.execute("INSERT INTO sackmann_matches(tour,winner_name,loser_name) VALUES('ATP','Andrej Djokic','Nina Zabrdac')")
+    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
+    conn.execute(
+        "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
+        ("e1", "tennis", "ATP", '["name:джокич а","name:забрдач н"]', now, 1.0),
+    )
+    conn.execute(
+        "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,clv) VALUES(?,?,?,?,?,?,?,?)",
+        ("p1id", "e1", "match_winner", "p2", 0.5, 2.0, now, 0.1),
+    )
+    conn.execute(
+        "INSERT INTO results(event_uid,participant_a,participant_b,score,source,event_date) VALUES(?,?,?,?,?,?)",
+        ("espn:1", "Andrej Djokic", "Nina Zabrdac", "6-4 6-4", "espn", "2026-11-27"),
+    )
+    conn.execute(
+        "INSERT INTO prediction_result_links(prediction_event_uid,result_event_uid,confidence) VALUES(?,?,?)",
+        ("e1", "espn:1", 0.9),
+    )
+    conn.commit()
+    conn.close()
+
+    report = backfill_prediction_outcomes(repo)
+    rows = prediction_outcomes(repo)
+
+    assert report["settled"] == 1
+    assert len(rows) == 1
+    assert rows[0]["actual"] == 0
+
+
+def test_resolved_pid_falls_back_without_resolver_and_empty_keys():
+    resolve_pid = prediction_outcomes_module._resolved_pid
+
+    assert resolve_pid("", object(), {}) == ""
+    assert resolve_pid("name:Roger Federer", None, {}) == "roger federer"
+
+
+def test_resolved_pid_uses_cache_and_survives_resolver_errors():
+    resolve_pid = prediction_outcomes_module._resolved_pid
+
+    class Boom:
+        def resolve(self, key):
+            raise RuntimeError("nope")
+
+    assert resolve_pid("джокич а", Boom(), {}) == "джокич а"
+
+    class Counting:
+        calls = 0
+
+        def resolve(self, key):
+            Counting.calls += 1
+            return SimpleNamespace(canonical_name="Andrej Djokic")
+
+    cache: dict[str, str] = {}
+    assert resolve_pid("джокич а", Counting(), cache) == "andrej djokic"
+    assert resolve_pid("джокич а", Counting(), cache) == "andrej djokic"
+    assert Counting.calls == 1
+
+
+def test_outcome_rejects_unrelated_resolution():
+    class UnrelatedResolver:
+        def resolve(self, key):
+            return SimpleNamespace(canonical_name=key + "_nope")
+
+    row = {"participant_a": "A", "participant_b": "B", "score": "6-4 6-4"}
+
+    assert (
+        prediction_outcomes_module._outcome(
+            ["name:x", "name:y"], row, UnrelatedResolver(), {}
+        )
+        is None
+    )

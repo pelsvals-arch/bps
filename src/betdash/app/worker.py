@@ -366,7 +366,10 @@ class Worker:
         self._acquire_lock()
         self.collector.start()
         self.trainer.start()
-        interval = max(300, int(self.settings.poll_seconds) * 5)
+        # Linking predictions to results resolves every player name (fuzzy,
+        # cross-script) and costs minutes, so it runs hourly rather than on
+        # every poll cycle.
+        interval = max(3600, int(self.settings.poll_seconds) * 5)
         self.scheduler.add_job(
             self._backfill_outcomes,
             "interval",

@@ -8,7 +8,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-from betdash.analytics.prediction_links import _canonical_key
+from betdash.analytics.prediction_links import _canonical_key, _resolver_for
 from betdash.tennis.score import winner_side_with_source_fallback
 
 _PROB_EPS = 1e-12
@@ -18,14 +18,46 @@ def _norm_pid(value: str) -> str:
     return _canonical_key(value)
 
 
-def _outcome(participants: list[str], result: sqlite3.Row) -> str | None:
+def _resolved_pid(value: str, resolver: Any, cache: dict[str, str]) -> str:
+    key = _norm_pid(value)
+    if not key or resolver is None:
+        return key
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        resolved = resolver.resolve(key)
+    except Exception:
+        resolved = None
+    out = _norm_pid(resolved.canonical_name) if resolved is not None else key
+    cache[key] = out
+    return out
+
+
+def _outcome(
+    participants: list[str],
+    result: sqlite3.Row,
+    resolver: Any = None,
+    cache: dict[str, str] | None = None,
+) -> str | None:
     if not participants or not result["participant_a"]:
         return None
     canonical_pids = tuple(sorted(_norm_pid(p) for p in participants))
     raw_a = _norm_pid(str(result["participant_a"]))
     raw_b = _norm_pid(str(result["participant_b"] or ""))
     if sorted((raw_a, raw_b)) != list(canonical_pids):
-        return None
+        # Results often arrive under Latin names while canonical events keep
+        # the bookmaker (Cyrillic) spelling, so compare through the resolver.
+        if resolver is None:
+            return None
+        name_cache = cache if cache is not None else {}
+        canonical_pids = tuple(
+            sorted(_resolved_pid(p, resolver, name_cache) for p in participants)
+        )
+        raw_a = _resolved_pid(raw_a, resolver, name_cache)
+        raw_b = _resolved_pid(raw_b, resolver, name_cache)
+        if sorted((raw_a, raw_b)) != list(canonical_pids):
+            return None
     try:
         comment = str(result["comment"] or "")
     except (IndexError, KeyError):
@@ -74,12 +106,18 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, int]:
             WHERE p.market = 'match_winner' AND p.outcome IN ('p1', 'p2')
             """
         ).fetchall()
+        resolver: Any = None
+        name_cache: dict[str, str] = {}
         for row in rows:
             try:
                 participants = json.loads(row["participant_ids"])
                 if not isinstance(participants, list):
                     raise ValueError("participant_ids must be a list")
                 winner = _outcome(participants, row)
+                if winner is None and resolver is None:
+                    resolver = _resolver_for(repo)
+                if winner is None and resolver is not None:
+                    winner = _outcome(participants, row, resolver, name_cache)
                 p = _safe_prob(row["model_prob"])
             except (TypeError, ValueError, json.JSONDecodeError):
                 winner, p = None, None

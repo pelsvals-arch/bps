@@ -63,7 +63,7 @@ def test_worker_starts_and_stops_owned_components():
     assert collector.calls == ["start", "stop"]
     assert trainer.calls == ["start", "stop"]
     assert ("start",) in scheduler.calls
-    assert ("job", "interval", 450) in scheduler.calls
+    assert ("job", "interval", 3600) in scheduler.calls
     assert scheduler.calls[-1] == ("shutdown", False)
 
 
@@ -98,10 +98,9 @@ def test_start_registers_jobs_once():
 
     jobs = [c for c in scheduler.calls if c[0] == "job"]
     assert len(jobs) == 7
-    assert jobs.count(("job", "interval", 450)) == 1
     assert jobs.count(("job", "interval", 300)) == 1
     assert jobs.count(("job", "interval", 86400)) == 1
-    assert jobs.count(("job", "interval", 3600)) == 2
+    assert jobs.count(("job", "interval", 3600)) == 3
     assert jobs.count(("job", "cron", None)) == 2
 
     cron = [kwargs for _func, trigger, kwargs in scheduler.jobs if trigger == "cron"]
@@ -285,6 +284,36 @@ def test_memory_usage_falls_back_to_getrusage(monkeypatch):
     )
 
     assert worker_module._memory_usage_kb() == (None, 4096)
+
+
+def test_memory_usage_converts_bytes_on_macos(monkeypatch):
+    def no_proc(*args, **kwargs):
+        raise OSError("no /proc")
+
+    monkeypatch.setattr(worker_module, "open", no_proc, raising=False)
+    monkeypatch.setattr(worker_module.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        "resource.getrusage",
+        lambda who: type("Usage", (), {"ru_maxrss": 2048})(),
+    )
+
+    assert worker_module._memory_usage_kb() == (None, 2)
+
+
+def test_memory_usage_returns_unknown_when_getrusage_fails(monkeypatch, caplog):
+    def no_proc(*args, **kwargs):
+        raise OSError("no /proc")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("resource unavailable")
+
+    monkeypatch.setattr(worker_module, "open", no_proc, raising=False)
+    monkeypatch.setattr("resource.getrusage", broken)
+
+    with caplog.at_level(logging.DEBUG, logger="betdash.app.worker"):
+        assert worker_module._memory_usage_kb() == (None, None)
+
+    assert "failed to read process memory usage" in caplog.text
 
 
 def test_memory_logging_is_rate_limited(monkeypatch, caplog):
