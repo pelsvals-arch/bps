@@ -26,6 +26,7 @@ from betdash.config import Settings
 from betdash.db.maintenance import prune_old_snapshots
 from betdash.db.repository import Repository
 from betdash.ingest.collector import Collector, emit_alert
+from betdash.logging_setup import configure_logging
 from betdash.models.trainer import Trainer
 from betdash.normalize import EntityRegistry
 
@@ -456,6 +457,7 @@ class Worker:
 
 def run_worker(settings: Settings | None = None, stop_event: threading.Event | None = None) -> None:
     """Build real dependencies and run the worker until ``stop_event`` is set."""
+    configure_logging()
     settings = settings or Settings()
     repository = Repository(settings.db_path)
     adapters = default_adapters(settings)

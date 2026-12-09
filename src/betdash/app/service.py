@@ -101,8 +101,8 @@ WorkingDirectory={root}
 Environment="PYTHONPATH={src}"
 Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
-MemoryHigh=2G
-MemoryMax=3G
+MemoryHigh=3700M
+MemoryMax=4G
 MemorySwapMax=1G
 ExecStart="{py}" -m betdash.app --worker
 Restart=always

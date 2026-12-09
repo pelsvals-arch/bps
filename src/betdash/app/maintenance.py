@@ -6,11 +6,13 @@ from typing import Any
 
 from betdash.config import Settings
 from betdash.db.repository import Repository
+from betdash.logging_setup import configure_logging
 from betdash.models.trainer import Trainer
 
 
 def run_maintenance(settings: Settings | None = None) -> dict[str, Any]:
     """Refit the model in the heavy contour and return the maintenance report."""
+    configure_logging()
     settings = settings or Settings()
     repository = Repository(settings.db_path)
     trainer = Trainer(repository, settings, heavy_work=True)

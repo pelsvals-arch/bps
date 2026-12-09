@@ -3,8 +3,8 @@ from betdash.app import service
 
 def test_worker_unit_has_tight_memory_limits():
     unit = service.render_worker_unit()
-    assert "MemoryHigh=2G" in unit
-    assert "MemoryMax=3G" in unit
+    assert "MemoryHigh=3700M" in unit
+    assert "MemoryMax=4G" in unit
     assert "MemorySwapMax=1G" in unit
 
 

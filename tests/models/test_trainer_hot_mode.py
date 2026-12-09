@@ -47,6 +47,57 @@ def test_predictions_stay_on_last_run_id(tmp_path):
     assert repo.predictions_for_run(run_id)
 
 
+def test_hot_step_skips_heavy_metrics(tmp_path, monkeypatch):
+    repo = _seed_repo(tmp_path)
+    _add_future_event(repo, "f1")
+    t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")), heavy_work=False)
+    t.step()
+    _add_result_event(repo, uid="e2")
+
+    calls: list[str] = []
+
+    def _forbidden(name: str):
+        def _raise(*args, **kwargs):
+            calls.append(name)
+            raise AssertionError(f"hot step must not run {name}")
+
+        return _raise
+
+    monkeypatch.setattr(Trainer, "_build_metrics", _forbidden("_build_metrics"))
+    monkeypatch.setattr(Trainer, "_walk_forward_oof_rows", _forbidden("_walk_forward_oof_rows"))
+
+    t.step()
+
+    assert calls == []
+
+
+def test_light_metrics_reuses_state_evaluation(tmp_path):
+    t = _trainer(tmp_path, heavy_work=False)
+    t._state["blend_alpha"] = 0.35
+    t._state["calibration_breakpoints"] = [[0.0, 0.5, 1.0]]
+    t._state["model_backend"] = "xgboost"
+
+    metrics = t._light_metrics([{"event_uid": "a", "sport": "tennis"}], [{"event_uid": "b"}])
+
+    assert metrics["samples"] == 1
+    assert metrics["new_samples"] == 1
+    assert metrics["sports"] == ["tennis"]
+    assert metrics["model_type"] == "xgboost"
+    assert metrics["blend_alpha"] == 0.35
+    assert metrics["calibration_breakpoints"] == [[0.0, 0.5, 1.0]]
+    assert "oof_brier" not in metrics
+
+
+def test_hot_first_run_without_rows_uses_light_metrics(tmp_path):
+    t = _trainer(tmp_path, heavy_work=False)
+    assert t._state.get("last_run_id") is None
+
+    run = t.step()
+
+    assert run.run_id
+    assert t._state["last_run_id"] == run.run_id
+
+
 def test_new_rows_reuse_prediction_run(tmp_path):
     repo = _seed_repo(tmp_path)
     _add_future_event(repo, "f1")

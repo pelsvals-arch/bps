@@ -1296,6 +1296,29 @@ class Trainer:
             logger.exception("settled prediction feedback failed")
             return {}
 
+    def _light_metrics(
+        self,
+        processed_rows: list[dict[str, Any]],
+        new_rows: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Counters for the hot contour without the heavy walk-forward evaluation.
+
+        Full evaluation (walk-forward OOF, per-row score distributions) needs
+        more memory than the hot cgroup allows and is what the maintenance
+        contour exists for.  Reusing the persisted blend state keeps the
+        predictions identical while skipping that work.
+        """
+        sports = sorted({str(row["sport"]) for row in processed_rows if row.get("sport")})
+        return {
+            "samples": len(processed_rows),
+            "new_samples": len(new_rows),
+            "sports": sports,
+            "model_type": self._state.get("model_backend"),
+            "blend_alpha": float(self._state.get("blend_alpha") or 0.0),
+            "calibration_breakpoints": self._state.get("calibration_breakpoints"),
+            "heavy_metrics": False,
+        }
+
     def _build_metrics(
         self,
         processed_rows: list[dict[str, Any]],
@@ -2223,15 +2246,20 @@ class Trainer:
                     created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
                 )
                 oof_started = time.perf_counter()
-                oof_rows = self._walk_forward_oof_rows(processed_rows)
-                logger.info("trainer: initial OOF took %.1fs", time.perf_counter() - oof_started)
-                metrics = self._build_metrics(
-                    processed_rows,
-                    [],
-                    self._walk_forward_summary_from_oof_rows(oof_rows),
-                    oof_rows=oof_rows,
-                    run_id=run.run_id,
-                )
+                if self._heavy_work:
+                    oof_rows = self._walk_forward_oof_rows(processed_rows)
+                    logger.info(
+                        "trainer: initial OOF took %.1fs", time.perf_counter() - oof_started
+                    )
+                    metrics = self._build_metrics(
+                        processed_rows,
+                        [],
+                        self._walk_forward_summary_from_oof_rows(oof_rows),
+                        oof_rows=oof_rows,
+                        run_id=run.run_id,
+                    )
+                else:
+                    metrics = self._light_metrics(processed_rows, [])
                 metrics["no_op"] = True
                 self._write_model_run(run, metrics=metrics)
                 preds = self._generate_predictions(
@@ -2398,12 +2426,16 @@ class Trainer:
         processed_rows = deduped
 
         phase_started = time.monotonic()
-        oof_rows = self._walk_forward_oof_rows(processed_rows)
-        logger.info("trainer: walk-forward OOF took %.1fs", time.monotonic() - phase_started)
-        phase_started = time.monotonic()
-        if self._stop_event.is_set():
-            return self._stopped_run()
-        wf = self._walk_forward_summary_from_oof_rows(oof_rows)
+        if self._heavy_work:
+            oof_rows = self._walk_forward_oof_rows(processed_rows)
+            logger.info("trainer: walk-forward OOF took %.1fs", time.monotonic() - phase_started)
+            phase_started = time.monotonic()
+            if self._stop_event.is_set():
+                return self._stopped_run()
+            wf = self._walk_forward_summary_from_oof_rows(oof_rows)
+        else:
+            oof_rows = []
+            wf = {}
         selected_backend = str(state_snapshot.get("model_backend") or "") or None
         should_compare = self._comparison_enabled()
         model_next = self._fit_model(
@@ -2420,8 +2452,12 @@ class Trainer:
             features_version=FEATURES_VERSION,
             created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
         )
-        metrics = self._build_metrics(
-            processed_rows, new_rows, wf, oof_rows=oof_rows, run_id=run.run_id
+        metrics = (
+            self._build_metrics(
+                processed_rows, new_rows, wf, oof_rows=oof_rows, run_id=run.run_id
+            )
+            if self._heavy_work
+            else self._light_metrics(processed_rows, new_rows)
         )
         self._write_model_run(run, metrics=metrics)
         # Predictions live in one long-lived run: the model run above is only
