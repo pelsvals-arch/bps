@@ -18,7 +18,9 @@ def _trainer(tmp_path, **kwargs) -> Trainer:
 
 
 def test_comparison_disabled_in_hot_mode(tmp_path, monkeypatch):
-    monkeypatch.setattr(Trainer, "_should_compare_backends", staticmethod(lambda runs, backend: True))
+    monkeypatch.setattr(
+        Trainer, "_should_compare_backends", staticmethod(lambda runs, backend: True)
+    )
     assert _trainer(tmp_path, heavy_work=False)._comparison_enabled() is False
     assert _trainer(tmp_path, heavy_work=True)._comparison_enabled() is True
 
@@ -29,8 +31,12 @@ def test_hot_step_skips_backend_comparison(tmp_path, monkeypatch):
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")), heavy_work=False)
     t._state["last_run_id"] = "base"
     calls = []
-    monkeypatch.setattr(trainer_module, "compare_backends_by_simulation", lambda *a, **k: calls.append(1) or {})
-    monkeypatch.setattr(Trainer, "_should_compare_backends", staticmethod(lambda runs, backend: True))
+    monkeypatch.setattr(
+        trainer_module, "compare_backends_by_simulation", lambda *a, **k: calls.append(1) or {}
+    )
+    monkeypatch.setattr(
+        Trainer, "_should_compare_backends", staticmethod(lambda runs, backend: True)
+    )
     t.step()
     assert calls == []
 

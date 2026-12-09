@@ -207,8 +207,12 @@ def test_prediction_outcome_settles_linked_cross_script_result(tmp_path):
     db_path = tmp_path / "linked.db"
     repo = Repository(str(db_path))
     conn = sqlite3.connect(str(db_path))
-    conn.execute("CREATE TABLE IF NOT EXISTS sackmann_matches (tour TEXT, winner_name TEXT, loser_name TEXT)")
-    conn.execute("INSERT INTO sackmann_matches(tour,winner_name,loser_name) VALUES('ATP','Andrej Djokic','Nina Zabrdac')")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS sackmann_matches (tour TEXT, winner_name TEXT, loser_name TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO sackmann_matches(tour,winner_name,loser_name) VALUES('ATP','Andrej Djokic','Nina Zabrdac')"
+    )
     now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
     conn.execute(
         "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
@@ -274,8 +278,6 @@ def test_outcome_rejects_unrelated_resolution():
     row = {"participant_a": "A", "participant_b": "B", "score": "6-4 6-4"}
 
     assert (
-        prediction_outcomes_module._outcome(
-            ["name:x", "name:y"], row, UnrelatedResolver(), {}
-        )
+        prediction_outcomes_module._outcome(["name:x", "name:y"], row, UnrelatedResolver(), {})
         is None
     )

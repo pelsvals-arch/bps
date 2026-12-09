@@ -8,6 +8,24 @@ def test_maintenance_flag_runs_maintenance(monkeypatch):
     assert calls == ["m"]
 
 
+def test_maintenance_flag_returns_nonzero_when_maintenance_reports_errors(monkeypatch):
+    monkeypatch.setattr(cli, "run_maintenance", lambda: {"errors": ["boom"]})
+    assert cli.main(["--maintenance"]) == 1
+
+
+def test_maintenance_flag_returns_zero_when_maintenance_has_no_errors(monkeypatch):
+    monkeypatch.setattr(cli, "run_maintenance", lambda: {"errors": []})
+    assert cli.main(["--maintenance"]) == 0
+
+
+def test_maintenance_typer_command_returns_nonzero_when_maintenance_reports_errors(monkeypatch):
+    from typer.testing import CliRunner
+
+    monkeypatch.setattr(cli, "run_maintenance", lambda: {"errors": ["boom"]})
+    result = CliRunner().invoke(cli.app, ["maintenance"])
+    assert result.exit_code == 1
+
+
 def test_maintenance_report_flag_prints_report(monkeypatch, capsys):
     monkeypatch.setattr(cli, "read_maintenance_report", lambda path: {"created_at": "x"})
     assert cli.main(["--maintenance-report"]) == 0

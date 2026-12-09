@@ -1305,6 +1305,7 @@ class Repository:
     def save_score_distribution(self, row: dict[str, Any]) -> None:
         """Store one provider's score distribution for an event and model run."""
         self.save_score_distributions([row])
+
     def save_score_distributions(
         self,
         rows: list[dict[str, Any]],

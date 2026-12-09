@@ -91,6 +91,42 @@ def test_reload_picks_up_new_artifact_mtime(tmp_path):
     assert artifact_path(tmp_path / "ckpt").exists()
 
 
+def test_save_does_not_overwrite_artifact_changed_since_load(tmp_path):
+    import os
+    import pickle
+    from dataclasses import replace
+
+    t = _trainer(tmp_path)
+    checkpoint_dir = tmp_path / "ckpt"
+    original = ModelArtifact(
+        features_version=t._state["features_version"],
+        backend_type="original",
+        blend_components=(),
+        blend_weight=0.5,
+        model={"type": "stub", "model": None, "features": []},
+        rows_digest=t._rows_digest(),
+        rows_count=0,
+        sklearn_version=__import__("sklearn").__version__,
+        created_at="2026-12-08T00:00:00+00:00",
+        source="hot",
+    )
+    path = save_model_artifact(checkpoint_dir, original)
+    t._model = {"type": "stub", "model": None, "features": []}
+    t._artifact_mtime_ns = path.stat().st_mtime_ns
+    t._artifact_signature = ("stale",)
+
+    replacement = replace(original, backend_type="maintenance", source="maintenance")
+    save_model_artifact(checkpoint_dir, replacement)
+    replacement_mtime = path.stat().st_mtime_ns
+    os.utime(path, ns=(path.stat().st_atime_ns, replacement_mtime + 1_000_000))
+
+    t._save_model_artifact("hot")
+
+    with path.open("rb") as handle:
+        saved = pickle.load(handle)
+    assert saved.backend_type == "maintenance"
+
+
 def test_save_artifact_failure_is_contained(tmp_path, monkeypatch, caplog):
     t = _trainer(tmp_path)
     t._model = {"type": "stub", "model": None, "features": []}

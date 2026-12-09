@@ -51,9 +51,7 @@ def _outcome(
         if resolver is None:
             return None
         name_cache = cache if cache is not None else {}
-        canonical_pids = tuple(
-            sorted(_resolved_pid(p, resolver, name_cache) for p in participants)
-        )
+        canonical_pids = tuple(sorted(_resolved_pid(p, resolver, name_cache) for p in participants))
         raw_a = _resolved_pid(raw_a, resolver, name_cache)
         raw_b = _resolved_pid(raw_b, resolver, name_cache)
         if sorted((raw_a, raw_b)) != list(canonical_pids):

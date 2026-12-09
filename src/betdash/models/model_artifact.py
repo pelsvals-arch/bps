@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import logging
 import os
 import pickle
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -73,8 +75,7 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     _atomic_write_bytes(path, text.encode("utf-8"))
 
 
-def save_model_artifact(checkpoint_dir: str | Path, artifact: ModelArtifact) -> Path:
-    """Atomically persist the artifact pickle and its metadata sidecar."""
+def _write_model_artifact(checkpoint_dir: str | Path, artifact: ModelArtifact) -> Path:
     directory = Path(checkpoint_dir)
     directory.mkdir(parents=True, exist_ok=True)
     path = artifact_path(directory)
@@ -95,6 +96,47 @@ def save_model_artifact(checkpoint_dir: str | Path, artifact: ModelArtifact) -> 
     return path
 
 
+def _artifact_mtime_ns(checkpoint_dir: str | Path) -> int | None:
+    try:
+        return artifact_path(checkpoint_dir).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+@contextmanager
+def _artifact_lock(checkpoint_dir: str | Path):
+    directory = Path(checkpoint_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    lock_path = artifact_path(directory).with_name(artifact_path(directory).name + ".lock")
+    with lock_path.open("a+b") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def save_model_artifact(
+    checkpoint_dir: str | Path,
+    artifact: ModelArtifact,
+    *,
+    require_unchanged: bool = False,
+    expected_mtime_ns: int | None = None,
+) -> Path | None:
+    """Atomically persist the artifact pickle and its metadata sidecar.
+
+    With ``require_unchanged``, refuse to replace an artifact changed by
+    another writer since ``expected_mtime_ns``. The check and writes are
+    serialized between cooperating hot/maintenance processes.
+    """
+    if not require_unchanged:
+        return _write_model_artifact(checkpoint_dir, artifact)
+    with _artifact_lock(checkpoint_dir):
+        if _artifact_mtime_ns(checkpoint_dir) != expected_mtime_ns:
+            return None
+        return _write_model_artifact(checkpoint_dir, artifact)
+
+
 def load_model_artifact(
     checkpoint_dir: str | Path,
     *,
@@ -107,8 +149,12 @@ def load_model_artifact(
         logger.debug("No trainer model artifact at %s", path)
         return None
     try:
-        with path.open("rb") as handle:
-            artifact = pickle.load(handle)
+        with _artifact_lock(checkpoint_dir):
+            if not path.exists():
+                logger.debug("No trainer model artifact at %s", path)
+                return None
+            with path.open("rb") as handle:
+                artifact = pickle.load(handle)
         if not isinstance(artifact, ModelArtifact):
             raise TypeError(f"unexpected artifact type {type(artifact)!r}")
         if artifact.format != ARTIFACT_FORMAT:
@@ -134,9 +180,7 @@ def read_maintenance_report(checkpoint_dir: str | Path) -> dict[str, Any] | None
     return payload if isinstance(payload, dict) else None
 
 
-def write_maintenance_report(
-    checkpoint_dir: str | Path, payload: Mapping[str, Any]
-) -> Path:
+def write_maintenance_report(checkpoint_dir: str | Path, payload: Mapping[str, Any]) -> Path:
     """Atomically write the maintenance report."""
     directory = Path(checkpoint_dir)
     directory.mkdir(parents=True, exist_ok=True)

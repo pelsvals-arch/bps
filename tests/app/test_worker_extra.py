@@ -30,6 +30,22 @@ class FakeConnection(sqlite3.Connection):
     pass
 
 
+@pytest.fixture(autouse=True)
+def close_sqlite_connections(monkeypatch: pytest.MonkeyPatch):
+    original_connect = sqlite3.connect
+    connections: list[sqlite3.Connection] = []
+
+    def tracked_connect(*args, **kwargs) -> sqlite3.Connection:
+        connection = original_connect(*args, **kwargs)
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", tracked_connect)
+    yield
+    for connection in reversed(connections):
+        connection.close()
+
+
 def _repository(connection: sqlite3.Connection) -> SimpleNamespace:
     class Repo:
         def connection(self):
@@ -264,7 +280,9 @@ def test_scheduled_jobs_swallow_errors(tmp_path: Path, monkeypatch: pytest.Monke
     worker._backfill_clv()
 
 
-def test_backfill_outcomes_links_before_settling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_backfill_outcomes_links_before_settling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     worker, _, _, _ = _worker(tmp_path)
     calls: list[str] = []
     monkeypatch.setattr(

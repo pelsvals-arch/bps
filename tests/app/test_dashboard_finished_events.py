@@ -115,7 +115,5 @@ def test_finished_event_uids_ignores_broken_links():
 def test_model_predictions_skips_finished_rows(tmp_path, monkeypatch):
     _seed(tmp_path, finished=True)
     rt = StreamlitRuntime(settings=Settings(db_path=str(tmp_path / "db.sqlite")))
-    monkeypatch.setattr(
-        Repository, "predictions", lambda self, limit=200: [{"event_uid": "e1"}]
-    )
+    monkeypatch.setattr(Repository, "predictions", lambda self, limit=200: [{"event_uid": "e1"}])
     assert rt.model_predictions() == []

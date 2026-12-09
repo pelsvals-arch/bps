@@ -402,9 +402,16 @@ class Trainer:
             source=source,
         )
         try:
-            path = save_model_artifact(self.checkpoint_dir, artifact)
+            path = save_model_artifact(
+                self.checkpoint_dir,
+                artifact,
+                require_unchanged=True,
+                expected_mtime_ns=self._artifact_mtime_ns,
+            )
         except Exception:  # noqa: BLE001 - a failed artifact save must not kill the step
             logger.exception("Could not save trainer model artifact")
+            return None
+        if path is None:
             return None
         self._artifact_signature = signature
         self._artifact_mtime_ns = self._artifact_mtime()
@@ -428,7 +435,9 @@ class Trainer:
         try:
             model = self._fit_model(maintenance_rows, skip_comparison=False, record_state=True)
             self._model = model
-            metrics = self._build_metrics(maintenance_rows, [], wf, oof_rows=oof, run_id="maintenance")
+            metrics = self._build_metrics(
+                maintenance_rows, [], wf, oof_rows=oof, run_id="maintenance"
+            )
         except Exception:  # noqa: BLE001
             errors.append(traceback.format_exc())
         artifact_written = False
@@ -593,27 +602,35 @@ class Trainer:
         return 1 if winner == "p1" else 0
 
     def _event_decision_time(self, event_uid: str, start_at: datetime) -> datetime | None:
-        with self.repo.connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT observed_at, is_live
-                FROM odds_snapshots
-                WHERE event_uid = ?
-                ORDER BY observed_at, id
-                """,
-                (event_uid,),
-            ).fetchall()
-        times: list[datetime] = []
-        for row in rows:
-            if bool(row["is_live"]):
-                continue
-            dt = _to_dt(row["observed_at"])
-            if dt is None or dt >= start_at:
-                continue
-            times.append(dt)
-        if not times:
-            return None
-        return max(times)
+        return self._event_decision_times({event_uid: start_at}).get(event_uid)
+
+    def _event_decision_times(self, event_starts: dict[str, datetime]) -> dict[str, datetime]:
+        """Return latest valid pre-start observation per event in one batch query."""
+        times_by_event: dict[str, list[datetime]] = {event_uid: [] for event_uid in event_starts}
+        items = list(event_starts.items())
+        batch_size = 500
+        for offset in range(0, len(items), batch_size):
+            chunk = items[offset : offset + batch_size]
+            placeholders = ", ".join("?" for _ in chunk)
+            with self.repo.connection() as conn:
+                rows = conn.execute(
+                    f"""
+                    SELECT event_uid, observed_at, is_live
+                    FROM odds_snapshots
+                    WHERE event_uid IN ({placeholders})
+                    """,
+                    [event_uid for event_uid, _start_at in chunk],
+                ).fetchall()
+            for row in rows:
+                event_uid = str(row["event_uid"])
+                start_at = event_starts.get(event_uid)
+                if start_at is None or bool(row["is_live"]):
+                    continue
+                observed_at = _to_dt(row["observed_at"])
+                if observed_at is None or observed_at >= start_at:
+                    continue
+                times_by_event.setdefault(event_uid, []).append(observed_at)
+        return {event_uid: max(times) for event_uid, times in times_by_event.items() if times}
 
     @staticmethod
     def _market_p1_from_snapshots(
@@ -668,16 +685,24 @@ class Trainer:
             candidates.append((start_at, event.event_uid, event, result, int(actual)))
 
         candidates.sort(key=lambda x: (x[0], x[1]))
+        tennis_candidates = [
+            candidate for candidate in candidates if str(candidate[2].sport) == TENNIS_ONLY_SPORT
+        ]
+        relevant_candidates = (
+            tennis_candidates if limit is None else tennis_candidates[: max(1, int(limit))]
+        )
+        event_starts = {
+            event_uid: start_at
+            for start_at, event_uid, event, _result, _actual in relevant_candidates
+        }
+        decision_times = self._event_decision_times(event_starts) if event_starts else {}
         new_rows: list[dict[str, Any]] = []
         for start_at, _uid, event, result, actual in candidates:
             if self._stop_event.is_set():
                 break
             if str(event.sport) != TENNIS_ONLY_SPORT:
                 continue
-            # Resolve the decision time lazily: it is a per-event DB query, and
-            # doing it for every historical candidate made each bounded step
-            # scan the whole backlog before processing `limit` rows.
-            observed_at = self._event_decision_time(event.event_uid, start_at)
+            observed_at = decision_times.get(event.event_uid)
             if observed_at is None:
                 observed_at = start_at - timedelta(minutes=1)
             sport = TENNIS_ONLY_SPORT
@@ -1766,8 +1791,7 @@ class Trainer:
     ) -> list[dict[str, Any]]:
         events = sorted(
             self.repo.events_for_resolution(),
-            key=lambda event: _to_dt(event.start_at)
-            or datetime.max.replace(tzinfo=timezone.utc),
+            key=lambda event: _to_dt(event.start_at) or datetime.max.replace(tzinfo=timezone.utc),
         )
         all_results = list(self.repo.results())
         results = {str(row["event_uid"]) for row in all_results}
@@ -2149,8 +2173,10 @@ class Trainer:
             start = _to_dt(row.get("event_start_at"))
             if start is not None and start < retention_floor:
                 continue
-            if uid not in deferred and uid not in started and not (
-                start is not None and start < now
+            if (
+                uid not in deferred
+                and uid not in started
+                and not (start is not None and start < now)
             ):
                 continue
             merged.setdefault(self._prediction_row_key(row), dict(row))
@@ -2245,9 +2271,7 @@ class Trainer:
             model_next = (
                 self._model
                 if model_loaded
-                else self._fit_model(
-                    processed_rows, skip_comparison=not self._comparison_enabled()
-                )
+                else self._fit_model(processed_rows, skip_comparison=not self._comparison_enabled())
             )
             # Without any training rows the fallback model is deterministic, so
             # existing predictions stay valid across restarts even though the
@@ -2328,7 +2352,9 @@ class Trainer:
                     for event in self.repo.events_for_resolution()
                 }
                 started_uids = {
-                    uid for uid, start in current_starts.items() if start is not None and start < now
+                    uid
+                    for uid, start in current_starts.items()
+                    if start is not None and start < now
                 }
                 if changed_uids is not None:
                     changed_uids |= pending_before
@@ -2479,9 +2505,7 @@ class Trainer:
             created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
         )
         metrics = (
-            self._build_metrics(
-                processed_rows, new_rows, wf, oof_rows=oof_rows, run_id=run.run_id
-            )
+            self._build_metrics(processed_rows, new_rows, wf, oof_rows=oof_rows, run_id=run.run_id)
             if self._heavy_work
             else self._light_metrics(processed_rows, new_rows)
         )
@@ -2491,9 +2515,7 @@ class Trainer:
         # and lets deferred events keep their stored rows.
         previous_run_id = str(state_snapshot.get("last_run_id") or "")
         prediction_run_id = previous_run_id or run.run_id
-        existing = (
-            self.repo.predictions_for_run(prediction_run_id) if previous_run_id else []
-        )
+        existing = self.repo.predictions_for_run(prediction_run_id) if previous_run_id else []
         preds = self._generate_predictions(
             prediction_run_id,
             model_next,
@@ -2516,7 +2538,8 @@ class Trainer:
             started_uids={
                 str(event.event_uid)
                 for event in self.repo.events_for_resolution()
-                if _to_dt(event.start_at) is not None and _to_dt(event.start_at) < merge_now
+                if (event_started_at := _to_dt(event.start_at)) is not None
+                and event_started_at < merge_now
             },
         )
         self.repo.replace_predictions(prediction_run_id, preds)

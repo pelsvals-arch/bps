@@ -149,6 +149,9 @@ def _sackmann_canonical_name(value: str, repo: Repository | None = None) -> str:
 
 
 SACKMANN_CACHE_MAX_ENTRIES = 8
+# Sackmann records only tournament start, not match time. Exclude tournaments
+# that have not conservatively finished rather than risk including later matches.
+SACKMANN_TOURNAMENT_EMBARGO_DAYS = 7
 _SACKMANN_ROWS_CACHE: dict[tuple[str, str, int], list[tuple[Any, ...]]] = {}
 
 
@@ -180,7 +183,9 @@ def _tennis_sackmann_features(
 ) -> dict[str, Any]:
     p1 = _sackmann_canonical_name(p1, repo)
     p2 = _sackmann_canonical_name(p2, repo)
-    cutoff = start_at.strftime("%Y%m%d")
+    tournament_cutoff = (start_at - timedelta(days=SACKMANN_TOURNAMENT_EMBARGO_DAYS)).strftime(
+        "%Y%m%d"
+    )
     window_start = (start_at - timedelta(days=5 * 365)).strftime("%Y%m%d")
     cutoff_ord = start_at.date().toordinal()
     db_key = str(getattr(repo, "path", ""))
@@ -190,13 +195,13 @@ def _tennis_sackmann_features(
             total = int(
                 conn.execute(
                     "SELECT COUNT(*) FROM sackmann_matches WHERE tourney_date < ? AND tourney_date >= ?",
-                    (cutoff, window_start),
+                    (tournament_cutoff, window_start),
                 ).fetchone()[0]
             )
     except Exception:
         logger.debug("features: sackmann lookup failed for %s vs %s", p1, p2, exc_info=True)
         return {}
-    cache_key = (db_key, cutoff, total)
+    cache_key = (db_key, tournament_cutoff, total)
     rows = _SACKMANN_ROWS_CACHE.get(cache_key)
     if rows is None:
         with repo.connection() as conn:
@@ -209,7 +214,7 @@ def _tennis_sackmann_features(
                 WHERE tourney_date < ? AND tourney_date >= ?
                 ORDER BY tourney_date, tourney_id, match_num
                 """,
-                (cutoff, window_start),
+                (tournament_cutoff, window_start),
             ).fetchall()
         _remember_sackmann_rows(cache_key, rows)
     from collections import defaultdict

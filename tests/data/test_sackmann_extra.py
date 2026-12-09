@@ -15,8 +15,7 @@ def test_ensure_tables_adds_rank_columns_to_an_old_schema(tmp_path):
     conn = sqlite3.connect(db)
     try:
         conn.execute(
-            "CREATE TABLE sackmann_matches "
-            "(tourney_date TEXT, winner_id INTEGER, loser_id INTEGER)"
+            "CREATE TABLE sackmann_matches (tourney_date TEXT, winner_id INTEGER, loser_id INTEGER)"
         )
         ensure_sackmann_tables(conn)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(sackmann_matches)")}

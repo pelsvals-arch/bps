@@ -170,3 +170,33 @@ def test_truncation_removes_data_the_features_would_otherwise_use(tmp_path):
     # the workload windows if the as_of cutoff were ignored.
     assert full["p1_matches_7d"] > cut["p1_matches_7d"]
     assert full != cut
+
+
+def test_sackmann_excludes_matches_from_tournaments_that_may_not_have_finished(tmp_path):
+    from betdash.models.features import _tennis_sackmann_features
+
+    repo = Repository(str(tmp_path / "sackmann.sqlite"))
+    conn = sqlite3.connect(repo.path)
+    try:
+        ensure_sackmann_tables(conn)
+        conn.execute(
+            """
+            INSERT INTO sackmann_matches(
+                tour, tourney_id, tourney_name, surface, tourney_date, match_num,
+                winner_id, winner_name, loser_id, loser_name, score, best_of
+            ) VALUES ('atp', 'in-progress', 'Test', 'Hard', '20260314', 1,
+                      1, 'Alice', 2, 'Bob', '6-4 6-4', 3)
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    features = _tennis_sackmann_features(
+        repo,
+        "Alice",
+        "Carol",
+        datetime(2026, 3, 15, tzinfo=timezone.utc),
+    )
+
+    assert features["p1_matches_30"] == 0

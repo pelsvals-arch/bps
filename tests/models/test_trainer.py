@@ -1114,6 +1114,42 @@ def test_event_decision_time_skips_live_and_unusable_snapshots(tmp_path):
     assert trainer._event_decision_time("e1", start) == start - timedelta(hours=2)
 
 
+def test_collect_new_rows_batches_event_decision_time_without_changing_output(tmp_path):
+    repo = _seed_repo(tmp_path)
+    _add_result_event(repo, "e2", "p3", "p4")
+    settings = Settings(checkpoint_dir=str(tmp_path / "ckpt"))
+    expected_trainer = Trainer(repo, settings)
+    expected = expected_trainer._collect_new_rows({}, {}, set())
+
+    actual_trainer = Trainer(repo, settings)
+
+    def fail_per_event_query(*args, **kwargs):
+        raise AssertionError("event decision time must be batched")
+
+    actual_trainer._event_decision_time = fail_per_event_query
+    actual = actual_trainer._collect_new_rows({}, {}, set())
+
+    assert actual == expected
+
+
+def test_collect_new_rows_batches_only_candidates_needed_for_limit(tmp_path):
+    repo = _seed_repo(tmp_path)
+    _add_result_event(repo, "e2", "p3", "p4")
+    _add_result_event(repo, "e3", "p5", "p6")
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    requested_batches = []
+
+    def empty_decision_times(event_starts):
+        requested_batches.append(set(event_starts))
+        return {}
+
+    trainer._event_decision_times = empty_decision_times
+    rows = trainer._collect_new_rows({}, {}, set(), limit=1)
+
+    assert len(rows) == 1
+    assert requested_batches == [{rows[0]["event_uid"]}]
+
+
 def test_market_p1_from_snapshots_skips_unusable_observations():
     from types import SimpleNamespace
 

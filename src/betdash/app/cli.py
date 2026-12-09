@@ -116,10 +116,16 @@ def worker_cmd() -> None:
     run_worker()
 
 
+def _maintenance_failed(report: object) -> bool:
+    return isinstance(report, dict) and bool(report.get("errors"))
+
+
 @app.command("maintenance")
 def maintenance_cmd() -> None:
     """Run the heavy maintenance pass (refit, OOF, metrics, artifact)."""
-    run_maintenance()
+    report = run_maintenance()
+    if _maintenance_failed(report):
+        raise typer.Exit(code=1)
 
 
 @app.command("maintenance-report")
@@ -718,8 +724,7 @@ def main(argv: list[str] | None = None) -> int:
         remove_worker_cmd()
         return 0
     if args.maintenance:
-        maintenance_cmd()
-        return 0
+        return 1 if _maintenance_failed(run_maintenance()) else 0
     if args.maintenance_report:
         maintenance_report_cmd()
         return 0

@@ -48,9 +48,7 @@ def test_save_and_load_roundtrip(tmp_path):
 def test_load_rejects_other_features_version(tmp_path):
     save_model_artifact(tmp_path, _artifact())
     assert (
-        load_model_artifact(
-            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v2"
-        )
+        load_model_artifact(tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v2")
         is None
     )
 
@@ -58,17 +56,14 @@ def test_load_rejects_other_features_version(tmp_path):
 def test_load_rejects_other_rows_digest(tmp_path):
     save_model_artifact(tmp_path, _artifact())
     assert (
-        load_model_artifact(tmp_path, rows_digest_value="deadbeef", features_version="v1")
-        is None
+        load_model_artifact(tmp_path, rows_digest_value="deadbeef", features_version="v1") is None
     )
 
 
 def test_load_rejects_other_sklearn_version(tmp_path):
     save_model_artifact(tmp_path, _artifact(sklearn_version="0.0.1"))
     assert (
-        load_model_artifact(
-            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
-        )
+        load_model_artifact(tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1")
         is None
     )
 
@@ -76,9 +71,7 @@ def test_load_rejects_other_sklearn_version(tmp_path):
 def test_load_rejects_corrupt_file(tmp_path):
     artifact_path(tmp_path).write_bytes(b"not a pickle")
     assert (
-        load_model_artifact(
-            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
-        )
+        load_model_artifact(tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1")
         is None
     )
 
@@ -90,9 +83,7 @@ def test_rows_digest_ignores_order():
 def test_load_rejects_foreign_payload(tmp_path):
     artifact_path(tmp_path).write_bytes(pickle.dumps({"not": "an artifact"}))
     assert (
-        load_model_artifact(
-            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
-        )
+        load_model_artifact(tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1")
         is None
     )
 
@@ -100,9 +91,7 @@ def test_load_rejects_foreign_payload(tmp_path):
 def test_load_rejects_unknown_format(tmp_path):
     save_model_artifact(tmp_path, _artifact(format=999))
     assert (
-        load_model_artifact(
-            tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
-        )
+        load_model_artifact(tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1")
         is None
     )
 
@@ -110,9 +99,7 @@ def test_load_rejects_unknown_format(tmp_path):
 def test_missing_artifact_is_not_a_warning(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         assert (
-            load_model_artifact(
-                tmp_path, rows_digest_value="deadbeef", features_version="v1"
-            )
+            load_model_artifact(tmp_path, rows_digest_value="deadbeef", features_version="v1")
             is None
         )
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -137,3 +124,65 @@ def test_save_survives_concurrent_writer(tmp_path, monkeypatch):
     )
     assert loaded is not None
     assert loaded.backend_type == "outer"
+
+
+def test_load_waits_for_artifact_lock(tmp_path):
+    import threading
+
+    from betdash.models.model_artifact import _artifact_lock
+
+    save_model_artifact(tmp_path, _artifact())
+    loaded = []
+    started = threading.Event()
+    finished = threading.Event()
+
+    def read_artifact() -> None:
+        started.set()
+        loaded.append(
+            load_model_artifact(
+                tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+            )
+        )
+        finished.set()
+
+    with _artifact_lock(tmp_path):
+        thread = threading.Thread(target=read_artifact)
+        thread.start()
+        assert started.wait(1.0)
+        assert not finished.wait(0.05)
+
+    assert finished.wait(1.0)
+    thread.join(1.0)
+    assert loaded[0] is not None
+
+
+def test_load_rechecks_artifact_after_waiting_for_lock(tmp_path):
+    import threading
+
+    from betdash.models.model_artifact import _artifact_lock
+
+    path = artifact_path(tmp_path)
+    save_model_artifact(tmp_path, _artifact())
+    loaded = []
+    started = threading.Event()
+    finished = threading.Event()
+
+    def read_artifact() -> None:
+        started.set()
+        loaded.append(
+            load_model_artifact(
+                tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+            )
+        )
+        finished.set()
+
+    with _artifact_lock(tmp_path):
+        thread = threading.Thread(target=read_artifact)
+        thread.start()
+        assert started.wait(1.0)
+        assert not finished.wait(0.05)
+        path.unlink()
+
+    assert finished.wait(1.0)
+    thread.join(1.0)
+    assert loaded[0] is None

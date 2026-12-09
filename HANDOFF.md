@@ -1,0 +1,211 @@
+# Betdash — состояние проекта
+
+Снимок: **2026-12-09**. Основание: текущий репозиторий, `docs/ops/background-worker.md`, исходники, проверки и история этой сессии.
+
+## 1. Git и коммиты
+
+- **Каталог:** `/home/bfg/Документы/Проект по умолчанию`
+- **Пакет:** `betdash` `1.0.0`
+- **Репозиторий:** `git@github.com:pelsvals-arch/bps.git`
+- **Ветка:** `feat/worker-24-7-split`
+- **База:** `main`; `merge-base(main, HEAD)` ранее был `351f015448ece53b4c90fb547cf6a89014c15f5b`.
+- **Локальный HEAD:** `9ee46fe2dde531500e05b5599bf64342406d5b40` — `chore(workspace): checkpoint all verified changes`.
+- **Коммит `9ee46fe`:** все 72 ранее незакоммиченных файла (64 изменённых + 7 новых), включая пользовательские правки; **не запушен**. Отдельным этим файлом `HANDOFF.md` создаётся после снимка и также не коммитится.
+- **Кэш удалённого состояния:** `origin/feat/worker-24-7-split` указывает на `1ac7d4f`; локальная ветка на один коммит впереди. Полная передача на `origin` не выполнена; актуальный `git fetch`/создание PR в этом шаге не проверялись.
+- **Ранее отправленные коммиты ветки:** `351f015`, `c42338f`, `ae4272d`, `95c25ae`, `192bc60`, `447c785`, `97ca554`, `56fb513`, `074111f`, `5228d94`, `e8837b5`, `3adae25`, `3705a6d`, `e503bec`, `d550de4`, `20fdb4e`, `33970cb`, `dd56c83`, `1ac7d4f`.
+- **PR:** создание Pull Request не подтверждено; `gh` CLI недоступен. Условный URL: `https://github.com/pelsvals-arch/bps/pull/new/feat/worker-24-7-split`.
+- Ничего из исходного дерева не удалялось и не откатывалось. Контекст проекта отделён от Git-истории: старая история разговора может быть очищена/сжата без влияния на код.
+
+## 2. Проверка
+
+На **коммите `9ee46fe`**, до добавления `HANDOFF.md`, выполнены полные проверки:
+
+```bash
+.venv/bin/ruff check src tests
+.venv/bin/python -m pytest -q
+git diff --check
+```
+
+Результат:
+
+- `ruff`: **All checks passed!**
+- `pytest`: **TOTAL 12538 statements, 0 missed, 100.00% coverage**; требование 60% выполнено; `FAILED` нет.
+- `git diff --check`: чисто.
+- Рабочее дерево после коммита `9ee46fe` было чистым; сейчас ожидается только некоммиченный `HANDOFF.md`.
+
+После создания этого файла проверки нужно повторить, но он не влияет на Python-код, тесты или Ruff-конфигурацию.
+
+## 3. Цель и ограничения
+
+- Сделать **betdash работоспособным 24/7** в рамках памяти/CPU; не переписывать модели предсказания, не менять публичный API без отдельного запроса и не ослаблять проверки.
+- **Прогнозы завершённых и начавшихся матчей нельзя терять.** Дашборд скрывает завершённые матчи из активных видов, но сохраняет прогнозы и результаты для проверки результативности.
+- Сохранять пользовательские изменения. `git reset --hard`, `git clean`, force-push, переписывание опубликованной истории и удаление веток без отдельного явного разрешения не допускаются.
+- Модель **Python `>=3.12,<3.15`**; Ruff/Pyright `pythonVersion = 3.12`; project formatter/linter target `py312`.
+- Стиль проекта: TDD, `ruff check src tests`, полный `pytest`, **100% coverage gate**; форматирование и документация согласованы с существующим кодом. Проектный `AGENTS.md` в корне не найден.
+
+## 4. Архитектура
+
+### 4.1 Hot contour
+
+**`betdash-worker.service`**, `src/betdash/app/worker.py`, `src/betdash/models/trainer.py`.
+
+- `Collector` + `Trainer(..., heavy_work=False)`, запуск каждые `POLL_SECONDS=90`; `max_instances=1`, `coalesce=True`.
+- Коллектор опрашивает букмекеров; hot trainer только инкрементально обновляет прогнозы; модель лёгкая, полный backend comparison и полный OOF/metrics не выполняются.
+- **Модельный артефакт:** `data/checkpoints/trainer_model.pkl` + `data/checkpoints/trainer_model.json`; загрузка и hot-reload по изменению; атомарная запись; pickle protocol 5; отсутствие/повреждение артефакта не должно ронять worker.
+- **Checkpoint:** `data/checkpoints/trainer_checkpoint.json`; отдельно `trainer_maintenance_report.json`.
+- **Прогнозы:** в одном длинноживущем `last_run_id`, через `replace_predictions`, а не создание нового prediction run каждый шаг. Новые run id нужны для metrics/`model_runs`, если `last_run_id` отсутствует.
+- **Бюджет:** `PREDICTION_REFRESH_BUDGET_SECONDS=60` на проход; при исчерпании события попадают в `pending_prediction_uids` (лимит 1000, дальше откладываются); уже сохранённые строки не теряются. Уже начавшиеся события обрабатываются, но их prediction work не должен обрезаться `_keep_prediction_rows` раньше бюджета.
+- **Память unit:** `MemoryHigh=3700M`, `MemoryMax=4G`, `MemorySwapMax=1G`. `MemoryHigh` близко к `MemoryMax`, потому что cgroup учитывает page cache SQLite; слишком низкий soft-limit вызывает reclaim thrashing. Жёсткий OOM-killer остаётся backstop.
+- Логирование через `src/betdash/logging_setup.py::configure_logging`; hot step пишет временные метки collection/fit/prediction; `_log_memory_usage`, `data/logs/betdash-worker.log`, `.err.log`.
+
+### 4.2 Maintenance contour
+
+**`betdash-maintenance.service` + `betdash-maintenance.timer`.**
+
+- Timer: `OnCalendar=*-*-* 04:30:00`, `Persistent=true`, `RandomizedDelaySec=600`, `WantedBy=timers.target`; checked active/enabled.
+- Service `Type=oneshot`, `Nice=10`, `MemoryHigh=4G`, `MemoryMax=6G`, `MemorySwapMax=2G`.
+- `src/betdash/app/maintenance.py::run_maintenance(settings)`.
+- `Trainer.run_maintenance()`: walk-forward OOF, полное обучение, backend comparison, metrics; пишет **только** model artifact + metadata + maintenance report; **не пишет** DB, checkpoint или прогнозы.
+- Защита race: повторно читает on-disk checkpoint digest перед artifact write; изменившийся checkpoint запрещает запись; `artifact_written=False` означает backend не считается сохранённым; errors/report сохраняются, ошибки artifact-save содержатся; отсутствие checkpoint на digest-check считается unchanged, повреждённый checkpoint — changed.
+- CLI: `python -m betdash.app --maintenance`, `--maintenance-report`, `--install-worker`, `--remove-worker`. Есть Typer-команды; установка `install-worker`.
+
+### 4.3 Dashboard
+
+`src/betdash/app/dashboard.py`, Streamlit.
+
+- `StreamlitRuntime(..., heavy_work=False)`.
+- `_finished_event_uids(repo)` объединяет `repo.results()` и `repo.linked_prediction_event_uids()`, tolerant к отсутствующим/сломанным методам.
+- **`opportunity_feed`, `market_depth`, `model_predictions` исключают завершённые event_uid.**
+- **Завершённые прогнозы и результаты не удаляются.** Системный `betdash.service` active; `DASHBOARD_WORKERS_ENABLED=0`; прямой Streamlit без systemd может запускать свои workers.
+- Последняя проверка: завершённые матчи не найдены в активных `opportunity_feed`/`model_predictions`; записи остаются в хранилище.
+
+### 4.4 Прочие запущенные компоненты
+
+Checked active in this session:
+
+- `betdash.service`
+- `betdash-worker.service`
+- `betdash-flashscore.service`
+- `betdash-maintenance.timer`
+- `betdash-paper-trade.timer`
+
+Current worker snapshot at check time: `MemoryCurrent=3488641024`, `MemoryPeak=3670540288`, `NRestarts=1`; this is a transient runtime value, not a test invariant. Flashscore и paper-trade не входят в основные правки hot/maintenance contour, но включены и активны.
+
+## 5. Главные исправления в `9ee46fe`
+
+### 5.1 24/7 worker + memory
+
+- Лёгкий hot contour / тяжёлый daily maintenance contour вместо полного cold step в 90-секундном worker.
+- Ограниченный `_generate_predictions`, `pending_prediction_uids`, `_keep_prediction_rows`, `_merge_deferred_rows`, `_cap_pending_prediction_uids`, preservation уже сохранённых строк для deferred/started events.
+- `_build_metrics`, OOF, full fit, backend comparison убраны из hot contour; оставлены `_light_metrics`.
+- Model artifact atomic persistence/load/reload, metadata, unique temp names, failure containment, `rows_digest`, features version, `sklearn_version`, `rows_count`, backend/blend fields.
+- `run_maintenance`, `maintenance_report`, `render_maintenance_units`, systemd timer/service, `render_worker_unit` memory reduction.
+- `fair_odds` фильтрует `float(o) > 1.0` и `math.isfinite(float(o))`; невалидные `inf`, `nan`, пустые/не поддержанные quotes не ломают расчёт; пустой валидный список возвращает `[]`.
+- `pythonVersion` correction `3.14` → `3.12`, matching `requires-python`.
+
+### 5.2 Prediction retention and result matching
+
+- `prediction_keep_days=30`; строки хранятся для unresolved/started events до результата либо retention expiry.
+- `PREDICTION_REFRESH_BUDGET_SECONDS`, pending queue, deferred preservation; started events удаляются только по resolved links/results, disappeared/moved/retention rules, не молча при kickoff.
+- `resolved_uids` получают `results` + `linked_prediction_event_uids`.
+- **`prediction_result_links`** связывает prediction event с result event (`confidence`); **`prediction_outcomes`** получает `actual`, `brier`, `log_loss`, `clv`; **`predictions.actual_outcome`** обновляется; `link_prediction_results`.
+- Cross-script matching: `name_resolver.translit_cyrillic`, `SackmannNameResolver`, fuzzy aliases/canonical name matching, нормализация; пара игроков + date matching с **±1 day**; Cyrillic canonical names могут соответствовать Latin results.
+- `_outcome` сравнивает имена через resolver/canonical form, а не только raw string; конфликтующие source-pairs не блокируются `UNIQUE(event_uid, source)`.
+- `backfill_prediction_outcomes` проверяет direct `results.event_uid` и `prediction_result_links`.
+- Hourly `_backfill_outcomes` (`max(3600, POLL_SECONDS*5)`, при 90 = 3600s): `link_prediction_results` → `backfill_prediction_outcomes`; `max_instances=1`, `coalesce=True`. Hourly `_refresh_closing_lines`, `_backfill_clv`.
+- Прочие worker jobs: snapshot retention `PRUNE...`, `snapshot_prune_interval_hours=24`, `SNAPSHOT_KEEP_DAYS=90`; weekly/daily maintenance source details см. `docs/ops/background-worker.md`; calibration drift Monday 05:00; maintenance model separately 04:30.
+
+### 5.3 Broad verified project changes in checkpoint commit
+
+После проверки всех 72 файлов в `9ee46fe` подтверждены дополнительные безопасные fixes/refactors/tests, не меняющие записанные инварианты. Основные области: adapters, analytics, app, backtest, db, live, markets, models, normalize, results, risk, tennis; `mcp_server`; calibration/logreg scaling; name resolution; score/calibration guards; safe clamping; retry cleanup; `fair_odds`; `pyproject`. Никакие тесты не удалены/пропущены, требования не ослаблены; `git diff --check`, Ruff, full coverage green.
+
+## 6. Ключевые инварианты для сверки с чатами
+
+1. `feat/worker-24-7-split`, не `main`; последний проверенный source commit `9ee46fe`, local +1 relative cached `origin`; local commit `9ee46fe` not pushed.
+2. **Full test + Ruff + 100% coverage** at `9ee46fe`: `12538`, `0 missed`.
+3. **No test weakening**; pre-existing test updates only for intentional changed behavior; additional coverage added.
+4. Hot contour `heavy_work=False`, memory `3700M/4G/1G`, `MemorySwapMax=1G`.
+5. Maintenance `4G/6G/2G`, `Nice=10`, daily 04:30 + up to 10 min randomized delay, `Persistent=true`.
+6. Predictions stay under `last_run_id`; deferred rows preserved; `replace_predictions`, not accumulation under new run ids.
+7. Finished events hidden from active dashboard but **never delete predictions/results**; finished state includes `results` + `prediction_result_links`.
+8. Prediction retention `30 days`; matching `±1 day`; cross-script names; result links + outcomes + CLV.
+9. `fair_odds` rejects `inf`, `nan`, values `<=1`, returns `[]` if none valid; `fair_odds([inf, nan, 2.0]) == [1.0]`.
+10. `pythonVersion=3.12`; `requires-python >=3.12,<3.15`.
+11. Runtime user `app.slice` `ManagedOOMMemoryPressure=auto`, not `kill`; original CachyOS `ManagedOOMSwap=kill` remains; runtime drop-ins `90-oomd-override.conf`, `50-ManagedOOMMemoryPressure.conf`. This host-level fix is not part of `9ee46fe`.
+12. Betdash was previously turned off in chat history; current checked state in this session: all listed units active + maintenance timer enabled.
+
+## 7. Known unresolved / deferred (not claimed fixed)
+
+- Historic `_backfill_outcomes` diagnostic showed expensive name matching; it was moved hourly, but final per-event rescans in `link_prediction_results` were not redesigned. A full cheaper incremental matcher remains possible.
+- Backlog collection has been measured at roughly **247–293s for 173–200 rows**, longer than 90s `POLL_SECONDS`, causing `maximum number of running instances reached` / coalescing. Memory no longer hangs, but collection speed remains a scalability issue.
+- Historic scheduler shutdown can log `scheduler stop did not finish within 5.0s`, `collector stop did not finish within 5.0s`; bounded shutdown exists, but real stop causes were not fully diagnosed.
+- Maintenance digest check is TOCTOU; hot reload occurs at step start; a hot step can potentially overwrite a maintenance artifact written mid-step. Unique temp names alone do not establish artifact ordering across both processes.
+- Other deferred review minors include maintenance CLI always exits 0 on reported `errors`, stale `backend_comparison`, null vs `{}`, docs/scheduling details, post-deadline checks already improved, and weekly retention/VACUUM nuances. Check current source before changing; none should be represented as verified failures unless reproduced.
+- Coverage 100% proves tested lines, not 24h OOM-freedom, correct prediction quality, financial profit, or every external adapter. Known adapters `betboom`/`winline` may be `degraded` if external endpoints are unavailable.
+- Real current business accuracy, `prediction_outcomes` counts, profitability, and remote PR status require fresh DB/remote checks; counts seen in history are not permanent invariants.
+
+## 8. Команды восстановления / проверки
+
+```bash
+cd '/home/bfg/Документы/Проект по умолчанию'
+git status --short --branch
+git log -5 --oneline --decorate
+git diff --check
+.venv/bin/ruff check src tests
+.venv/bin/python -m pytest -q
+```
+
+```bash
+# Apply checked unit rendering + runtime changes
+.venv/bin/python -m betdash.app --install-worker
+systemctl --user daemon-reload
+systemctl --user restart betdash-worker.service
+systemctl --user list-timers betdash-maintenance.timer
+```
+
+```bash
+# Turn betdash back on after an explicit turn-off
+systemctl --user enable --now \
+  betdash.service \
+  betdash-worker.service \
+  betdash-flashscore.service \
+  betdash-paper-trade.timer
+systemctl --user enable --now betdash-maintenance.timer
+```
+
+```bash
+# Maintenance and diagnostics
+systemctl --user start betdash-maintenance.service
+.venv/bin/python -m betdash.app --maintenance
+.venv/bin/python -m betdash.app --maintenance-report
+journalctl --user -u betdash-worker.service -n 50 --no-pager
+journalctl --user -u betdash-maintenance.service -n 50 --no-pager
+tail -f data/logs/betdash-worker.log data/logs/betdash-worker.err.log
+```
+
+## 9. Где что описано
+
+- `docs/superpowers/specs/2026-12-08-worker-24-7-split-design.md`
+- `docs/superpowers/plans/2026-12-08-worker-24-7-split.md`
+- `docs/ops/background-worker.md`
+- `.superpowers/sdd/2026-12-08-worker-24-7-split/progress.md` (локальный ledger; может отсутствовать после очистки scratch)
+- `src/betdash/models/model_artifact.py`
+- `src/betdash/models/trainer.py`
+- `src/betdash/app/worker.py`, `maintenance.py`, `service.py`, `dashboard.py`, `cli.py`
+- `src/betdash/analytics/prediction_links.py`, `prediction_outcomes.py`, `market_metrics.py`
+- `src/betdash/db/repository.py`
+- `src/betdash/config.py`, `pyproject.toml`
+
+## 10. Для сверки с чатами
+
+Сверяйте каждое утверждение с метками **verified**, **committed**, **pushed**, **runtime checked**, **tested**, **known unresolved**. В частности:
+
+- `committed` `9ee46fe` ≠ `pushed`; only cached remote at `1ac7d4f`, local ahead 1 before adding `HANDOFF.md`.
+- `full checks passed` applies to source commit `9ee46fe`, not automatically to any later working-tree edits.
+- `active` services is current runtime check, not proof there are no historic restarts; checked `NRestarts=1`, `MemoryPeak`, restarts and logs separately.
+- `full coverage` = `12538 statements, 0 missed, 100.00%`, not proof of real-world quality.
+- `results preserved` ≠ `results matched`; check `prediction_result_links`, `prediction_outcomes`, `results`, and event id/name/date matching separately.
+- `predictions preserved` ≠ `active dashboard shows finished matches`; preservation is intentional, active filtering is intentional.
+- `hourly linking` ≠ `hourly model maintenance`; hot worker hourly outcomes vs daily `betdash-maintenance`.
+- `memory checks passed` ≠ `RAM/CPU can never exhaust`; cgroup and systemd-oomd remain the final safeguards.
+- Stale claims in compressed chats, especially “only 44 predictions”, “no links”, “nothing pushed”, “worker turned off”, or old memory limits `2G/3G`, are superseded by current checks on this snapshot.

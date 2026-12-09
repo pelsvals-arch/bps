@@ -27,7 +27,7 @@ def _write_results_xlsx(path):
 
     sheet = (
         f"<worksheet {_NS}><sheetData>"
-        "<row r=\"1\">"
+        '<row r="1">'
         + cell("A1", "Date")
         + cell("B1", "Winner")
         + cell("C1", "Loser")
