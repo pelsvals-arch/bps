@@ -14,6 +14,7 @@ Why max and not last:
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -79,7 +80,7 @@ def refresh_closing_lines(
         if observed is None or observed >= start_at:
             continue
         odds = float(row["odds_decimal"])
-        if odds <= 1.0:
+        if not math.isfinite(odds) or odds <= 1.0:
             continue
         key = (uid, str(row["market"]), row["line"], str(row["outcome"]))
         book_key = (*key, str(row["bookmaker"]))

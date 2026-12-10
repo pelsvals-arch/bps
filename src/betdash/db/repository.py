@@ -108,6 +108,40 @@ WHERE row_number = 1
 ORDER BY bookmaker, market, outcome, line
 """
 
+_LATEST_SNAPSHOTS_MANY = """
+SELECT
+    event_uid,
+    bookmaker,
+    market,
+    outcome,
+    line,
+    odds_decimal,
+    observed_at,
+    source_event_id,
+    source_url,
+    adapter_version,
+    is_live,
+    payload_hash,
+    market_version,
+    correction_type,
+    supersedes,
+    run_id
+FROM (
+    SELECT
+        *,
+        ROW_NUMBER() OVER (
+            PARTITION BY event_uid, bookmaker, market, outcome, line_key
+            ORDER BY observed_at DESC, id DESC
+        ) AS row_number
+    FROM odds_snapshots
+    WHERE event_uid IN (
+        {placeholders}
+    )
+)
+WHERE row_number = 1
+ORDER BY event_uid, bookmaker, market, outcome, line
+"""
+
 _UPSERT_ADAPTER_HEALTH = """
 INSERT INTO adapter_health (
     bookmaker,
@@ -768,6 +802,28 @@ class Repository:
         with self._connect() as connection:
             rows = connection.execute(_LATEST_SNAPSHOTS, (event_uid,)).fetchall()
         return [_snapshot_from_row(row) for row in rows]
+
+    def last_snapshots_many(self, event_uids: list[str]) -> dict[str, list[Snapshot]]:
+        """Return latest snapshots for each requested event in one batched query.
+
+        Per-event output ordering is preserved: the list for each event is
+        ordered by ``bookmaker, market, outcome, line``.
+        """
+        if not event_uids:
+            return {}
+
+        by_event: dict[str, list[Snapshot]] = {event_uid: [] for event_uid in event_uids}
+        batch_size = 500
+        for offset in range(0, len(event_uids), batch_size):
+            chunk = event_uids[offset : offset + batch_size]
+            placeholders = ", ".join("?" for _ in chunk)
+            sql = _LATEST_SNAPSHOTS_MANY.format(placeholders=placeholders)
+            with self._connect() as connection:
+                rows = connection.execute(sql, chunk).fetchall()
+            for row in rows:
+                event_uid = str(row["event_uid"])
+                by_event.setdefault(event_uid, []).append(_snapshot_from_row(row))
+        return by_event
 
     def event_uids_with_snapshots_after(self, snapshot_id: int) -> set[str]:
         """Event uids that received at least one snapshot with id > snapshot_id."""

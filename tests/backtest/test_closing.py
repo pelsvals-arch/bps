@@ -116,3 +116,36 @@ def test_refresh_closing_lines_returns_zero_when_nothing_qualifies(tmp_path, cap
     assert "No closing lines found" in caplog.text
     with repo.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM closing_lines").fetchone()[0] == 0
+
+
+def test_refresh_closing_lines_skips_non_finite_odds(tmp_path):
+    repo = Repository(str(tmp_path / "non-finite.sqlite"))
+    start = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="e1",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("a", "b"),
+            start_at=start,
+            mapping_confidence=1.0,
+        )
+    )
+    repo.save_snapshots(
+        [
+            Snapshot(
+                event_uid="e1",
+                bookmaker="b1",
+                market="match_winner",
+                outcome="p1",
+                odds_decimal=float("inf"),
+                observed_at=start - timedelta(minutes=10),
+                source_event_id="s1",
+                adapter_version="v1",
+            )
+        ]
+    )
+
+    assert refresh_closing_lines(repo) == 0
+    with repo.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM closing_lines").fetchone()[0] == 0

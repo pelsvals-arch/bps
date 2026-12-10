@@ -122,6 +122,31 @@ def test_last_snapshots_returns_latest_row_per_selection(tmp_path):
     assert len(repo.last_snapshots("other")) == 0
 
 
+def test_last_snapshots_many_returns_batch_equivalence(tmp_path):
+    repo = Repository(str(tmp_path / "bet.sqlite"))
+    later = NOW + timedelta(seconds=90)
+    repo.save_snapshots(
+        [
+            make_snapshot(event_uid="e1", observed_at=NOW, odds_decimal=2.0),
+            make_snapshot(event_uid="e1", observed_at=later, odds_decimal=2.1),
+            make_snapshot(event_uid="e1", outcome="p2", odds_decimal=1.8),
+            make_snapshot(event_uid="e2", observed_at=NOW, odds_decimal=3.0),
+            make_snapshot(event_uid="e2", observed_at=later, odds_decimal=3.1),
+        ]
+    )
+
+    batched = repo.last_snapshots_many(["e1", "e2"])
+
+    assert set(batched) == {"e1", "e2"}
+    for event_uid in ("e1", "e2"):
+        assert batched[event_uid] == repo.last_snapshots(event_uid)
+
+
+def test_last_snapshots_many_empty_returns_empty_dict(tmp_path):
+    repo = Repository(str(tmp_path / "bet.sqlite"))
+    assert repo.last_snapshots_many([]) == {}
+
+
 def test_snapshot_round_trip_preserves_fields(tmp_path):
     repo = Repository(str(tmp_path / "bet.sqlite"))
     snapshot = make_snapshot(source_url="https://example.test/line", is_live=True)

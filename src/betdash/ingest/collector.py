@@ -5,12 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-from typing import Any
+from typing import Any, Callable
 from urllib import request as urlrequest
 from uuid import uuid4
 
@@ -177,6 +178,27 @@ class Collector:
             )
             self._adapter_versions.setdefault(bookmaker, "unknown")
 
+    def _db_write_with_retry(self, fn: Callable[..., int], *args: Any, **kwargs: Any) -> int:
+        """Retry transient SQLite 'database is locked' errors with exponential backoff."""
+        last_exc: Exception | None = None
+        for attempt in range(4):
+            try:
+                return fn(*args, **kwargs)
+            except sqlite3.OperationalError as exc:
+                if "database is locked" not in str(exc):
+                    raise
+                last_exc = exc
+                delay = 0.5 * (2**attempt)
+                logger.warning(
+                    "collector: DB write locked (attempt %d/4), retrying in %.1fs: %s",
+                    attempt + 1,
+                    delay,
+                    exc,
+                )
+                time.sleep(delay)
+        assert last_exc is not None
+        raise last_exc
+
     def _poll_once_locked(
         self,
         run_id: str | None = None,
@@ -272,8 +294,10 @@ class Collector:
         if not snapshots:
             return 0
         try:
-            saved = self.repository.save_ingest_batch(
-                list(events.values()), self._dedupe_snapshots(snapshots)
+            saved = self._db_write_with_retry(
+                self.repository.save_ingest_batch,
+                list(events.values()),
+                self._dedupe_snapshots(snapshots),
             )
         except Exception as exc:
             logger.exception("collector: failed to persist ingest batch")
