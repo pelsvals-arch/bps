@@ -336,7 +336,7 @@ def _fit_for_backend(
             backend,  # type: ignore[arg-type]
             X,
             y,
-            model_path=settings.tabpfn_v2_model_path if backend == "tabpfn_v2" else None,
+            model_path=settings.tabpfn_model_path if backend == "tabpfn" else None,
         )
     except Exception as exc:
         return {"type": backend, "error": str(exc), "features": feature_names}
@@ -502,7 +502,7 @@ def predict_tomorrow_all_models(
     if not rows and train_sackmann:
         rows = _sackmann_training_rows(repo)
         training_source = "sackmann" if rows else "none"
-    backends = [b for b in available_backends() if settings.enable_tabpfn_v2 or b != "tabpfn_v2"]
+    backends = [b for b in available_backends() if settings.enable_tabpfn or b != "tabpfn"]
     if not backends:
         backends = ["logreg"]
 

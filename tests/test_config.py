@@ -17,18 +17,19 @@ def test_settings_defaults():
     assert settings.max_daily_loss == float("inf")
 
 
-def test_settings_tabpfn_v2_defaults():
-    settings = Settings()
+def test_settings_tabpfn_defaults():
+    settings = Settings(_env_file=None)
 
-    assert settings.enable_tabpfn_v2 is False
-    assert settings.tabpfn_v2_model_path is None
+    assert settings.enable_tabpfn is False
+    assert settings.tabpfn_model_path is None
+    assert settings.tabpfn_model_version == "v3.5-fast"
 
 
-def test_settings_tabpfn_v2_can_be_overridden():
-    settings = Settings(enable_tabpfn_v2=True, tabpfn_v2_model_path="/tmp/model.ckpt")
+def test_settings_tabpfn_can_be_overridden():
+    settings = Settings(enable_tabpfn=True, tabpfn_model_path="/tmp/model.ckpt")
 
-    assert settings.enable_tabpfn_v2 is True
-    assert settings.tabpfn_v2_model_path == "/tmp/model.ckpt"
+    assert settings.enable_tabpfn is True
+    assert settings.tabpfn_model_path == "/tmp/model.ckpt"
 
 
 def test_settings_can_be_overridden(monkeypatch, tmp_path):

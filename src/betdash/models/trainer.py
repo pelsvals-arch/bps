@@ -861,27 +861,27 @@ class Trainer:
         X = [[row.get(k, 0.0) for k in feature_names] for row in numeric]
         y = [int(r["actual"]) for r in rows]
         fallback_to_backend = False
-        if self.settings.enable_tabpfn_v2:
+        if self.settings.enable_tabpfn:
             try:
                 from tabpfn import TabPFNClassifier
-                from tabpfn.constants import ModelVersion
+                from betdash.models.estimators import _tabpfn_version
 
                 if len(set(y)) >= 2:
                     import torch
 
                     classifier = TabPFNClassifier.create_default_for_version(
-                        ModelVersion.V2,
-                        model_path=self.settings.tabpfn_v2_model_path or "auto",
+                        _tabpfn_version(self.settings.tabpfn_model_version),
+                        model_path=self.settings.tabpfn_model_path or "auto",
                         device="cuda" if torch.cuda.is_available() else "cpu",
                     )
                     classifier.fit(X, y)
                     if record_state:
-                        self._state["model_backend"] = "tabpfn_v2"
+                        self._state["model_backend"] = "tabpfn"
                         if not skip_comparison:
                             self._state["backend_comparison"] = {}
-                    return {"type": "tabpfn_v2", "model": classifier, "features": feature_names}
+                    return {"type": "tabpfn", "model": classifier, "features": feature_names}
             except Exception:
-                logger.exception("TabPFN v2 training failed; falling back to available backend")
+                logger.exception("TabPFN training failed; falling back to available backend")
                 fallback_to_backend = True
 
         if fallback_to_backend:
@@ -909,7 +909,7 @@ class Trainer:
             names: list[BackendName] = [
                 name
                 for name in available_backends()
-                if self.settings.enable_tabpfn_v2 or name != "tabpfn_v2"
+                if self.settings.enable_tabpfn or name != "tabpfn"
             ]
             # Backend selection never sees the time holdout: it is reserved
             # for the A/B report in scripts/ab_backends.py.
@@ -998,7 +998,7 @@ class Trainer:
             if preferred_backend:
                 candidates = [preferred_backend]
             else:
-                candidates = ["tabpfn_v2"] if self.settings.enable_tabpfn_v2 else ["logreg"]
+                candidates = ["tabpfn"] if self.settings.enable_tabpfn else ["logreg"]
             if "logreg" not in candidates:
                 candidates.append("logreg")
         else:
@@ -1021,9 +1021,10 @@ class Trainer:
                             component,  # type: ignore[arg-type]
                             X,
                             y,
-                            model_path=self.settings.tabpfn_v2_model_path
-                            if component == "tabpfn_v2"
+                            model_path=self.settings.tabpfn_model_path
+                            if component == "tabpfn"
                             else None,
+                            model_version=self.settings.tabpfn_model_version,
                         )
                         fitted.append(
                             {
@@ -1052,7 +1053,8 @@ class Trainer:
                     name,  # type: ignore[arg-type]
                     X,
                     y,
-                    model_path=self.settings.tabpfn_v2_model_path if name == "tabpfn_v2" else None,
+                    model_path=self.settings.tabpfn_model_path if name == "tabpfn" else None,
+                    model_version=self.settings.tabpfn_model_version,
                 )
             except Exception:
                 logger.warning("Trainer backend %s failed; trying fallback", name, exc_info=True)
@@ -1223,7 +1225,7 @@ class Trainer:
             "hist_gb",
             "xgboost",
             "lightgbm",
-            "tabpfn_v2",
+            "tabpfn",
         }:
             names = model["features"]
             clf = model["model"]
@@ -1666,7 +1668,7 @@ class Trainer:
             "samples": len(processed_rows),
             "new_samples": len(new_rows),
             "sports": sorted({str(r.get("sport")) for r in processed_rows}),
-            "tabpfn_v2_enabled": bool(self.settings.enable_tabpfn_v2),
+            "tabpfn_enabled": bool(self.settings.enable_tabpfn),
             "model_type": model_type,
             "walk_forward": wf,
             "processed_event_uids": [str(r.get("event_uid")) for r in processed_rows],
@@ -1698,11 +1700,11 @@ class Trainer:
                 "bootstrap": holdout_ci,
                 "segments": holdout_segments,
             },
-            "tabpfn_v2_decision": {
-                "enabled": bool(self.settings.enable_tabpfn_v2),
+            "tabpfn_decision": {
+                "enabled": bool(self.settings.enable_tabpfn),
                 "reason": (
                     "enabled by configuration"
-                    if self.settings.enable_tabpfn_v2
+                    if self.settings.enable_tabpfn
                     else "disabled: no holdout A/B with a CI excluding 0 in its favor "
                     "(see docs/ops/model-backends.md)"
                 ),

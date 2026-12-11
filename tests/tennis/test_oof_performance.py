@@ -75,7 +75,7 @@ def test_blend_repository_lookup_is_indexed_by_event_uid():
     assert "for (event_uid, run_id), distributions in grouped.items()" not in text
 
 
-def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, monkeypatch):
+def test_tabpfn_oof_probabilities_work_with_calibration_and_blend(tmp_path, monkeypatch):
     import types
 
     tabpfn = types.ModuleType("tabpfn")
@@ -94,13 +94,13 @@ def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, m
 
     tabpfn.TabPFNClassifier = FakeTabPFNClassifier
     constants = types.ModuleType("tabpfn.constants")
-    constants.ModelVersion = types.SimpleNamespace(V2="v2")
+    constants.ModelVersion = types.SimpleNamespace(V3_5_FAST="v3.5-fast")
     monkeypatch.setitem(sys.modules, "tabpfn", tabpfn)
     monkeypatch.setitem(sys.modules, "tabpfn.constants", constants)
 
     trainer = Trainer(
         Repository(str(tmp_path / "oof.db")),
-        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn_v2=True),
+        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn=True),
     )
     rows = [
         _oof_row("e1", 1, 1, 0.7),
@@ -119,8 +119,8 @@ def test_tabpfn_v2_oof_probabilities_work_with_calibration_and_blend(tmp_path, m
     metrics = trainer._build_metrics(rows, rows, {}, oof_rows=oof)
     blended = apply_blend(p_model=0.7, p_market=0.65, alpha=alpha)
 
-    assert metrics["tabpfn_v2_enabled"] is True
-    assert metrics["model_type"] == "tabpfn_v2"
+    assert metrics["tabpfn_enabled"] is True
+    assert metrics["model_type"] == "tabpfn"
     assert metrics["oof_samples"] == 2
     assert 0.0 <= metrics["blend_alpha"] <= 1.0
     assert 0.0 <= blended <= 1.0

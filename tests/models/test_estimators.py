@@ -225,7 +225,7 @@ def test_fit_backend_rejects_unavailable_optional_backends(monkeypatch):
     with pytest.raises(RuntimeError, match="lightgbm is not installed"):
         estimators.fit_backend("lightgbm", [[0.0], [1.0]], [0, 1])
     with pytest.raises(RuntimeError, match="tabpfn is not installed"):
-        estimators.fit_backend("tabpfn_v2", [[0.0], [1.0]], [0, 1])
+        estimators.fit_backend("tabpfn", [[0.0], [1.0]], [0, 1])
 
 
 def test_fit_backend_tabpfn_wires_version_path_and_device(monkeypatch):
@@ -243,16 +243,16 @@ def test_fit_backend_tabpfn_wires_version_path_and_device(monkeypatch):
 
     fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: True))
     fake_tabpfn = types.SimpleNamespace(TabPFNClassifier=FakeTabPFN)
-    fake_constants = types.SimpleNamespace(ModelVersion=types.SimpleNamespace(V2="v2"))
+    fake_constants = types.SimpleNamespace(ModelVersion=types.SimpleNamespace(V3_5_FAST="v3.5-fast"))
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setitem(sys.modules, "tabpfn", fake_tabpfn)
     monkeypatch.setitem(sys.modules, "tabpfn.constants", fake_constants)
-    monkeypatch.setattr(estimators, "available_backends", lambda: ["tabpfn_v2"])
+    monkeypatch.setattr(estimators, "available_backends", lambda: ["tabpfn"])
 
-    model = estimators.fit_backend("tabpfn_v2", [[0.0], [1.0]], [0, 1], model_path="/models/tabpfn")
+    model = estimators.fit_backend("tabpfn", [[0.0], [1.0]], [0, 1], model_path="/models/tabpfn")
 
     assert isinstance(model, FakeTabPFN)
-    assert created["args"] == ("v2", "/models/tabpfn", "cuda")
+    assert created["args"] == ("v3.5-fast", "/models/tabpfn", "cuda")
     assert created["fit"] == ([[0.0], [1.0]], [0, 1])
 
 

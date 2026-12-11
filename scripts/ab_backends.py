@@ -77,7 +77,7 @@ def _blend_entry(
     seed: int,
 ) -> dict[str, Any] | None:
     eligible = sorted(
-        (name for name in report if name != "tabpfn_v2" and int(report[name].get("n") or 0) > 0),
+        (name for name in report if name != "tabpfn" and int(report[name].get("n") or 0) > 0),
         key=lambda name: float(report[name]["log_loss"]),
     )
     if len(eligible) < 2:
@@ -99,16 +99,16 @@ def _blend_entry(
 
 def tabpfn_decision(report: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Enable TabPFN v2 only when the holdout CI clearly favours it."""
-    entry = report.get("tabpfn_v2") or {}
+    entry = report.get("tabpfn") or {}
     ci = (entry.get("ci") or {}).get("delta_log_loss") or {}
     lo = ci.get("lo")
     if int(entry.get("n") or 0) > 0 and lo is not None and float(lo) > 0:
         return {
             "enable": True,
-            "reason": "holdout 95% CI for delta log-loss excludes 0 in favour of tabpfn_v2",
+            "reason": "holdout 95% CI for delta log-loss excludes 0 in favour of tabpfn",
         }
     if int(entry.get("n") or 0) == 0:
-        return {"enable": False, "reason": "no tabpfn_v2 holdout predictions"}
+        return {"enable": False, "reason": "no tabpfn holdout predictions"}
     return {
         "enable": False,
         "reason": "holdout CI includes 0 or favours the baseline; keep it disabled",
@@ -119,7 +119,7 @@ def blend_decision(report: dict[str, dict[str, Any]]) -> dict[str, Any]:
     candidates = {
         name: entry
         for name, entry in report.items()
-        if name != "tabpfn_v2" and int(entry.get("n") or 0) > 0
+        if name != "tabpfn" and int(entry.get("n") or 0) > 0
     }
     if not candidates:
         return {"backend": None, "reason": "no holdout predictions"}
@@ -142,7 +142,7 @@ def build_report(
     }
     scores = {name: _scores(pairs) for name, pairs in predictions.items()}
     baseline = min(
-        (name for name in scores if name != "tabpfn_v2"),
+        (name for name in scores if name != "tabpfn"),
         key=lambda name: float(scores[name]["log_loss"]),
         default=None,
     )
@@ -165,7 +165,7 @@ def build_report(
         "holdout_rows": len(holdout_rows),
         "baseline": baseline,
         "report": report,
-        "tabpfn_v2_decision": tabpfn_decision(report),
+        "tabpfn_decision": tabpfn_decision(report),
         "blend_decision": blend_decision(report),
     }
 
@@ -194,7 +194,7 @@ def render_report(payload: dict[str, Any]) -> str:
             f"{_fmt(entry.get('brier')):>9}{_fmt(entry.get('delta_log_loss')):>11}"
             f"{_fmt(ci.get('lo')):>9}{_fmt(ci.get('hi')):>9}"
         )
-    tabpfn = payload["tabpfn_v2_decision"]
+    tabpfn = payload["tabpfn_decision"]
     lines.append(
         f"TabPFN v2: {'ENABLE' if tabpfn['enable'] else 'keep disabled'} - {tabpfn['reason']}"
     )
@@ -217,7 +217,7 @@ def main() -> int:
     parser.add_argument(
         "--no-tabpfn",
         action="store_true",
-        help="Exclude tabpfn_v2 from the A/B even when installed",
+        help="Exclude tabpfn from the A/B even when installed",
     )
     args = parser.parse_args()
 
@@ -227,7 +227,7 @@ def main() -> int:
     rows = load_checkpoint_rows(checkpoint_dir)
     names: list[BackendName] = available_backends()
     if args.no_tabpfn:
-        names = [name for name in names if name != "tabpfn_v2"]
+        names = [name for name in names if name != "tabpfn"]
     payload = build_report(rows, days, names, args.bootstrap, args.seed)
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))

@@ -11,3 +11,18 @@ try:
     import torch  # noqa: F401
 except Exception:
     pass
+
+import pytest
+from pydantic_settings import SettingsConfigDict
+
+from betdash.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _isolate_settings_from_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests independent from the project's .env file."""
+    monkeypatch.setattr(
+        Settings,
+        "model_config",
+        SettingsConfigDict(env_file=None, env_file_encoding="utf-8", extra="ignore"),
+    )

@@ -15,7 +15,24 @@ from betdash.models.trainer_helpers import walk_forward_windows
 
 logger = logging.getLogger(__name__)
 
-BackendName = Literal["logreg", "hist_gb", "xgboost", "lightgbm", "tabpfn_v2"]
+BackendName = Literal["logreg", "hist_gb", "xgboost", "lightgbm", "catboost", "tabpfn"]
+
+_TABPFN_VERSIONS = {
+    "v3.5": "V3_5",
+    "v3_5": "V3_5",
+    "v3.5-fast": "V3_5_FAST",
+    "v3.5_fast": "V3_5_FAST",
+    "v3_5_fast": "V3_5_FAST",
+}
+
+
+def _tabpfn_version(name: str) -> Any:
+    from tabpfn.constants import ModelVersion
+
+    attr = _TABPFN_VERSIONS.get(name.strip().lower())
+    if attr is None:
+        raise ValueError(f"unknown tabpfn version: {name}")
+    return getattr(ModelVersion, attr)
 _EPS = 1e-12
 
 
@@ -33,8 +50,13 @@ def available_backends() -> list[BackendName]:
     except (ImportError, ValueError):
         pass
     try:
+        if importlib.util.find_spec("catboost") is not None:
+            names.append("catboost")
+    except (ImportError, ValueError):
+        pass
+    try:
         if importlib.util.find_spec("tabpfn") is not None:
-            names.append("tabpfn_v2")
+            names.append("tabpfn")
     except (ImportError, ValueError):
         pass
     return names
@@ -67,6 +89,7 @@ def fit_backend(
     y: list[int],
     *,
     model_path: str | None = None,
+    model_version: str = "v3.5-fast",
     params: dict[str, Any] | None = None,
 ) -> Any:
     """Fit a backend on a numeric matrix and binary targets."""
@@ -108,9 +131,15 @@ def fit_backend(
             "eval_metric": "logloss",
             "verbosity": 0,
             "random_state": 0,
+            "device": "cuda",
+            "tree_method": "hist",
         }
         settings.update(_tuned_overrides(name, params))
-        return XGBClassifier(**settings).fit(X, targets)
+        try:
+            return XGBClassifier(**settings).fit(X, targets)
+        except Exception:
+            settings.pop("device", None)
+            return XGBClassifier(**settings).fit(X, targets)
     if name == "lightgbm":
         if "lightgbm" not in available_backends():
             raise RuntimeError("lightgbm is not installed")
@@ -124,18 +153,38 @@ def fit_backend(
             "verbose": -1,
             "n_jobs": 1,
             "random_state": 0,
+            "device": "cuda",
         }
         settings.update(_tuned_overrides(name, params))
-        return LGBMClassifier(**settings).fit(np.asarray(X, dtype=float), targets)
-    if name == "tabpfn_v2":
-        if "tabpfn_v2" not in available_backends():
+        try:
+            return LGBMClassifier(**settings).fit(np.asarray(X, dtype=float), targets)
+        except Exception:
+            settings.pop("device", None)
+            return LGBMClassifier(**settings).fit(np.asarray(X, dtype=float), targets)
+    if name == "catboost":
+        if "catboost" not in available_backends():
+            raise RuntimeError("catboost is not installed")
+        from catboost import CatBoostClassifier
+
+        settings = {
+            "iterations": 200,
+            "depth": 4,
+            "learning_rate": 0.05,
+            "loss_function": "Logloss",
+            "verbose": False,
+            "random_seed": 0,
+            "allow_writing_files": False,
+        }
+        settings.update(_tuned_overrides(name, params))
+        return CatBoostClassifier(**settings).fit(np.asarray(X, dtype=float), targets)
+    if name == "tabpfn":
+        if "tabpfn" not in available_backends():
             raise RuntimeError("tabpfn is not installed")
         import torch
         from tabpfn import TabPFNClassifier
-        from tabpfn.constants import ModelVersion
 
         classifier = TabPFNClassifier.create_default_for_version(
-            ModelVersion.V2,
+            _tabpfn_version(model_version),
             model_path=model_path or "auto",
             device="cuda" if torch.cuda.is_available() else "cpu",
         )

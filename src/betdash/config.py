@@ -35,8 +35,9 @@ class Settings(BaseSettings):
     snapshot_prune_interval_hours: int = 24
     bookmaker_hosts: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_BOOKMAKER_HOSTS))
     checkpoint_dir: str = "data/checkpoints"
-    enable_tabpfn_v2: bool = False
-    tabpfn_v2_model_path: str | None = None
+    enable_tabpfn: bool = False
+    tabpfn_model_path: str | None = None
+    tabpfn_model_version: str = "v3.5-fast"
     model_backend: str = "auto"
     backend_tuning_enabled: bool = False
     backend_tuning_rows_limit: int = 1500

@@ -238,7 +238,7 @@ def main() -> int:
         elo["tennis"].update(p1n, p2n, score_a=float(row.actual))
         glicko["tennis"].update(p1n, p2n, score_a=float(row.actual))
 
-    backends = [b for b in available_backends() if settings.enable_tabpfn_v2 or b != "tabpfn_v2"]
+    backends = [b for b in available_backends() if settings.enable_tabpfn or b != "tabpfn"]
     jobs = max(1, min(int(args.jobs), len(backends))) if backends else 1
     report: dict[str, Any] = {
         "training_rows": len(X),

@@ -28,8 +28,8 @@ def _entry(log_loss: float, n: int = 10, lo: float = -0.01) -> dict:
 def test_tabpfn_decision_requires_ci_above_zero():
     module = _load()
 
-    enabled = module.tabpfn_decision({"tabpfn_v2": _entry(0.4, lo=0.01)})
-    uncertain = module.tabpfn_decision({"tabpfn_v2": _entry(0.4, lo=-0.01)})
+    enabled = module.tabpfn_decision({"tabpfn": _entry(0.4, lo=0.01)})
+    uncertain = module.tabpfn_decision({"tabpfn": _entry(0.4, lo=-0.01)})
     missing = module.tabpfn_decision({})
 
     assert enabled["enable"] is True
@@ -42,7 +42,7 @@ def test_blend_decision_picks_lowest_holdout_log_loss():
     report = {
         "logreg": _entry(0.6),
         "hist_gb": _entry(0.5),
-        "tabpfn_v2": _entry(0.2),
+        "tabpfn": _entry(0.2),
     }
 
     decision = module.blend_decision(report)
@@ -55,12 +55,12 @@ def test_blend_entry_uses_top_two_non_tabpfn_backends():
     predictions = {
         "hist_gb": [(0.8, 1, {"event_uid": "a"}), (0.2, 0, {"event_uid": "b"})],
         "logreg": [(0.6, 1, {"event_uid": "a"}), (0.4, 0, {"event_uid": "b"})],
-        "tabpfn_v2": [(0.9, 1, {"event_uid": "a"}), (0.1, 0, {"event_uid": "b"})],
+        "tabpfn": [(0.9, 1, {"event_uid": "a"}), (0.1, 0, {"event_uid": "b"})],
     }
     report = {
         "hist_gb": _entry(0.3),
         "logreg": _entry(0.5),
-        "tabpfn_v2": _entry(0.1),
+        "tabpfn": _entry(0.1),
     }
 
     blend = module._blend_entry(predictions, report, "hist_gb", 50, 7)

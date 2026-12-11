@@ -443,7 +443,7 @@ def main() -> int:
         ingest_report = {"espn": espn, "tennis_explorer": te}
 
     rows, elo, glicko, history, h2h = build_training_rows(repo, max_rows=args.max_train_rows)
-    backends = [b for b in available_backends() if settings.enable_tabpfn_v2 or b != "tabpfn_v2"]
+    backends = [b for b in available_backends() if settings.enable_tabpfn or b != "tabpfn"]
     evaluation = _evaluate_backends(rows, backends, args.jobs)
     models, feature_names, fit_errors = _fit_models(rows, backends, args.jobs)
 

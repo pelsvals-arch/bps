@@ -559,7 +559,10 @@ class Repository:
             connection = sqlite3.connect(self.path)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA busy_timeout = 30000")
+        if not read_only:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA synchronous = NORMAL")
         ready = self._schema_ready() if (ensure_schema and not read_only) else True
         try:
             if ensure_schema and not read_only and not ready:
