@@ -1186,6 +1186,26 @@ class StreamlitRuntime:
         ]
         st.dataframe(df[show_cols] if show_cols else df, width="stretch")
 
+    def _latest_score_run_id(self) -> str | None:
+        """Newest model run id, so the screen does not parse every stored run.
+
+        Older runs stay in the database as history; loading all of them costs
+        hundreds of megabytes of JSON per render.
+        """
+        loader = getattr(self.repository, "model_runs", None)
+        if loader is None:
+            return None
+        try:
+            runs = loader(limit=1)
+        except Exception:
+            logger.debug("could not read model runs", exc_info=True)
+            return None
+        for run in runs or []:
+            run_id = str(run.get("run_id") or "").strip()
+            if run_id:
+                return run_id
+        return None
+
     def _render_score_markets(self, st: Any, px: Any) -> None:
         st.header("Score markets")
         st.caption(
@@ -1195,7 +1215,9 @@ class StreamlitRuntime:
         if self.repository is None:
             st.info("Repository is not configured.")
             return
-        distributions = self.repository.score_distributions()
+        distributions = self.repository.score_distributions(
+            model_run_id=self._latest_score_run_id()
+        )
         if not distributions:
             st.info("Score distributions are not available yet. Run the trainer first.")
             return

@@ -324,6 +324,7 @@ class RecordingRepository(Repository):
         self.snapshot_calls = []
         self.event_upserts = []
         self.ingest_batches = []
+        self.ingest_kwargs = []
 
     def save_snapshots(self, snapshots):
         self.snapshot_calls.append(list(snapshots))
@@ -333,8 +334,9 @@ class RecordingRepository(Repository):
         self.event_upserts.append(canonical.event_uid)
         return super().upsert_canonical_event(canonical)
 
-    def save_ingest_batch(self, events, snapshots):
+    def save_ingest_batch(self, events, snapshots, **kwargs):
         self.ingest_batches.append((list(events), list(snapshots)))
+        self.ingest_kwargs.append(dict(kwargs))
         self.event_upserts.extend(e.event_uid for e in events)
         self.snapshot_calls.append(list(snapshots))
         return super().save_ingest_batch(events, snapshots)
@@ -357,6 +359,7 @@ def test_poll_once_batches_writes(tmp_path):
     assert len(repo.snapshot_calls) == 1
     assert len(repo.snapshot_calls[0]) == 2
     assert len(repo.event_upserts) == 1
+    assert repo.ingest_kwargs == [{"collapse_repeats": True}]
 
 
 def test_poll_once_deduplicates_snapshots(tmp_path):
@@ -381,7 +384,7 @@ class FailingEventRepository(RecordingRepository):
             raise ValueError("bad canonical")
         return super().upsert_canonical_event(canonical)
 
-    def save_ingest_batch(self, events, snapshots):
+    def save_ingest_batch(self, events, snapshots, **kwargs):
         if any(e.event_uid == self.failing_uid for e in events):
             raise ValueError("bad canonical")
         return super().save_ingest_batch(events, snapshots)

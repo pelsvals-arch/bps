@@ -65,6 +65,36 @@ PYTHONPATH=src python3 -m betdash.app doctor
 
 Если метрика `backend_comparison` в `model_runs` помечена `_meta.stale=true`, сравнение бэкендов давно не обновлялось — проверьте отчёт maintenance.
 
+## Рост размера БД
+
+`odds_snapshots` пишется каждые несколько секунд, и до 90 % строк — это повтор
+цены, которая не менялась. Обслуживание:
+
+```bash
+# сколько мусора (по умолчанию dry-run, ничего не меняет)
+.venv/bin/python -m betdash.app compact-snapshots
+# удалить повторы и лишние индексы; --vacuum переписывает файл (нужен остановленный worker)
+systemctl --user stop betdash-worker.service
+.venv/bin/python -m betdash.app compact-snapshots --apply --vacuum
+systemctl --user start betdash-worker.service
+```
+
+`compact-snapshots` оставляет первую **и последнюю** строку каждой серии
+одинаковых цен (partition по `event_uid, bookmaker, market, outcome, line_key,
+adapter_version`), не трогает live-строки и удаляет избыточные индексы
+`idx_odds_snapshots_upsert_key` и `idx_odds_snapshots_adapter_version`.
+Последняя строка серии нужна, чтобы неменявшаяся цена всё ещё попадала в окна,
+которые отсчитываются назад от старта матча (closing lines смотрят на 24 часа):
+если хранить только начало серии, событие с давно застывшей ценой потеряет
+closing line. Побочный эффект: в бэктесте меньше точек принятия решения
+(уникальные `observed_at`), потому что исчезают опросы без изменения цены.
+
+Коллектор теперь склеивает повторы ещё на входе
+(`save_ingest_batch(..., collapse_repeats=True)`): если цена не изменилась,
+новая строка не пишется, а у последней строки серии обновляется `observed_at`.
+Поэтому серия всегда «свежая» для окон closing lines, а база не растёт
+на 90 % впустую. Старые повторы убирает `compact-snapshots`.
+
 ## Удаление
 
 ```bash

@@ -393,7 +393,7 @@ def test_score_markets_without_repository():
 
 def test_score_markets_without_distributions():
     runtime = _runtime()
-    runtime.repository = SimpleNamespace(score_distributions=lambda: [])
+    runtime.repository = SimpleNamespace(score_distributions=lambda model_run_id=None: [])
     st = _St()
 
     runtime._render_score_markets(st, px=None)
@@ -401,10 +401,29 @@ def test_score_markets_without_distributions():
     assert st.infos == ["Score distributions are not available yet. Run the trainer first."]
 
 
+def test_score_markets_reads_only_the_newest_model_run(monkeypatch):
+    runtime = _runtime()
+    seen = {}
+
+    def _score_distributions(model_run_id=None):
+        seen["model_run_id"] = model_run_id
+        return []
+
+    runtime.repository = SimpleNamespace(
+        model_runs=lambda limit=1: [{"run_id": "run-newest"}],
+        score_distributions=_score_distributions,
+    )
+    st = _St()
+
+    runtime._render_score_markets(st, px=None)
+
+    assert seen["model_run_id"] == "run-newest"
+
+
 def test_score_markets_without_fresh_quotes(monkeypatch):
     runtime = _runtime()
     runtime.repository = SimpleNamespace(
-        score_distributions=lambda: [{"event_uid": "e1", "provider": "blend"}],
+        score_distributions=lambda model_run_id=None: [{"event_uid": "e1", "provider": "blend"}],
         last_snapshots=lambda uid: [],
     )
     monkeypatch.setattr(dashboard, "score_market_rows", lambda *args: [])
@@ -433,7 +452,7 @@ def _score_row(value_ev):
 def test_score_markets_drops_empty_value_columns(monkeypatch):
     runtime = _runtime()
     runtime.repository = SimpleNamespace(
-        score_distributions=lambda: [{"event_uid": "e1", "provider": "blend"}],
+        score_distributions=lambda model_run_id=None: [{"event_uid": "e1", "provider": "blend"}],
         last_snapshots=lambda uid: [],
     )
     monkeypatch.setattr(dashboard, "score_market_rows", lambda *args: [_score_row(None)])
@@ -449,7 +468,9 @@ def test_score_markets_drops_empty_value_columns(monkeypatch):
 def test_score_markets_keeps_value_columns_when_available(monkeypatch):
     runtime = _runtime()
     runtime.repository = SimpleNamespace(
-        score_distributions=lambda: [{"event_uid": "e1", "provider": "empirical"}],
+        score_distributions=lambda model_run_id=None: [
+            {"event_uid": "e1", "provider": "empirical"}
+        ],
         last_snapshots=lambda uid: [],
     )
     monkeypatch.setattr(dashboard, "score_market_rows", lambda *args: [_score_row(0.2)])

@@ -298,6 +298,7 @@ class Collector:
                 self.repository.save_ingest_batch,
                 list(events.values()),
                 self._dedupe_snapshots(snapshots),
+                collapse_repeats=True,
             )
         except Exception as exc:
             logger.exception("collector: failed to persist ingest batch")

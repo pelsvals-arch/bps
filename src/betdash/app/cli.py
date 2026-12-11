@@ -402,6 +402,25 @@ def prune_players_cmd(
         raise typer.Exit(1)
 
 
+@app.command("compact-snapshots")
+def compact_snapshots_command(
+    dry_run: bool = typer.Option(True, "--dry-run/--apply", help="Default is a read-only report."),
+    vacuum: bool = typer.Option(
+        False,
+        "--vacuum/--no-vacuum",
+        help="VACUUM afterwards. Needs an idle DB; the worker must be stopped.",
+    ),
+    batch: int = typer.Option(50, "--batch", min=1, help="Events per write transaction."),
+) -> None:
+    """Drop odds snapshots that only repeat the previous price of the same line."""
+    from betdash.db.maintenance import compact_snapshots as compact
+
+    res = compact(Settings().db_path, dry_run=dry_run, vacuum=vacuum, batch=batch)
+    typer.echo(json.dumps(res, default=str, indent=2))
+    if not res.get("ok"):
+        raise typer.Exit(1)
+
+
 @app.command("refresh-closing")
 def refresh_closing_cmd() -> None:
     n = refresh_closing_lines(_repo())

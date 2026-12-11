@@ -145,6 +145,131 @@ def prune_old_snapshots(
         conn.close()
 
 
+_REDUNDANT_SNAPSHOT_INDEXES = (
+    "idx_odds_snapshots_upsert_key",
+    "idx_odds_snapshots_adapter_version",
+)
+
+_SERIES_PARTITION = "PARTITION BY event_uid, bookmaker, market, outcome, line_key, adapter_version"
+
+
+def _repeat_predicate(placeholders: str) -> str:
+    # Keep the first and the last row of every unchanged run. Dropping the run's
+    # newest row would hide a price that never moved from windows that start
+    # later (e.g. closing lines look 24h back, 68h back would be lost).
+    return f"""
+        SELECT id FROM (
+            SELECT id, odds_decimal, LAG(odds_decimal) OVER (
+                {_SERIES_PARTITION} ORDER BY observed_at, id
+            ) AS prev, LEAD(odds_decimal) OVER (
+                {_SERIES_PARTITION} ORDER BY observed_at, id
+            ) AS following
+            FROM odds_snapshots
+            WHERE is_live = 0 AND event_uid IN ({placeholders})
+        ) WHERE prev IS NOT NULL AND odds_decimal = prev
+          AND following IS NOT NULL AND odds_decimal = following
+    """
+
+
+def _index_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {str(row[1]) for row in conn.execute(f"PRAGMA index_list({table})")}
+
+
+def compact_snapshots(
+    db_path: str | Path,
+    *,
+    dry_run: bool = True,
+    vacuum: bool = False,
+    batch: int = 50,
+) -> dict[str, Any]:
+    """Collapse repeated, unchanged prices in ``odds_snapshots``.
+
+    A price that is re-stored on every poll adds no information: the same
+    ``odds_decimal`` for the same event/book/market/outcome/line/adapter is
+    repeated until it changes. Keeping only the first row of each run leaves
+    every consumer (closing lines, features, backtests) reading the same
+    numbers with a fraction of the rows.
+
+    Live snapshots are left untouched, and rows are processed event by event so
+    the write transaction stays short and memory stays flat.
+    """
+    if batch < 1:
+        return {"ok": False, "error": "batch_must_be_positive"}
+    path = Path(db_path)
+    if not path.exists():
+        return {"ok": False, "error": "db_not_found", "db_path": str(path)}
+    conn = _connect(path)
+    candidates = 0
+    deleted = 0
+    indexes_dropped = 0
+    vacuumed = False
+    try:
+        try:
+            events = [
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT DISTINCT event_uid FROM odds_snapshots WHERE is_live = 0 "
+                    "ORDER BY event_uid"
+                ).fetchall()
+            ]
+        except sqlite3.OperationalError as exc:
+            if not _is_busy_error(exc):
+                raise
+            return {"ok": False, "error": "database_locked", "db_path": str(path)}
+        for start in range(0, len(events), batch):
+            chunk = events[start : start + batch]
+            placeholders = ",".join("?" for _ in chunk)
+            try:
+                row = conn.execute(
+                    f"SELECT COUNT(*) FROM ({_repeat_predicate(placeholders)})", chunk
+                ).fetchone()
+                candidates += int(row[0] if row else 0)
+                if dry_run:
+                    continue
+                before = conn.total_changes
+                conn.execute(
+                    f"DELETE FROM odds_snapshots WHERE id IN ({_repeat_predicate(placeholders)})",
+                    chunk,
+                )
+                conn.commit()
+                deleted += conn.total_changes - before
+            except sqlite3.OperationalError as exc:
+                conn.rollback()
+                if not _is_busy_error(exc):
+                    raise
+                return {
+                    "ok": False,
+                    "error": "database_locked",
+                    "db_path": str(path),
+                    "candidates": candidates,
+                    "deleted": deleted,
+                    "dry_run": dry_run,
+                }
+        if not dry_run:
+            before_names = _index_names(conn, "odds_snapshots")
+            for name in _REDUNDANT_SNAPSHOT_INDEXES:
+                if name in before_names:
+                    conn.execute(f"DROP INDEX IF EXISTS {name}")
+                    indexes_dropped += 1
+            conn.commit()
+            if vacuum:
+                vacuumed = _compact(conn)
+        remaining = int(conn.execute("SELECT COUNT(*) FROM odds_snapshots").fetchone()[0])
+        return {
+            "ok": True,
+            "db_path": str(path),
+            "dry_run": dry_run,
+            "candidates": candidates,
+            "deleted": deleted,
+            "remaining": remaining,
+            "indexes_dropped": indexes_dropped,
+            "vacuum": vacuum,
+            "vacuumed": vacuumed,
+        }
+    finally:
+        conn.close()
+
+
 def _sackmann_date(value: Any) -> str | None:
     """Return a YYYYMMDD string when the stored tourney date parses."""
     text = str(value or "").strip()

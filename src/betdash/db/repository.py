@@ -76,6 +76,76 @@ ON CONFLICT (event_uid, bookmaker, market, outcome, line_key, observed_at, adapt
 DO NOTHING
 """
 
+_UPDATE_SNAPSHOT_OBSERVED = """
+UPDATE OR IGNORE odds_snapshots
+SET observed_at = ?, payload_hash = ?
+WHERE id = ?
+"""
+
+_LATEST_SERIES_STATES = """
+SELECT event_uid, id, bookmaker, market, outcome, line_key, adapter_version, odds_decimal
+FROM (
+    SELECT
+        *,
+        ROW_NUMBER() OVER (
+            PARTITION BY event_uid, bookmaker, market, outcome, line_key, adapter_version
+            ORDER BY observed_at DESC, id DESC
+        ) AS row_number
+    FROM odds_snapshots
+    WHERE event_uid IN ({placeholders})
+)
+WHERE row_number = 1
+"""
+
+
+def _collapse_repeated_prices(
+    connection: sqlite3.Connection, parameters: list[tuple]
+) -> tuple[list[tuple], list[tuple]]:
+    """Split insert parameters into real inserts and last-write-wins updates.
+
+    A prematch snapshot whose price equals the latest stored price of the same
+    series is not a new state: it only moves ``observed_at`` forward on the
+    existing row. Keeping the row at the newest observation means windows
+    counted back from the event start (closing lines) still see the price.
+    Live rows and corrections are always inserted unchanged.
+    """
+
+    event_uids = sorted({str(row[0]) for row in parameters})
+    placeholders = ", ".join("?" for _ in event_uids)
+    latest: dict[tuple, tuple[int | None, float]] = {
+        (str(row[0]), str(row[2]), str(row[3]), str(row[4]), row[5], str(row[6])): (
+            int(row[1]),
+            float(row[7]),
+        )
+        for row in connection.execute(
+            _LATEST_SERIES_STATES.format(placeholders=placeholders), event_uids
+        )
+    }
+    inserts: list[tuple] = []
+    updates: list[tuple] = []
+    pending: dict[tuple, int] = {}
+    for row in parameters:
+        if int(row[11]) or row[14] or row[15]:
+            inserts.append(row)
+            continue
+        key = (str(row[0]), str(row[1]), str(row[2]), str(row[3]), row[5], str(row[10]))
+        state = latest.get(key)
+        if state is None:
+            latest[key] = (None, float(row[6]))
+            pending[key] = len(inserts)
+            inserts.append(row)
+        elif state[1] == float(row[6]):
+            if state[0] is not None:
+                updates.append((row[7], row[12], state[0]))
+            elif key in pending:
+                inserts[pending[key]] = row
+        else:
+            latest[key] = (None, float(row[6]))
+            pending[key] = len(inserts)
+            inserts.append(row)
+    return inserts, updates
+
+
 _LATEST_SNAPSHOTS = """
 SELECT
     event_uid,
@@ -648,16 +718,19 @@ class Repository:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_odds_snapshots_unique_key "
             "ON odds_snapshots(event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)"
         )
-        connection.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_odds_snapshots_upsert_key "
-            "ON odds_snapshots(event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)"
-        )
+        # ``idx_odds_snapshots_upsert_key`` duplicated the unique key above and
+        # ``idx_odds_snapshots_adapter_version`` had no reader; together they
+        # cost gigabytes on a large table. Drop them on any schema upgrade.
+        connection.execute("DROP INDEX IF EXISTS idx_odds_snapshots_upsert_key")
+        connection.execute("DROP INDEX IF EXISTS idx_odds_snapshots_adapter_version")
 
-    def save_snapshots(self, rows: list[Snapshot]) -> int:
+    def save_snapshots(self, rows: list[Snapshot], *, collapse_repeats: bool = False) -> int:
         """Insert snapshots, skipping keys that already exist.
 
         Returns the number of rows actually inserted. Existing rows are never
-        modified, so a later snapshot with the same key is discarded.
+        modified, so a later snapshot with the same key is discarded. With
+        ``collapse_repeats`` an unchanged price only advances ``observed_at``
+        on the latest row of the series instead of appending a duplicate poll.
         """
 
         if not rows:
@@ -687,11 +760,21 @@ class Repository:
         ]
 
         with self._connect() as connection:
+            if collapse_repeats:
+                parameters, updates = _collapse_repeated_prices(connection, parameters)
+                if updates:
+                    connection.executemany(_UPDATE_SNAPSHOT_OBSERVED, updates)
             before = connection.total_changes
             connection.executemany(_INSERT_SNAPSHOT, parameters)
             return connection.total_changes - before
 
-    def save_ingest_batch(self, events: list[CanonicalEvent], snapshots: list[Snapshot]) -> int:
+    def save_ingest_batch(
+        self,
+        events: list[CanonicalEvent],
+        snapshots: list[Snapshot],
+        *,
+        collapse_repeats: bool = False,
+    ) -> int:
         """Persist canonical events and snapshots in one transaction."""
 
         if not events and not snapshots:
@@ -735,6 +818,13 @@ class Repository:
                 )
             before = connection.total_changes
             if snapshot_params:
+                if collapse_repeats:
+                    snapshot_params, updates = _collapse_repeated_prices(
+                        connection, snapshot_params
+                    )
+                    if updates:
+                        connection.executemany(_UPDATE_SNAPSHOT_OBSERVED, updates)
+                    before = connection.total_changes
                 connection.executemany(_INSERT_SNAPSHOT, snapshot_params)
             return connection.total_changes - before
 

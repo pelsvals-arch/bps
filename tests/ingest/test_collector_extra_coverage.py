@@ -284,7 +284,7 @@ class LegacyUpsertRepository:
     def list_adapter_health(self):
         return []
 
-    def save_ingest_batch(self, events, snapshots):
+    def save_ingest_batch(self, events, snapshots, **kwargs):
         return len(snapshots)
 
     def adapter_health(self, *args):
@@ -313,7 +313,7 @@ class LegacyTypeErrorRepository:
     def list_adapter_health(self):
         return []
 
-    def save_ingest_batch(self, events, snapshots):
+    def save_ingest_batch(self, events, snapshots, **kwargs):
         return len(snapshots)
 
     def adapter_health(self, *args):

@@ -179,6 +179,18 @@ BACKEND_TUNING_ENABLED=1 .venv/bin/python -m betdash.app maintenance
 ```
 
 ```bash
+# Collapse consecutive polls that did not change the price (dry run is default).
+# The first AND last row of every unchanged run survives, so a price that has
+# not moved is still visible to windows counted back from the event start.
+# Also drops the two redundant odds_snapshots indexes. The worker must be
+# stopped for --vacuum, otherwise the exclusive lock is not granted.
+systemctl --user stop betdash-worker.service
+.venv/bin/python -m betdash.app compact-snapshots
+.venv/bin/python -m betdash.app compact-snapshots --apply --vacuum
+systemctl --user start betdash-worker.service
+```
+
+```bash
 # Apply checked unit rendering + runtime changes
 .venv/bin/python -m betdash.app --install-worker
 systemctl --user daemon-reload
