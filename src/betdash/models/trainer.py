@@ -1518,6 +1518,7 @@ class Trainer:
             "oof_log_loss": None,
             "calibration_ece": None,
             "holdout_days": int(getattr(self.settings, "holdout_days", 60) or 0),
+            "holdout_split_mode": "none",
             "holdout": {"n": 0, "brier": None, "log_loss": None, "ece": None},
         }
 
@@ -1539,7 +1540,16 @@ class Trainer:
 
         rows = sorted(valid, key=_row_time)
         holdout_days = max(int(getattr(self.settings, "holdout_days", 60) or 0), 0)
+        holdout_split_mode = f"last_{holdout_days}_days"
         fit_rows, _time_holdout_rows = time_holdout(rows, days=holdout_days)
+        holdout_start_dt = None
+        if not _time_holdout_rows and len(rows) >= 5:
+            cut = max(1, int(len(rows) * 0.8))
+            cut = min(cut, len(rows) - 1)
+            fit_rows, _time_holdout_rows = rows[:cut], rows[cut:]
+            holdout_split_mode = "fraction_20pct_fallback"
+            first = _time_holdout_rows[0]
+            holdout_start_dt = _to_dt(first.get("event_start_at")) or _to_dt(first.get("observed_at"))
         brier = logloss = roi = hit_rate = clv_avg = max_dd = None
         calib_bins: list[dict[str, Any]] = []
         model_type: str | None = None
@@ -1641,6 +1651,11 @@ class Trainer:
         blend_weight, blend_losses = fit_blend_weight_from_repository(self.repo)
         self._state["blend_weight"] = blend_weight
         _, perf_holdout = time_holdout(perf_rows, days=holdout_days)
+        if not perf_holdout and holdout_start_dt is not None:
+            perf_holdout = [
+                row for row in perf_rows
+                if (_to_dt(row.get("event_start_at")) or _to_dt(row.get("observed_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= holdout_start_dt
+            ]
         holdout_eval = evaluate_holdout(perf_holdout)
         holdout_ci = bootstrap_delta_ci(
             perf_holdout, n=HOLDOUT_BOOTSTRAP_RESAMPLES, seed=HOLDOUT_BOOTSTRAP_SEED
@@ -1648,6 +1663,11 @@ class Trainer:
         holdout_segments = segment_report(perf_holdout)
         oof_sources = [row if isinstance(row, dict) else {} for _, _, row in oof_rows]
         _, holdout_sources = time_holdout(oof_sources, days=holdout_days)
+        if not holdout_sources and holdout_start_dt is not None:
+            holdout_sources = [
+                row for row in oof_sources
+                if (_to_dt(row.get("event_start_at")) or _to_dt(row.get("observed_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= holdout_start_dt
+            ]
         holdout_source_ids = {id(row) for row in holdout_sources}
         calibration_pairs: dict[str, list[tuple[float, int]]] = {}
         for p, actual, row in oof_rows:
@@ -1713,6 +1733,7 @@ class Trainer:
             ),
             "calibration_ece": oof_report.get("ece"),
             "holdout_days": holdout_days,
+            "holdout_split_mode": holdout_split_mode,
             "holdout": {
                 "n": holdout_eval["n"],
                 "accuracy": holdout_eval["accuracy"],
