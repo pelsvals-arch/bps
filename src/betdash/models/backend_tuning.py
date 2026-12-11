@@ -61,6 +61,9 @@ PARAM_WHITELIST: dict[str, frozenset[str]] = {
             "colsample_bytree",
         }
     ),
+    "catboost": frozenset(
+        {"iterations", "depth", "learning_rate", "l2_leaf_reg", "subsample", "min_data_in_leaf"}
+    ),
 }
 
 DEFAULT_GRIDS: dict[str, list[dict[str, Any]]] = {
@@ -89,6 +92,11 @@ DEFAULT_GRIDS: dict[str, list[dict[str, Any]]] = {
             "min_child_samples": 40,
         },
         {"n_estimators": 60, "num_leaves": 7, "learning_rate": 0.1},
+    ],
+    "catboost": [
+        {"iterations": 200, "depth": 4, "learning_rate": 0.05, "l2_leaf_reg": 3.0},
+        {"iterations": 400, "depth": 5, "learning_rate": 0.03, "l2_leaf_reg": 5.0},
+        {"iterations": 150, "depth": 3, "learning_rate": 0.08, "l2_leaf_reg": 6.0},
     ],
 }
 

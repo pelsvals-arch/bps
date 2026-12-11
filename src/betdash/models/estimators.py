@@ -126,8 +126,13 @@ def fit_backend(
         from xgboost import XGBClassifier
 
         settings = {
-            "n_estimators": 5,
+            "n_estimators": 100,
             "max_depth": 3,
+            "learning_rate": 0.05,
+            "subsample": 0.8,
+            "colsample_bytree": 0.8,
+            "min_child_weight": 3.0,
+            "reg_lambda": 1.0,
             "eval_metric": "logloss",
             "verbosity": 0,
             "random_state": 0,
@@ -150,6 +155,9 @@ def fit_backend(
             "num_leaves": 7,
             "min_child_samples": 20,
             "learning_rate": 0.05,
+            "subsample": 0.8,
+            "colsample_bytree": 0.8,
+            "reg_lambda": 1.0,
             "verbose": -1,
             "n_jobs": 1,
             "random_state": 0,

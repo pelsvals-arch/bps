@@ -117,7 +117,7 @@ def test_fit_backend_explicit_params_replace_tuned_file(monkeypatch):
     ).get_params()
 
     assert params["max_depth"] == 2
-    assert params["n_estimators"] == 5
+    assert params["n_estimators"] == 100
 
 
 def test_fit_backend_ignores_tuning_for_logreg(monkeypatch):
