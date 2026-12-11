@@ -127,6 +127,20 @@ def blend_decision(report: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return {"backend": best, "reason": "lowest holdout log-loss among candidates"}
 
 
+def _fallback_holdout(
+    rows: list[dict[str, Any]], holdout_fraction: float = 0.2
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    ordered = sorted(rows, key=lambda row: row.get("event_start_at") or row.get("observed_at") or "")
+    if len(ordered) < 5:
+        return ordered, []
+    cut = max(1, int(len(ordered) * (1.0 - holdout_fraction)))
+    cut = min(cut, len(ordered) - 1)
+    train, holdout = ordered[:cut], ordered[cut:]
+    if not train or not holdout:
+        return ordered, []
+    return train, holdout
+
+
 def build_report(
     rows: list[dict[str, Any]],
     days: int,
@@ -135,6 +149,10 @@ def build_report(
     seed: int = 7,
 ) -> dict[str, Any]:
     train_rows, holdout_rows = time_holdout(rows, days=days)
+    split_mode = f"last_{int(days)}_days"
+    if not holdout_rows:
+        train_rows, holdout_rows = _fallback_holdout(rows)
+        split_mode = "fraction_20pct_fallback"
     predictions = {
         name: pairs
         for name, pairs in collect_backend_holdout(train_rows, holdout_rows, names).items()
@@ -160,6 +178,7 @@ def build_report(
         report["blend_top2"] = blend
     return {
         "days": int(days),
+        "split_mode": split_mode,
         "rows": len(rows),
         "train_rows": len(train_rows),
         "holdout_rows": len(holdout_rows),
@@ -183,7 +202,7 @@ def render_report(payload: dict[str, Any]) -> str:
     lines = [
         f"Backend A/B on the time holdout: last {payload['days']} days "
         f"({payload['holdout_rows']}/{payload['rows']} rows, "
-        f"baseline={payload['baseline'] or 'none'})",
+        f"split={payload.get('split_mode','n/a')}, baseline={payload['baseline'] or 'none'})",
         f"{'backend':<14}{'n':>6}{'log_loss':>10}{'brier':>9}{'d_logloss':>11}"
         f"{'ci_lo':>9}{'ci_hi':>9}",
     ]
