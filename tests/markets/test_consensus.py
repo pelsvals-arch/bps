@@ -17,6 +17,7 @@ def make_snapshot(
     market: str = "match_winner",
     event_uid: str = "e1",
     line: float | None = None,
+    observed_at: datetime | None = None,
 ) -> Snapshot:
     return Snapshot(
         event_uid=event_uid,
@@ -24,7 +25,7 @@ def make_snapshot(
         market=market,
         outcome=outcome,
         odds_decimal=odds_decimal,
-        observed_at=NOW,
+        observed_at=observed_at or NOW,
         source_event_id=f"{bookmaker}-{outcome}",
         adapter_version="1",
         line=line,
@@ -69,15 +70,42 @@ def test_consensus_ignores_books_with_fewer_than_two_outcomes():
     assert 0.0 < prob < 1.0
 
 
-def test_consensus_returns_zero_when_coverage_below_two():
+def test_consensus_accepts_a_single_source_but_reports_coverage_one():
     snaps = [
         make_snapshot("a", "p1", 2.0),
         make_snapshot("a", "p2", 2.0),
         make_snapshot("b", "p1", 1.8),  # missing p2
     ]
     prob, coverage = consensus_prob(snaps, "p1")
-    assert prob == 0.0
+    assert prob == 0.5
     assert coverage == 1
+
+
+def test_json_family_books_count_as_one_source():
+    snaps = [
+        make_snapshot("pari", "p1", 2.0),
+        make_snapshot("pari", "p2", 2.0),
+        make_snapshot("fonbet", "p1", 2.0),
+        make_snapshot("fonbet", "p2", 2.0),
+        make_snapshot("bettery", "p1", 2.0),
+        make_snapshot("bettery", "p2", 2.0),
+    ]
+    prob, coverage = consensus_prob(snaps, "p1")
+    assert coverage == 1
+    assert abs(prob - 0.5) < 1e-9
+
+
+def test_json_family_group_uses_the_latest_snapshot_per_outcome():
+    early = datetime(2026, 3, 1, 11, 0, tzinfo=timezone.utc)
+    snaps = [
+        make_snapshot("pari", "p1", 2.0, observed_at=early),
+        make_snapshot("pari", "p2", 2.0, observed_at=early),
+        make_snapshot("fonbet", "p1", 1.8),
+        make_snapshot("fonbet", "p2", 2.2),
+    ]
+    prob, coverage = consensus_prob(snaps, "p1")
+    assert coverage == 1
+    assert abs(prob - 0.55) < 1e-9
 
 
 def test_consensus_excludes_book_missing_target_outcome():

@@ -55,8 +55,8 @@ def _seed(settings: Settings) -> Repository:
             ("r1", "e1", "match_winner", "p3", 0.70, 0.70, 0.55, 3, "garbage", 2.1, "[]"),
             # invalid odds: skipped
             ("r1", "e1", "total_games", "over", 0.60, 0.60, 0.50, 3, now, 1.0, "[]"),
-            # low coverage: model_edge is not ok, so the row is skipped
-            ("r1", "e1", "set_winner", "p1", 0.80, 0.80, 0.60, 1, now, 2.0, "[]"),
+            # no market source: model_edge is not ok, so the row is skipped
+            ("r1", "e1", "set_winner", "p1", 0.80, 0.80, 0.60, 0, now, 2.0, "[]"),
             # malformed reason payloads
             ("r1", "e2", "match_winner", "p1", 0.70, 0.70, 0.55, 3, now, 2.1, "not-json"),
             ("r1", "e2", "match_winner", "p2", 0.70, 0.70, 0.55, 3, now, 2.1, '["a", ""]'),

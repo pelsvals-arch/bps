@@ -236,7 +236,7 @@ def test_winner_side_from_score_parses_numeric_scores() -> None:
     assert BacktestEngine.winner_side_from_score("4-6 3-6") == "right"
 
 
-def test_clv_requires_close_snapshots_and_two_bookmakers() -> None:
+def test_clv_requires_close_snapshots_and_one_bookmaker() -> None:
     close_at = NOW
     row = {
         "event_uid": "E1",
@@ -252,7 +252,7 @@ def test_clv_requires_close_snapshots_and_two_bookmakers() -> None:
     assert engine._clv(row, earlier) is None
 
     one_book = [_snap(bookmaker="B1"), _snap(bookmaker="B1", outcome="p2")]
-    assert engine._clv(row, one_book) is None
+    assert engine._clv(row, one_book) == pytest.approx(0.0, abs=1e-6)
 
     two_books = [
         _snap(bookmaker="B1"),

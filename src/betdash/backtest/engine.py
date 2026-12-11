@@ -272,7 +272,7 @@ class BacktestEngine:
                 for market, outcome in market_outcomes:
                     market_snaps = [s for s in available if s.market == market]
                     consensus, coverage = consensus_prob(market_snaps, outcome)
-                    if coverage < 2:
+                    if coverage < 1:
                         continue
                     price = best_price(
                         [s for s in market_snaps if s.observed_at == observed_at], outcome
@@ -405,7 +405,7 @@ class BacktestEngine:
         if not has_close:
             return None
         consensus_close, coverage = consensus_prob(close_snaps, outcome)
-        if coverage < 2 or consensus_close <= 0:
+        if coverage < 1 or consensus_close <= 0:
             return None
         # CLV as decimal odds improvement over closing consensus fair odds.
         close_fair_odds = 1.0 / consensus_close

@@ -59,7 +59,7 @@ def test_welo_weight_is_wired_into_trainer_rating_updates(tmp_path):
     assert trainer._elo["tennis"].get("p1") > 1515.0
 
 
-def test_market_prior_requires_fresh_nonlive_and_two_books():
+def test_market_prior_requires_fresh_nonlive_and_one_source():
     fresh = [
         Snapshot("e", "b1", "match_winner", "p1", 2.0, DECISION, "s1", "v1"),
         Snapshot("e", "b1", "match_winner", "p2", 2.0, DECISION, "s1", "v1"),
@@ -74,21 +74,35 @@ def test_market_prior_requires_fresh_nonlive_and_two_books():
     assert coverage == 2
     assert 0.0 < prob < 1.0
     one_book = [fresh[0], fresh[1]]
-    assert Trainer._market_p1_from_snapshots(one_book, START) == (None, 1)
+    single_prob, single_coverage = Trainer._market_p1_from_snapshots(one_book, START)
+    assert single_coverage == 1
+    assert 0.0 < single_prob < 1.0
+    json_family = [
+        Snapshot("e", "pari", "match_winner", "p1", 2.0, DECISION, "s1", "v1"),
+        Snapshot("e", "pari", "match_winner", "p2", 2.0, DECISION, "s1", "v1"),
+        Snapshot("e", "fonbet", "match_winner", "p1", 2.0, DECISION, "s2", "v1"),
+        Snapshot("e", "fonbet", "match_winner", "p2", 2.0, DECISION, "s2", "v1"),
+    ]
+    _, grouped_coverage = Trainer._market_p1_from_snapshots(json_family, START)
+    assert grouped_coverage == 1
 
 
-def test_market_probs_uses_real_prior_only_with_coverage():
+def test_market_probs_uses_real_prior_with_one_source():
     trainer = Trainer.__new__(Trainer)
 
-    low = trainer._market_probs(
+    none = trainer._market_probs(
+        "match_winner", None, {}, 0.7, object(), alpha=0.3, market_p1=0.4, coverage_books=0
+    )
+    single = trainer._market_probs(
         "match_winner", None, {}, 0.7, object(), alpha=0.3, market_p1=0.4, coverage_books=1
     )
     good = trainer._market_probs(
         "match_winner", None, {}, 0.7, object(), alpha=0.3, market_p1=0.4, coverage_books=2
     )
 
-    assert low["p1"] == pytest.approx(0.7)
-    assert low["p2"] == pytest.approx(0.3)
+    assert none["p1"] == pytest.approx(0.7)
+    assert none["p2"] == pytest.approx(0.3)
+    assert single["p1"] == pytest.approx(0.61)
     assert good["p1"] == pytest.approx(0.61)
 
 

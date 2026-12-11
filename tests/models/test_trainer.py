@@ -981,7 +981,7 @@ def test_fit_model_passes_trainer_embargo_to_backend_oof(tmp_path, monkeypatch):
     assert seen["embargo"] == timedelta(hours=4)
 
 
-def test_processed_rows_store_none_for_missing_market_prior(tmp_path):
+def test_processed_rows_store_market_prior_from_a_single_source(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
     repo.upsert_canonical_event(CanonicalEvent("e1", "tennis", "ATP", ("p1", "p2"), START, 0.99))
     repo.save_snapshots(
@@ -1006,7 +1006,7 @@ def test_processed_rows_store_none_for_missing_market_prior(tmp_path):
 
     row = next(r for r in t._state["processed_rows"] if r["event_uid"] == "e1")
     assert row["market_coverage"] == 1
-    assert row["market_p1"] is None
+    assert row["market_p1"] == pytest.approx(0.5)
 
 
 def test_restart_without_training_rows_skips_prediction_rewrite(tmp_path, monkeypatch):

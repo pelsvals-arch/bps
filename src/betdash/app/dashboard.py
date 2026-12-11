@@ -107,7 +107,7 @@ def default_adapters(settings: Settings) -> list[Any]:
     try:
         from betdash.adapters.json_family import JsonFamilyAdapter
 
-        for bookmaker in ("pari", "fonbet", "bettery"):
+        for bookmaker in ("fonbet",):
             try:
                 adapters.append(JsonFamilyAdapter(bookmaker=bookmaker, settings=settings))
             except Exception:
@@ -458,7 +458,7 @@ class StreamlitRuntime:
 
                 # weighted pick: highest consensus prob when coverage is adequate; else highest best odds
                 with_cov = [
-                    o for o in outcomes_data if o["coverage_books"] >= 2 and o["consensus_prob"] > 0
+                    o for o in outcomes_data if o["coverage_books"] >= 1 and o["consensus_prob"] > 0
                 ]
                 if with_cov:
                     pick = max(with_cov, key=lambda o: (o["consensus_prob"], o["edge"] or -999))
@@ -473,12 +473,12 @@ class StreamlitRuntime:
                 signal = "no_edge"
                 if quote_stale:
                     signal = "stale_quote"
-                elif signal_edge is not None and pick["coverage_books"] >= 2:
+                elif signal_edge is not None and pick["coverage_books"] >= 1:
                     if signal_edge >= 0.05:
                         signal = "value"
                     elif signal_edge > 0:
                         signal = "small_edge"
-                elif pick["coverage_books"] < 2:
+                elif pick["coverage_books"] < 1:
                     signal = "low_coverage"
 
                 probs_summary = " | ".join(

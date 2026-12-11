@@ -119,5 +119,6 @@ def test_report_skips_rows_with_bad_coverage_and_clv():
     report = oof_performance_report(rows)
 
     assert report["denominator"] == 3
-    assert report["roi_denominator"] == 1
-    assert report["clv_denominator"] == 0
+    # A single book is a valid source now, so only the malformed coverage row is skipped.
+    assert report["roi_denominator"] == 2
+    assert report["clv_denominator"] == 1

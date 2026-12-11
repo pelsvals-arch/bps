@@ -647,10 +647,11 @@ class Trainer:
     def _market_p1_from_snapshots(
         snapshots: list[Snapshot], start_at: datetime
     ) -> tuple[float | None, int]:
-        """De-vigged p1 prior from fresh, non-live, single-book pairs.
+        """De-vigged p1 prior from fresh, non-live snapshots.
 
-        Coverage is the number of qualifying bookmakers. Below two books the
-        market prior is unusable and the model must stand on its own.
+        Coverage counts independent sources: pari/fonbet/bettery are one feed
+        and count once. Below one source the market prior is unusable and the
+        model must stand on its own.
         """
         fresh: list[Snapshot] = []
         for snap in snapshots:
@@ -663,7 +664,7 @@ class Trainer:
                 continue
             fresh.append(snap)
         prob, coverage = consensus_prob(fresh, "p1")
-        if coverage < 2:
+        if coverage < 1:
             return None, coverage
         return min(max(float(prob), 1e-6), 1 - 1e-6), coverage
 
@@ -1275,7 +1276,7 @@ class Trainer:
             mp1 = float(market_p1) if market_p1 is not None else None
             usable = (
                 mp1 is not None
-                and int(coverage_books) >= 2
+                and int(coverage_books) >= 1
                 and math.isfinite(mp1)
                 and 0.0 < mp1 < 1.0
             )
@@ -1639,7 +1640,7 @@ class Trainer:
         for p, _actual, row in stake_rows:
             coverage = int(row.get("market_coverage") or 0)
             odds = row.get("offered_odds")
-            if coverage < 2 or not odds:
+            if coverage < 1 or not odds:
                 continue
             try:
                 odds_value = float(odds)
@@ -1896,7 +1897,7 @@ class Trainer:
                 prefix = "Контекст факторов: "
             reasons.append(prefix + "; ".join(context))
 
-        if market_p1 is not None and market_coverage >= 2:
+        if market_p1 is not None and market_coverage >= 1:
             m_pct = market_p1 * 100
             edge = (p1_prob - market_p1) * 100
             reasons.append(
@@ -2054,7 +2055,7 @@ class Trainer:
                 if canonical_tennis_market(getattr(s, "market", "")) == "match_winner"
             ]
             market_p1, market_coverage = self._market_p1_from_snapshots(winner_snaps, start_at)
-            if market_coverage < 2:
+            if market_coverage < 1:
                 # No market prior: shrink the probability towards 0.5 instead
                 # of presenting an unanchored estimate with full confidence.
                 p1_prob = 0.5 + (p1_prob - 0.5) * NO_MARKET_CONFIDENCE_FACTOR
@@ -2602,7 +2603,7 @@ class Trainer:
             start_iso = _to_dt(row["event_start_at"])
             market_coverage = int(row.get("market_coverage") or 0)
             market_p1 = row.get("market_p1")
-            if market_coverage < 2 or not market_p1:
+            if market_coverage < 1 or not market_p1:
                 market_p1 = None
             processed_rows.append(
                 {

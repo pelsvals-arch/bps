@@ -114,8 +114,8 @@ def test_default_adapters_skips_adapters_that_fail_to_construct(monkeypatch):
 
     adapters = dashboard.default_adapters(object())
 
-    assert len(adapters) == 2
-    assert all(isinstance(item, JsonFamilyAdapter) for item in adapters)
+    # Only fonbet is kept from the json-family feed; it failed, so no adapter remains.
+    assert adapters == []
 
 
 def test_default_adapters_survives_missing_json_family_symbol(monkeypatch):
@@ -324,7 +324,7 @@ def _feed_runtime(monkeypatch, consensus_result, odds=2.0):
 
 
 def test_opportunity_feed_uses_best_odds_when_coverage_is_low(monkeypatch):
-    runtime = _feed_runtime(monkeypatch, (0.0, 1))
+    runtime = _feed_runtime(monkeypatch, (0.0, 0))
 
     feed = runtime.opportunity_feed()
 

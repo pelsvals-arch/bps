@@ -31,7 +31,7 @@ def model_edge(
     *,
     now: datetime | None = None,
     max_age_sec: float = 21600.0,
-    min_coverage: int = 2,
+    min_coverage: int = 1,
 ) -> EdgeResult:
     """Return model probability minus de-vigged market probability when trustworthy."""
     max_odds: float | None = None

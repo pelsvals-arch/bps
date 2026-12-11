@@ -16,10 +16,10 @@ def test_model_edge_uses_devigged_market_probability():
 
 def test_low_coverage_has_no_numeric_edge():
     now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
-    result = model_edge(0.62, 0.50, 0.56, 1, now, now=now)
+    result = model_edge(0.62, 0.50, 0.56, 0, now, now=now)
     assert result.status == "low_coverage"
     assert result.model_edge is None
-    assert result.coverage == 1
+    assert result.coverage == 0
 
 
 def test_stale_snapshot_has_no_numeric_edge():

@@ -133,7 +133,7 @@ def test_missing_close_snapshot_excludes_clv_but_keeps_signal(tmp_path):
     assert all(p.event_start_at == EVENT_START for p in report.predictions)
 
 
-def test_signal_requires_two_book_coverage(tmp_path):
+def test_signal_accepts_single_book_coverage(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
     event = CanonicalEvent("e1", "tennis", "ATP", ("p1", "p2"), EVENT_START, 0.99)
     repo.upsert_canonical_event(event)
@@ -152,7 +152,7 @@ def test_signal_requires_two_book_coverage(tmp_path):
         ),
     )
     report = BacktestEngine(repo, ConstantModel()).run(START, END)
-    assert all(p.outcome != "p1" for p in report.predictions)
+    assert any(p.outcome == "p1" for p in report.predictions)
 
 
 def test_actual_ambiguous_market_returns_none_not_guess(tmp_path):

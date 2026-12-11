@@ -86,7 +86,7 @@ def oof_performance_report(
             coverage = int(row.get("coverage") or 0)
         except (TypeError, ValueError):
             coverage = 0
-        if coverage < 2:
+        if coverage < 1:
             continue
         odds_value = row.get("odds")
         odds = float(odds_value) if odds_value is not None else 0.0

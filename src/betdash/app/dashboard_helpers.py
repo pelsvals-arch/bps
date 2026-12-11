@@ -94,7 +94,7 @@ def score_market_rows(
         odds = float(getattr(best, "odds_decimal", 0.0))
         model_prob = float(probabilities[outcome])
         market_prob, coverage = consensus_prob(market_snaps, outcome)
-        valid = coverage >= 2 and 0.0 < market_prob < 1.0 and odds > 1.0
+        valid = coverage >= 1 and 0.0 < market_prob < 1.0 and odds > 1.0
         rows.append(
             {
                 "event_uid": event_uid,

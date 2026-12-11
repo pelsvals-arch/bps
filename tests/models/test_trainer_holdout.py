@@ -156,7 +156,7 @@ def test_predictions_expose_calibration_group_and_samples(tmp_path):
     assert winner[0]["calibration_samples"] == 150
 
 
-def test_missing_market_coverage_shrinks_confidence(tmp_path):
+def test_single_source_market_prior_keeps_confidence(tmp_path):
     repo = _future_repo(tmp_path, bookmakers=("b1",))
 
     preds = _predict(
@@ -167,4 +167,5 @@ def test_missing_market_coverage_shrinks_confidence(tmp_path):
 
     winner = [p for p in preds if p["market"] == "match_winner" and p["outcome"] == "p1"]
     assert winner
-    assert winner[0]["model_prob"] == pytest.approx(0.86)
+    # One independent source is enough for the market prior, so no shrink is applied.
+    assert winner[0]["model_prob"] == pytest.approx(0.9)
