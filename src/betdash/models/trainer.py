@@ -236,7 +236,10 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
 
-_JUNK_PARTICIPANT_RE = re.compile(r"^(?:name:)?\s*\d+\s*[-й]?\s*сет\s*$", re.IGNORECASE)
+_JUNK_PARTICIPANT_RE = re.compile(
+    r"^(?:name:)?\s*(?:\d+\s*[-–]?\s*(?:й|ый|ой)?\s*сет|set\s*\d+)\s*$",
+    re.IGNORECASE,
+)
 
 
 def _is_junk_participant(value: str) -> bool:
