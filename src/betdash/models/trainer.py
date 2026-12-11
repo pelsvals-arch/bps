@@ -236,6 +236,19 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
 
+_JUNK_PARTICIPANT_RE = re.compile(r"^(?:name:)?\s*\d+\s*[-й]?\s*сет\s*$", re.IGNORECASE)
+
+
+def _is_junk_participant(value: str) -> bool:
+    text = str(value or "").strip().lower()
+    return bool(_JUNK_PARTICIPANT_RE.match(text))
+
+
+def _event_has_junk_participants(event: Any) -> bool:
+    parts = tuple(str(p) for p in (getattr(event, "participant_ids", None) or ()))
+    return any(_is_junk_participant(p) for p in parts)
+
+
 
 def _calibration_exposure(calibration: Mapping[str, Any], market: str) -> tuple[str | None, int]:
     """Market group and fitted sample count exposed on a prediction row."""
@@ -684,6 +697,8 @@ class Trainer:
             if self._stop_event.is_set():
                 break
             if event.event_uid in processed_uids:
+                continue
+            if _event_has_junk_participants(event):
                 continue
             result = results_dict.get(event.event_uid)
             if result is None:
@@ -1971,7 +1986,7 @@ class Trainer:
                 break
             if event.event_uid in results:
                 continue
-            if len(event.participant_ids) < 2:
+            if len(event.participant_ids) < 2 or _event_has_junk_participants(event):
                 continue
             start_at = _to_dt(event.start_at)
             if start_at is None:
