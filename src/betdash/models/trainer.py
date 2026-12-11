@@ -48,6 +48,12 @@ from betdash.analytics.oof_performance import (
 from betdash.config import Settings
 from betdash.db.repository import Repository, Snapshot
 from betdash.markets.consensus import consensus_prob
+from betdash.models.backend_tuning import (
+    DEFAULT_GRIDS,
+    load_backend_tuning,
+    save_backend_tuning,
+    tune_backend,
+)
 from betdash.models.baseline import EloRating, GlickoRating, _welo_weight, score_margin
 from betdash.models.estimators import (
     BackendName,
@@ -57,6 +63,7 @@ from betdash.models.estimators import (
     collect_backend_oof,
     fit_backend,
     predict_backend,
+    scores_by_year,
 )
 from betdash.models.features import build_features
 from betdash.models.model_artifact import (
@@ -101,6 +108,10 @@ ELO_PER_RANK_UNIT = 15.0
 MARKET_PRIOR_MAX_AGE_HOURS = 6
 MIN_EDGE_FOR_STAKE = 0.015
 MIN_BACKEND_SAMPLES = 30
+MIN_BACKEND_TUNING_ROWS = 200
+MIN_BACKEND_TUNING_DAYS = 28
+BACKEND_TUNING_MAX_CONFIGS = 4
+BACKEND_TUNING_MIN_IMPROVEMENT = 0.0005
 # Without a market prior the calibrated probability has no external anchor,
 # so shrink it towards 0.5 instead of trusting it fully.
 NO_MARKET_CONFIDENCE_FACTOR = 0.9
@@ -927,6 +938,11 @@ class Trainer:
             blend = blend_top_two(oof_by_backend, min_samples=MIN_BACKEND_SAMPLES)
             if blend is not None:
                 comparison["blend_top2"] = blend
+            if record_state:
+                self._state["backend_comparison_by_year"] = {
+                    name: {str(year): scores for year, scores in years.items()}
+                    for name, years in scores_by_year(oof_by_backend).items()
+                }
             simulation_oof = dict(oof_by_backend)
             if blend is not None:
                 components = [str(component) for component in (blend.get("components") or [])]
@@ -975,6 +991,8 @@ class Trainer:
             ]
             candidates = [name for _, _, _, name in sorted(scored)]
             candidates.extend(name for name in ("logreg",) if name not in candidates)
+            if record_state:
+                self._maybe_tune_backends(selection_rows, comparison)
         elif requested == "auto":
             if preferred_backend:
                 candidates = [preferred_backend]
@@ -1053,6 +1071,137 @@ class Trainer:
             if not skip_comparison:
                 self._state["backend_comparison"] = comparison
         return None
+
+    @staticmethod
+    def _spread_sample(rows: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+        """Pick at most ``limit`` rows spread evenly across the ordered history.
+
+        Taking only the newest rows collapses the walk-forward folds into a few
+        days and makes tuning meaningless, so keep both ends of the range.
+        """
+        total = len(rows)
+        if limit <= 0 or total <= limit:
+            return list(rows)
+        if limit == 1:
+            return [rows[-1]]
+        step = (total - 1) / (limit - 1)
+        return [rows[round(index * step)] for index in range(limit)]
+
+    def _maybe_tune_backends(
+        self,
+        rows: list[dict[str, Any]],
+        comparison: dict[str, dict[str, Any]],
+    ) -> None:
+        """Tune the best tunable backend once per refresh window (heavy path only).
+
+        The built-in defaults are tiny; this explores a bounded grid on the
+        most recent selection rows and stores the winner next to the database.
+        ``fit_backend`` then applies it to every later fit.
+        """
+        if not getattr(self.settings, "backend_tuning_enabled", False):
+            return
+        scored = [
+            (float(scores.get("log_loss", math.inf)), name)
+            for name, scores in comparison.items()
+            if name in DEFAULT_GRIDS
+            and math.isfinite(float(scores.get("log_loss", math.nan)))
+            and int(scores.get("n") or 0) >= MIN_BACKEND_SAMPLES
+        ]
+        if not scored:
+            self._state["backend_tuning"] = {"saved": False, "reason": "no eligible backend"}
+            return
+        backend = min(scored)[1]
+        path = Path(self.settings.db_path).parent / "backend_tuning.json"
+        days = max(int(getattr(self.settings, "backend_tuning_refresh_days", 7) or 0), 0)
+        existing = load_backend_tuning(path)
+        if existing is not None and existing.get("backend") == backend and days > 0:
+            try:
+                age_days: float | None = (time.time() - path.stat().st_mtime) / 86400
+            except OSError:
+                age_days = None
+            if age_days is None or age_days < days:
+                self._state["backend_tuning"] = {
+                    "backend": backend,
+                    "saved": False,
+                    "reason": f"fresh config reused ({age_days if age_days is not None else 0:.1f}d < {days}d)",
+                }
+                return
+        ordered = sorted(
+            rows,
+            key=lambda row: (
+                _to_dt(row.get("event_start_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                str(row.get("event_uid") or ""),
+            ),
+        )
+        dated = [row for row in ordered if _to_dt(row.get("event_start_at")) is not None]
+        if dated:
+            ordered = dated
+        stamps = [
+            stamp
+            for stamp in (_to_dt(row.get("event_start_at")) for row in rows)
+            if stamp is not None
+        ]
+        span_days = (max(stamps) - min(stamps)).days if len(stamps) >= 2 else 0
+        min_days = max(int(getattr(self.settings, "backend_tuning_min_days", 0) or 0), 0)
+        if min_days and span_days < min_days:
+            self._state["backend_tuning"] = {
+                "backend": backend,
+                "saved": False,
+                "reason": f"history too short ({span_days}d < {min_days}d)",
+            }
+            return
+        limit = max(int(getattr(self.settings, "backend_tuning_rows_limit", 1500) or 0), 0)
+        sample = self._spread_sample(ordered, limit) if limit else ordered
+        if len(sample) < MIN_BACKEND_TUNING_ROWS:
+            self._state["backend_tuning"] = {
+                "backend": backend,
+                "saved": False,
+                "reason": f"not enough rows ({len(sample)} < {MIN_BACKEND_TUNING_ROWS})",
+            }
+            return
+        try:
+            report = tune_backend(
+                sample,
+                backend,
+                window=5,
+                embargo=self.embargo,
+                max_configs=BACKEND_TUNING_MAX_CONFIGS,
+                min_samples=MIN_BACKEND_SAMPLES,
+            )
+        except Exception:
+            logger.exception("backend tuning failed")
+            self._state["backend_tuning"] = {
+                "backend": backend,
+                "saved": False,
+                "reason": "tuning failed",
+            }
+            return
+        summary: dict[str, Any] = {
+            "backend": backend,
+            "rows": len(sample),
+            "baseline": report.get("baseline"),
+            "best": report.get("best"),
+            "improvement": report.get("improvement"),
+            "saved": False,
+        }
+        improvement = report.get("improvement")
+        if (
+            report.get("best") is None
+            or improvement is None
+            or float(improvement) < BACKEND_TUNING_MIN_IMPROVEMENT
+        ):
+            summary["reason"] = "improvement below threshold"
+            self._state["backend_tuning"] = summary
+            return
+        try:
+            save_backend_tuning(report, path)
+        except Exception:
+            logger.exception("could not persist backend tuning")
+            summary["reason"] = "save failed"
+            self._state["backend_tuning"] = summary
+            return
+        summary["saved"] = True
+        self._state["backend_tuning"] = summary
 
     @staticmethod
     def _predict_with_model(model: Any, features: dict[str, float]) -> float:
@@ -1601,6 +1750,10 @@ class Trainer:
                 "backend_comparison": self._tag_backend_comparison(
                     self._state.get("backend_comparison"), datetime.now(timezone.utc)
                 ),
+                "backend_comparison_by_year": dict(
+                    self._state.get("backend_comparison_by_year") or {}
+                ),
+                "backend_tuning": dict(self._state.get("backend_tuning") or {}),
                 "backend_simulation_summary": dict(
                     self._state.get("backend_simulation_summary") or {}
                 ),

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from betdash.db.repository import Repository
+from betdash.models.elo_tuning import current_elo_config
 from betdash.normalize.models import CanonicalEvent
 from betdash.normalize.registry import normalize_name
 
@@ -266,7 +267,8 @@ def _tennis_sackmann_features(
             logger.debug("features: failed to parse int value %r", v, exc_info=True)
             return 0
 
-    K = 32.0
+    elo_config = current_elo_config()
+    k_factor = elo_config.k
     for row in rows:
         r: dict[str, Any] = dict(row)  # type: ignore[arg-type]
         d = _parse_result_date(str(r.get("tourney_date") or ""))
@@ -334,14 +336,14 @@ def _tennis_sackmann_features(
         if w and loser:
             rw, rl = stats[w]["elo"], stats[loser]["elo"]
             ew = 1.0 / (1.0 + 10 ** ((rl - rw) / 400.0))
-            stats[w]["elo"] = rw + K * (1.0 - ew)
-            stats[loser]["elo"] = rl + K * (0.0 - ew)
+            stats[w]["elo"] = rw + k_factor * (1.0 - ew)
+            stats[loser]["elo"] = rl + k_factor * (0.0 - ew)
             if surface:
                 sw = stats[w]["elo_surface"].get(surface, 1500.0)
                 sl = stats[loser]["elo_surface"].get(surface, 1500.0)
                 es = 1.0 / (1.0 + 10 ** ((sl - sw) / 400.0))
-                stats[w]["elo_surface"][surface] = sw + K * (1.0 - es)
-                stats[loser]["elo_surface"][surface] = sl + K * (0.0 - es)
+                stats[w]["elo_surface"][surface] = sw + k_factor * (1.0 - es)
+                stats[loser]["elo_surface"][surface] = sl + k_factor * (0.0 - es)
     evt_surface = (
         (stats.get(p1) or {}).get("last_surface") or (stats.get(p2) or {}).get("last_surface") or ""
     )
@@ -479,8 +481,10 @@ def _tennis_sackmann_features(
         "p2_elo_grass": b["elo_surface"].get("grass", 1500.0),
         "p1_surface_elo": surface_elo(a),
         "p2_surface_elo": surface_elo(b),
-        "p1_elo_blend": 0.6 * surface_elo(a) + 0.4 * a["elo"],
-        "p2_elo_blend": 0.6 * surface_elo(b) + 0.4 * b["elo"],
+        "p1_elo_blend": elo_config.surface_weight * surface_elo(a)
+        + (1.0 - elo_config.surface_weight) * a["elo"],
+        "p2_elo_blend": elo_config.surface_weight * surface_elo(b)
+        + (1.0 - elo_config.surface_weight) * b["elo"],
     }
 
 

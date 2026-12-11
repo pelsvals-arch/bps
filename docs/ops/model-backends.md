@@ -102,3 +102,46 @@ only adopted when the holdout A/B favours it over the best single backend.
 
 Current decision: blend is **not adopted**. In the latest A/B it was worse
 than `hist_gb` (0.8063 vs 0.7732, Δ -0.0330, 95% CI [-0.0597, -0.0072]).
+
+## Per-year backend scores
+
+`backend_comparison_by_year` in run metrics re-scores each backend's OOF pairs
+split by event year (`estimators.scores_by_year`). The dashboard renders it as
+"Бэкенды по годам". Aggregate OOF can hide a regime shift: a backend may win
+overall and lose the most recent season. Treat a backend whose latest year is
+worse than its aggregate as unproven, and prefer the one that also wins
+recently. This does not change selection logic — candidates are still chosen
+on pre-holdout OOF log-loss.
+
+## Backend hyperparameter tuning
+
+The built-in defaults are intentionally tiny (for example `xgboost`
+`n_estimators=5`) so the worker loop stays cheap. The maintenance contour can
+explore a bounded grid and persist the winner:
+
+- `BACKEND_TUNING_ENABLED=1` turns it on (default off; only the heavy
+  maintenance trainer runs it).
+- `BACKEND_TUNING_ROWS_LIMIT` (default 1500) caps the tuning sample to the most
+  recent selection rows.
+- `BACKEND_TUNING_REFRESH_DAYS` (default 7) reuses a fresh config instead of
+  retuning on every run.
+- `BACKEND_TUNING_MIN_DAYS` (default 28) refuses to tune on a history shorter
+  than that; tuning on a few days of events collapses walk-forward folds into
+  near-neighbours and measures noise.
+- The sample is spread evenly across the whole selection window
+  (`Trainer._spread_sample`), not just the newest rows, so folds span the whole
+  period.
+
+Grid: `models/backend_tuning.py:DEFAULT_GRIDS` (three configs per tunable
+backend: `hist_gb`, `xgboost`, `lightgbm`); at most 4 configs are evaluated per
+run (`BACKEND_TUNING_MAX_CONFIGS`). Ranking is OOF log-loss with Brier as the
+tie-break, and the report always includes the stock-defaults baseline. A config
+is saved to `data/backend_tuning.json` only when it beats the baseline by at
+least 0.0005 log-loss; otherwise the run records the reason and keeps defaults.
+`fit_backend` reads the file (mtime-cached, whitelisted keys only) so every
+later fit uses the tuned params. Force stock defaults in code with
+`fit_backend(..., params={})`.
+
+The run metrics expose the outcome as `backend_tuning` (backend, baseline,
+best, improvement, `saved`, `reason`) and the dashboard prints a one-line
+summary. The tuning sample never includes holdout rows.

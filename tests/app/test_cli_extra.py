@@ -10,6 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from betdash.app import cli
+from betdash.config import Settings
 from betdash.live.flashscore import FlashscoreError
 
 
@@ -235,7 +236,7 @@ def test_backup_command_calls_backup_sqlite(monkeypatch, tmp_path: Path) -> None
     import betdash.db.backup as backup_module
 
     calls = []
-    monkeypatch.setattr(cli, "Settings", lambda: SimpleNamespace(db_path=str(tmp_path / "db")))
+    monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(tmp_path / "db")))
     monkeypatch.setattr(
         backup_module,
         "backup_sqlite",
@@ -456,8 +457,10 @@ class _LiveFlashscore(_FakeFlashscore):
         return {"periods": []}
 
 
-def test_live_forecast_with_market_prior_h2h_stats_and_odds(monkeypatch) -> None:
+def test_live_forecast_with_market_prior_h2h_stats_and_odds(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(cli, "_flashscore_client", lambda: _LiveFlashscore())
+    # Never touch the production DB: the worker holds it while running.
+    monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(tmp_path / "db")))
 
     result = _invoke(["live-forecast", "--match", "M1", "--odds"])
 
@@ -468,6 +471,46 @@ def test_live_forecast_with_market_prior_h2h_stats_and_odds(monkeypatch) -> None
     assert payload["markets"]["match_winner"]["h2h_adjusted"]["p1"] > 0.0
     assert payload["statistics"] == {}
     assert payload["odds"]["quote_count"] == 1
+
+
+def test_live_forecast_value_signals_include_kelly_stake(monkeypatch, tmp_path) -> None:
+    class Client(_LiveFlashscore):
+        def match_odds(self, match):
+            return {
+                "markets": [
+                    {
+                        "bookmaker": {"id": 1, "name": "Book"},
+                        "bet_type": "HOME_AWAY",
+                        "bet_scope": "FULL_TIME",
+                        "has_live_betting": True,
+                        "selections": [
+                            {"selection": "home", "value": 5.0, "is_active": True},
+                            {"selection": "away", "value": 5.0, "is_active": True},
+                        ],
+                    }
+                ]
+            }
+
+    class _BrokenBankrollJournal:
+        def __init__(self, repo) -> None:
+            self.repo = repo
+
+        def current_bankroll(self) -> float:
+            raise RuntimeError("no bankroll yet")
+
+    monkeypatch.setattr(cli, "_flashscore_client", lambda: Client())
+    monkeypatch.setattr(cli, "BetJournal", _BrokenBankrollJournal)
+    monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(tmp_path / "db")))
+
+    result = _invoke(["live-forecast", "--match", "M1", "--odds"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["odds"]["bankroll"] == 1000.0
+    assert payload["odds"]["value_signals"]
+    signal = payload["odds"]["value_signals"][0]
+    assert signal["stake"] > 0
+    assert signal["stake_bankroll_pct"] > 0
 
 
 def test_live_forecast_manual_prior_and_odds_errors(monkeypatch) -> None:

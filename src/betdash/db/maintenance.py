@@ -143,3 +143,141 @@ def prune_old_snapshots(
         }
     finally:
         conn.close()
+
+
+def _sackmann_date(value: Any) -> str | None:
+    """Return a YYYYMMDD string when the stored tourney date parses."""
+    text = str(value or "").strip()
+    if len(text) != 8 or not text.isdigit():
+        return None
+    try:
+        datetime.strptime(text, "%Y%m%d")
+    except ValueError:
+        return None
+    return text
+
+
+def prune_inactive_players(
+    db_path: str | Path,
+    inactive_days: int = 540,
+    dry_run: bool = False,
+    vacuum: bool = False,
+) -> dict[str, Any]:
+    """Delete Sackmann matches where both players have stopped playing.
+
+    A match only matters for future forecasts through its players: it feeds
+    their Elo/form history and can be replayed as a head-to-head example. When
+    neither player has appeared for ``inactive_days`` before the newest stored
+    date, keeping the row only costs feature-build time, so it is dropped.
+    Matches with at least one recently active player are always kept, which
+    preserves the rating path of everybody who can still be predicted.
+    """
+    if inactive_days < 1:
+        return {"ok": False, "error": "inactive_days_must_be_positive"}
+    path = Path(db_path)
+    if not path.exists():
+        return {"ok": False, "error": "db_not_found", "db_path": str(path)}
+    conn = _connect(path)
+    try:
+        rows = _execute_busy_retry(
+            conn,
+            "SELECT tourney_date, winner_name, loser_name FROM sackmann_matches",
+        ).fetchall()
+        last_seen: dict[str, str] = {}
+        dates: list[str] = []
+        for raw_date, winner, loser in rows:
+            day = _sackmann_date(raw_date)
+            if day is None:
+                continue
+            dates.append(day)
+            for name in (winner, loser):
+                key = str(name or "").strip()
+                if not key:
+                    continue
+                if day > last_seen.get(key, ""):
+                    last_seen[key] = day
+        if not dates:
+            return {
+                "ok": True,
+                "db_path": str(path),
+                "inactive_days": inactive_days,
+                "reference_date": None,
+                "cutoff_date": None,
+                "candidates": 0,
+                "deleted": 0,
+                "players_removed": 0,
+                "dry_run": dry_run,
+                "vacuum": vacuum,
+                "vacuumed": False,
+            }
+        reference = max(dates)
+        cutoff = (datetime.strptime(reference, "%Y%m%d") - timedelta(days=inactive_days)).strftime(
+            "%Y%m%d"
+        )
+        stale = {name for name, day in last_seen.items() if day < cutoff}
+        doomed = [
+            (str(raw_date), str(winner or "").strip(), str(loser or "").strip())
+            for raw_date, winner, loser in rows
+            if _sackmann_date(raw_date) is not None
+            and str(winner or "").strip() in stale
+            and str(loser or "").strip() in stale
+        ]
+        deleted = 0
+        removed_players = 0
+        vacuumed = False
+        if not dry_run and doomed:
+            try:
+                before = conn.total_changes
+                conn.executemany(
+                    "DELETE FROM sackmann_matches"
+                    " WHERE tourney_date = ? AND winner_name = ? AND loser_name = ?",
+                    doomed,
+                )
+                conn.commit()
+                deleted = conn.total_changes - before
+            except sqlite3.OperationalError as exc:
+                conn.rollback()
+                if not _is_busy_error(exc):
+                    raise
+                return {
+                    "ok": False,
+                    "error": "database_locked",
+                    "db_path": str(path),
+                    "inactive_days": inactive_days,
+                    "reference_date": reference,
+                    "cutoff_date": cutoff,
+                    "candidates": len(doomed),
+                    "deleted": 0,
+                    "players_removed": 0,
+                    "dry_run": dry_run,
+                    "vacuum": vacuum,
+                }
+            try:
+                remaining = {
+                    str(name or "").strip()
+                    for name in conn.execute(
+                        "SELECT winner_name FROM sackmann_matches UNION"
+                        " SELECT loser_name FROM sackmann_matches"
+                    ).fetchall()
+                    for name in name
+                }
+            except sqlite3.OperationalError:
+                remaining = set()
+            removed_players = len(stale - remaining)
+            if vacuum:
+                vacuumed = _compact(conn)
+        return {
+            "ok": True,
+            "db_path": str(path),
+            "inactive_days": inactive_days,
+            "reference_date": reference,
+            "cutoff_date": cutoff,
+            "candidates": len(doomed),
+            "deleted": deleted,
+            "players_removed": removed_players,
+            "dry_run": dry_run,
+            "vacuum": vacuum,
+            "vacuumed": vacuumed,
+        }
+    finally:
+        conn.close()

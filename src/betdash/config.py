@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     enable_tabpfn_v2: bool = False
     tabpfn_v2_model_path: str | None = None
     model_backend: str = "auto"
+    backend_tuning_enabled: bool = False
+    backend_tuning_rows_limit: int = 1500
+    backend_tuning_refresh_days: int = 7
+    backend_tuning_min_days: int = 28
     simulation_comparison_simulations: int = 2000
     simulation_comparison_seed: int = 7
     max_daily_loss: float = float("inf")

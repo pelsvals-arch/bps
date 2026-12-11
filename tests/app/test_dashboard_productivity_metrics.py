@@ -110,3 +110,50 @@ def test_model_diagnostics_render_holdout_and_segments(monkeypatch):
     assert any("model-1" in label for label in st.labels)
     assert any("ATP" in str(df.to_dict()) for df in st.dataframes)
     assert any("total_games:22.5" in str(df.to_dict()) for df in st.dataframes)
+
+
+def test_model_diagnostics_render_backend_years_and_tuning(monkeypatch):
+    rt = object.__new__(StreamlitRuntime)
+    metrics = {
+        "oof_samples": 4,
+        "oof_brier": 0.2,
+        "oof_log_loss": 0.5,
+        "oof_hit_rate": 0.5,
+        "oof_roi": 0.0,
+        "oof_clv": 0.0,
+        "oof_max_drawdown": 0.0,
+        "oof_delta_log_loss": 0.0,
+        "backend_comparison_by_year": {
+            "hist_gb": {
+                "2025": {"n": 40, "brier": 0.19, "log_loss": 0.55},
+                "2026": {"n": 12, "brier": 0.24, "log_loss": 0.68},
+            }
+        },
+        "backend_tuning": {
+            "backend": "hist_gb",
+            "saved": True,
+            "improvement": 0.03,
+            "best": {"params": {"max_iter": 60}, "log_loss": 0.61},
+            "baseline": {"log_loss": 0.64},
+        },
+    }
+    monkeypatch.setattr(
+        rt,
+        "model_diagnostics",
+        lambda: {
+            "runs": [{"run_id": "r1", "created_at": "2026-01-01T00:00:00Z", "metrics": metrics}],
+            "training": {},
+            "predictions": [],
+            "evaluation_pairs": [],
+        },
+    )
+    monkeypatch.setattr(dashboard, "segment_calibration_report", lambda pairs, key, **kwargs: {})
+    monkeypatch.setattr(dashboard, "line_market_report", lambda pairs, **kwargs: {})
+    st = _St()
+
+    rt._render_model_diagnostics(st, object())
+
+    assert any("Бэкенды по годам" in label for label in st.labels)
+    table = [df for df in st.dataframes if "hist_gb" in str(df.to_dict())]
+    assert table, "year table missing"
+    assert any("Тюнинг" in label and "hist_gb" in label for label in st.labels)

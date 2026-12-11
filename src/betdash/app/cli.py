@@ -7,7 +7,9 @@ import json
 import logging
 import sqlite3
 import sys
-from typing import Optional
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
 
 import typer
 
@@ -44,6 +46,13 @@ from betdash.markets.odds_math import (
     fractional_to_decimal,
     implied_probability,
     parlay_decimal,
+)
+from betdash.models.elo_tuning import (
+    DEFAULT_K_GRID,
+    DEFAULT_SURFACE_WEIGHTS,
+    default_validation_start,
+    save_elo_config,
+    tune_elo,
 )
 from betdash.models.model_artifact import read_maintenance_report
 from betdash.tennis.h2h import h2h_adjusted_probability, h2h_summary_from_flashscore
@@ -108,6 +117,71 @@ def benchmark_backends(limit: int = 1) -> None:
         "backend_comparison": metrics.get("backend_comparison", {}),
     }
     typer.echo(json.dumps(payload, default=str))
+
+
+@app.command("tune-elo")
+def tune_elo_cmd(
+    validation_start: Optional[str] = typer.Option(
+        None,
+        "--validation-start",
+        metavar="YYYYMMDD",
+        help="First date graded by Brier; defaults to the last fifth of history.",
+    ),
+    write: bool = typer.Option(
+        True,
+        "--write/--no-write",
+        help="Save the tuned config so feature building picks it up.",
+    ),
+) -> None:
+    """Tune the Sackmann Elo K factor and surface blend on historical Brier."""
+    settings = Settings()
+    try:
+        repo = Repository(settings.db_path, init=False)
+        with repo.connection() as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT tourney_date, surface, winner_name, loser_name FROM sackmann_matches"
+                ).fetchall()
+            ]
+    except (OSError, sqlite3.Error) as exc:
+        typer.echo(json.dumps({"error": str(exc)}, default=str))
+        raise typer.Exit(code=1) from exc
+    if not rows:
+        typer.echo(json.dumps({"error": "sackmann_matches is empty"}))
+        raise typer.Exit(code=1)
+    start = validation_start or default_validation_start(rows)
+    result = tune_elo(
+        rows,
+        k_values=DEFAULT_K_GRID,
+        surface_weights=DEFAULT_SURFACE_WEIGHTS,
+        validation_start=start,
+    )
+    best = result["best"]
+    config = best["config"]
+    payload = {
+        "validation_start": start,
+        "best": {
+            "k": config.k,
+            "surface_weight": config.surface_weight,
+            "brier": best["brier"],
+            "matches": best["matches"],
+        },
+        "results": [
+            {
+                "k": row["config"].k,
+                "surface_weight": row["config"].surface_weight,
+                "brier": row["brier"],
+                "matches": row["matches"],
+            }
+            for row in result["results"]
+        ],
+    }
+    if write:
+        target = Path(settings.db_path).parent / "elo_tuning.json"
+        save_elo_config(target, config)
+        payload["written_to"] = str(target)
+    typer.echo(json.dumps(payload, indent=2, default=str))
 
 
 @app.command("worker")
@@ -303,6 +377,31 @@ def prune_snapshots_cmd(
         raise typer.Exit(1)
 
 
+@app.command("prune-players")
+def prune_players_cmd(
+    inactive_days: int = typer.Option(
+        540,
+        "--inactive-days",
+        min=1,
+        help="Drop matches where both players stopped playing N days before the newest row.",
+    ),
+    dry_run: bool = typer.Option(True, "--dry-run/--apply", help="Default is a read-only report."),
+    vacuum: bool = typer.Option(
+        False, "--vacuum/--no-vacuum", help="Compact the DB after deleting rows."
+    ),
+) -> None:
+    """Prune Sackmann history for players who no longer compete."""
+    from betdash.db.maintenance import prune_inactive_players
+
+    settings = Settings()
+    res = prune_inactive_players(
+        settings.db_path, inactive_days=inactive_days, dry_run=dry_run, vacuum=vacuum
+    )
+    typer.echo(json.dumps(res, default=str, indent=2))
+    if not res.get("ok"):
+        raise typer.Exit(1)
+
+
 @app.command("refresh-closing")
 def refresh_closing_cmd() -> None:
     n = refresh_closing_lines(_repo())
@@ -481,15 +580,167 @@ def live_forecast_cmd(
                 min_edge=min_edge,
                 kelly_fraction=Settings().kelly_fraction,
             )
+            # Compute recommended stake for each value signal using Kelly sizing.
+            _repo = Repository(Settings().db_path)
+            _journal = BetJournal(_repo)
+            try:
+                _bankroll = _journal.current_bankroll()
+            except Exception:
+                _bankroll = 1000.0
+            value_signals_with_stake = []
+            for signal in signals:
+                _stake = signal.kelly_fraction * _bankroll
+                _sig = dict(signal.as_dict())
+                _sig["stake"] = round(_stake, 4)
+                _sig["stake_bankroll_pct"] = (
+                    round(_stake / _bankroll * 100, 2) if _bankroll > 0 else 0.0
+                )
+                value_signals_with_stake.append(_sig)
             report["odds"] = {
                 "quote_count": len(quotes),
                 "quotes": [quote.as_dict() for quote in quotes],
-                "value_signals": [signal.as_dict() for signal in signals],
+                "value_signals": value_signals_with_stake,
+                "bankroll": _bankroll,
+                "kelly_fraction": Settings().kelly_fraction,
             }
     except (FlashscoreError, ValueError) as exc:
         typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
         raise typer.Exit(code=1) from exc
     typer.echo(json.dumps(report, indent=2, ensure_ascii=False, default=str))
+
+
+@app.command("import-matches")
+def import_matches_cmd(
+    ids: Optional[str] = typer.Option(
+        None, "--ids", metavar="ID1 ID2 ...", help="Flashscore match ids (space separated)."
+    ),
+    live: bool = typer.Option(False, "--live", help="Import all live matches."),
+    search: Optional[str] = typer.Option(
+        None,
+        "--search",
+        metavar="NAME",
+        help="Search teams/players/competitions and import their matches.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report without writing."),
+) -> None:
+    """Bulk import tennis matches from Flashscore into the local DB.
+
+    The project's pipeline starts from a list of tennis matches, so this command
+    lets you import many ids at once (or all live/search results) instead of one
+    at a time with --match.
+    """
+    from betdash.config import Settings
+    from betdash.db.repository import Repository
+    from betdash.normalize.models import RawOdd
+    from betdash.normalize.registry import normalize_event
+
+    repo = Repository(Settings().db_path)
+    client = _flashscore_client()
+    match_ids: list[str] = []
+    if live:
+        payload = client.live_matches("tennis")
+        for comp in payload.get("competitions", []) or []:
+            for m in comp.get("matches") or []:
+                match_ids.append(str(m.get("id")))
+    elif search:
+        payload = client.search(search)
+        for m in _flatten_matches(payload):
+            match_ids.append(str(m.get("id")))
+    else:
+        typer.echo(json.dumps({"error": "pass --ids, --live or --search"}, ensure_ascii=False))
+        raise typer.Exit(code=2)
+
+    seen: set[str] = set()
+    imported = 0
+    skipped = 0
+    for raw_id in match_ids:
+        if raw_id in seen:
+            skipped += 1
+            continue
+        seen.add(raw_id)
+        found_entry: dict[str, Any] | None = find_match(client.live_matches("tennis"), raw_id)
+        if found_entry is None:
+            found_entry = find_match(client.matches("tennis"), raw_id)
+        if found_entry is None:
+            skipped += 1
+            continue
+        _entry_dict: dict[str, Any] | None = found_entry
+        if _entry_dict is None:
+            skipped += 1
+            continue
+        entry: dict[str, Any] = _entry_dict
+        if not isinstance(entry, dict):
+            typer.echo(
+                json.dumps(
+                    {"error": f"expected dict, got {type(entry).__name__}: {entry!r}"},
+                    ensure_ascii=False,
+                )
+            )
+            raise typer.Exit(code=2)
+        # Build a minimal RawOdd so normalize_event can canonicalize the event.
+        raw = RawOdd(
+            bookmaker="flashscore",
+            source_event_id=raw_id,
+            sport="tennis",
+            league="",
+            participants=(
+                (entry.get("home") or {}).get("name", ""),
+                (entry.get("away") or {}).get("name", ""),
+            ),
+            market="match_winner",
+            outcome="p1",
+            odds_decimal=1.0,
+            observed_at=datetime.now(timezone.utc),
+            is_live=bool(entry.get("status") == "live"),  # type: ignore[union-attr]
+            start_at=_parse_start(entry.get("start_time")),  # type: ignore[union-attr]
+        )
+        canonical = normalize_event(raw, _registry())
+        if canonical.mapping_confidence < 0.5:
+            skipped += 1
+            continue
+        if not dry_run:
+            repo.upsert_canonical_event(canonical)
+        imported += 1
+    typer.echo(
+        json.dumps(
+            {
+                "imported": imported,
+                "skipped": skipped,
+                "ids_requested": len(match_ids),
+                "dry_run": dry_run,
+            },
+            ensure_ascii=False,
+        )
+    )
+
+
+def _flatten_matches(payload: object) -> list[dict]:
+    """Recursively pull match dicts out of any Flashscore payload shape."""
+    out: list[dict] = []
+    if isinstance(payload, dict):
+        for v in payload.values():
+            out.extend(_flatten_matches(v))
+    elif isinstance(payload, list):
+        for item in payload:
+            out.extend(_flatten_matches(item))
+    elif isinstance(payload, dict) and payload.get("id"):
+        out.append(payload)
+    return out
+
+
+def _parse_start(value: Optional[str]) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _registry():
+    from betdash.normalize.registry import EntityRegistry
+
+    return EntityRegistry.default() if hasattr(EntityRegistry, "default") else EntityRegistry({})
 
 
 @odds_app.command("convert")

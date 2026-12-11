@@ -876,6 +876,26 @@ class StreamlitRuntime:
         if market.get("n"):
             st.metric("Market log-loss", f"{float(market['log_loss_market']):.4f}")
             st.metric("Model log-loss", f"{float(market['log_loss_model']):.4f}")
+        by_year = report.get("by_year") or {}
+        if by_year:
+            year_rows = [
+                {
+                    "year": year,
+                    "n": agg.get("n"),
+                    "brier_model": agg.get("brier_model"),
+                    "brier_market": agg.get("brier_market"),
+                    "delta_log_loss": agg.get("delta_log_loss"),
+                }
+                for year, agg in sorted(
+                    by_year.items(), key=lambda item: (item[0] == "unknown", item[0])
+                )
+            ]
+            st.subheader("Model vs market by year")
+            st.dataframe(pd.DataFrame(year_rows), width="stretch")
+            st.caption(
+                "Negative delta_log_loss means the model beat the de-vigged market that year. "
+                "Small yearly samples are noisy; read them as a degradation trend, not a verdict."
+            )
         st.caption(str(report.get("warning") or "Historical predictions only, not out-of-sample."))
 
         clv = self.clv_summary()
@@ -1451,6 +1471,39 @@ class StreamlitRuntime:
         )
 
         comparison = m.get("backend_comparison") or {}
+        by_year = m.get("backend_comparison_by_year") or {}
+        year_rows = [
+            {
+                "backend": backend,
+                "year": year,
+                "n": (scores or {}).get("n"),
+                "brier": (scores or {}).get("brier"),
+                "log_loss": (scores or {}).get("log_loss"),
+            }
+            for backend, years in by_year.items()
+            for year, scores in sorted((years or {}).items())
+        ]
+        if year_rows:
+            st.subheader("Бэкенды по годам")
+            st.caption(
+                "OOF-качество каждого бэкенда по годам событий. Агрегат скрывает смену режима: "
+                "бэкенд может выигрывать в целом и проигрывать в последнем сезоне. "
+                "Выбор бэкенда по-прежнему идёт только по pre-holdout строкам."
+            )
+            st.dataframe(pd.DataFrame(year_rows), width="stretch")
+        tuning = m.get("backend_tuning") or {}
+        if tuning:
+            backend_name = tuning.get("backend") or "n/a"
+            if tuning.get("saved"):
+                best = tuning.get("best") or {}
+                st.caption(
+                    f"Тюнинг {backend_name}: сохранён best log_loss="
+                    f"{float(best.get('log_loss', float('nan'))):.4f} "
+                    f"(baseline {float((tuning.get('baseline') or {}).get('log_loss', float('nan'))):.4f}, "
+                    f"Δ={float(tuning.get('improvement') or 0.0):.4f}) на {tuning.get('rows')} строках."
+                )
+            else:
+                st.caption(f"Тюнинг {backend_name}: не применён — {tuning.get('reason')}.")
         sim_rows = []
         for backend, info in comparison.items():
             sim = (info or {}).get("simulation") or {}

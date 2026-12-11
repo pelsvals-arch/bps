@@ -4,7 +4,7 @@
 
 ## 1. Git и коммиты
 
-- **Каталог:** `/home/bfg/Документы/Проект по умолчанию`
+- **Каталог:** `/home/bfg/Документы/betdash`
 - **Пакет:** `betdash` `1.0.0`
 - **Репозиторий:** `git@github.com:pelsvals-arch/bps.git`
 - **Ветка:** `feat/worker-24-7-split`
@@ -147,12 +147,35 @@ Current worker snapshot at check time: `MemoryCurrent=3488641024`, `MemoryPeak=3
 ## 8. Команды восстановления / проверки
 
 ```bash
-cd '/home/bfg/Документы/Проект по умолчанию'
+cd '/home/bfg/Документы/betdash'
 git status --short --branch
 git log -5 --oneline --decorate
 git diff --check
 .venv/bin/ruff check src tests
 .venv/bin/python -m pytest -q
+```
+
+```bash
+# Re-tune the Sackmann Elo K factor and surface blend from local history.
+# Writes data/elo_tuning.json, which feature building reads without a restart.
+.venv/bin/python -m betdash.app tune-elo
+# Inspect the result table without touching the config
+.venv/bin/python -m betdash.app tune-elo --no-write
+```
+
+```bash
+# Backend hyperparameter tuning runs on the heavy maintenance contour only.
+# Off by default; the winner lands in data/backend_tuning.json after a
+# >= 0.0005 OOF log-loss gain over stock defaults (see docs/ops/model-backends.md).
+BACKEND_TUNING_ENABLED=1 .venv/bin/python -m betdash.app maintenance
+```
+
+```bash
+# Drop Sackmann matches where both players stopped playing (dry run is default).
+# Keeps every match with at least one recently active player, so the Elo path
+# of anyone who can still be predicted is untouched.
+.venv/bin/python -m betdash.app prune-players
+.venv/bin/python -m betdash.app prune-players --apply
 ```
 
 ```bash

@@ -160,3 +160,91 @@ def test_prune_reports_actual_deleted_rowcount(tmp_path):
 
     assert res["candidates"] == 2
     assert res["deleted"] == 1
+
+
+def _sackmann(conn, winner, loser, date, tour="ATP", tourney="T"):
+    conn.execute(
+        "INSERT INTO sackmann_matches(tour, tourney_id, tourney_name, surface,"
+        " tourney_date, match_num, winner_name, loser_name)"
+        " VALUES (?, 't1', ?, 'Hard', ?, 1, ?, ?)",
+        (tour, tourney, date, winner, loser),
+    )
+
+
+def _sackmann_fixture(tmp_path):
+    db = tmp_path / "players.sqlite"
+    repo = Repository(str(db))
+    from betdash.data.sackmann import ensure_sackmann_tables
+
+    with repo.connection() as conn:
+        ensure_sackmann_tables(conn)
+        # Reference date comes from the newest row: 2026-01-01.
+        _sackmann(conn, "Old One", "Old Two", "20240101")
+        _sackmann(conn, "Old One", "Active One", "20240201")
+        _sackmann(conn, "Active One", "Active Two", "20260101")
+        conn.commit()
+    return db, repo
+
+
+def _names(repo):
+    with repo.connection() as conn:
+        rows = conn.execute(
+            "SELECT winner_name FROM sackmann_matches UNION SELECT loser_name FROM sackmann_matches"
+        ).fetchall()
+    return {r[0] for r in rows}
+
+
+def test_prune_inactive_players_dry_run_reports_without_deleting(tmp_path):
+    db, repo = _sackmann_fixture(tmp_path)
+
+    res = maintenance.prune_inactive_players(db, inactive_days=540, dry_run=True)
+
+    assert res["ok"] is True
+    assert res["reference_date"] == "20260101"
+    assert res["cutoff_date"] == "20240710"
+    assert res["candidates"] == 1
+    assert res["deleted"] == 0
+    assert res["players_removed"] == 0
+    assert _names(repo) == {"Old One", "Old Two", "Active One", "Active Two"}
+
+
+def test_prune_inactive_players_deletes_only_both_retired_matches(tmp_path):
+    db, repo = _sackmann_fixture(tmp_path)
+
+    res = maintenance.prune_inactive_players(db, inactive_days=540, dry_run=False)
+
+    assert res["ok"] is True
+    assert res["deleted"] == 1
+    # Old Two lost his only match; Old One still appears against an active player.
+    assert res["players_removed"] == 1
+    assert _names(repo) == {"Old One", "Active One", "Active Two"}
+
+
+def test_prune_inactive_players_keeps_everything_when_window_is_wide(tmp_path):
+    db, repo = _sackmann_fixture(tmp_path)
+
+    res = maintenance.prune_inactive_players(db, inactive_days=5000, dry_run=False)
+
+    assert res["candidates"] == 0
+    assert res["deleted"] == 0
+    assert len(_names(repo)) == 4
+
+
+def test_prune_inactive_players_rejects_bad_window(tmp_path):
+    db, _ = _sackmann_fixture(tmp_path)
+
+    assert maintenance.prune_inactive_players(db, inactive_days=0)["error"] == (
+        "inactive_days_must_be_positive"
+    )
+    assert maintenance.prune_inactive_players(tmp_path / "nope.sqlite")["error"] == "db_not_found"
+
+
+def test_prune_players_cli_dry_run(tmp_path, monkeypatch, capsys):
+    db, _ = _sackmann_fixture(tmp_path)
+    monkeypatch.setattr(cli, "Settings", lambda *a, **kw: Settings(db_path=str(db)))
+
+    cli.prune_players_cmd(inactive_days=540, dry_run=True, vacuum=False)
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["candidates"] == 1
+    assert payload["deleted"] == 0

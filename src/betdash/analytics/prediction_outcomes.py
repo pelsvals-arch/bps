@@ -160,6 +160,12 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, int]:
 def prediction_outcomes(repo: Any) -> list[dict[str, Any]]:
     with repo.connection() as connection:
         rows = connection.execute(
-            "SELECT * FROM prediction_outcomes ORDER BY event_uid, prediction_id"
+            """
+            SELECT o.*, COALESCE(p.event_start_at, c.start_at) AS event_start_at
+            FROM prediction_outcomes o
+            LEFT JOIN predictions p ON p.prediction_id = o.prediction_id
+            LEFT JOIN canonical_events c ON c.event_uid = o.event_uid
+            ORDER BY o.event_uid, o.prediction_id
+            """
         ).fetchall()
     return [dict(row) for row in rows]

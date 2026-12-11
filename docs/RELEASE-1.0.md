@@ -67,17 +67,14 @@ change without notice — adapter health is recorded per source.
 ## History
 
 The 124 commits that led to this state are archived on the local branch
-`pre-1.0` and as `pre-1.0.bundle` in the repository root.
+`pre-1.0`.
 The annotated tag `v1.0` still points to `4791dc2`, the frozen root commit
 containing the complete release tree.
 Local work after the release lives on `master` and `impl` and has not been
 pushed. It added score-engine wiring,
 settled-prediction metrics and Backtest Lab presentation. No remote was
-rewritten. Restore the archive with:
+rewritten. Inspect the archive with:
 
 ```bash
-git clone pre-1.0.bundle betdash-history
+git worktree add ../betdash-history pre-1.0
 ```
-
-The bundle is ignored by git; keep a second copy on separate storage if the
-history matters long-term.

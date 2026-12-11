@@ -44,12 +44,30 @@ def _constant_model(y: list[int]) -> dict[str, Any]:
     return {"type": "constant", "p": sum(int(v) for v in y) / len(y)}
 
 
+def _tuned_overrides(name: str, params: dict[str, Any] | None) -> dict[str, Any]:
+    """Whitelisted hyperparameter overrides for a tunable backend.
+
+    ``params=None`` means "use the tuned file if present"; an explicit dict
+    (including ``{}``) replaces it, so a caller can force stock defaults.
+    """
+    from betdash.models.backend_tuning import PARAM_WHITELIST, current_backend_params
+
+    tuned = params if params is not None else current_backend_params(name)
+    allowed = PARAM_WHITELIST.get(name, frozenset())
+    return {
+        str(key): value
+        for key, value in (tuned or {}).items()
+        if str(key) in allowed and isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+
+
 def fit_backend(
     name: BackendName,
     X: list[list[float]],
     y: list[int],
     *,
     model_path: str | None = None,
+    params: dict[str, Any] | None = None,
 ) -> Any:
     """Fit a backend on a numeric matrix and binary targets."""
     targets = [int(value) for value in y]
@@ -71,38 +89,44 @@ def fit_backend(
     if name == "hist_gb":
         from sklearn.ensemble import HistGradientBoostingClassifier
 
-        return HistGradientBoostingClassifier(
-            max_iter=30,
-            max_leaf_nodes=7,
-            learning_rate=0.1,
-            random_state=0,
-        ).fit(X, targets)
+        settings: dict[str, Any] = {
+            "max_iter": 30,
+            "max_leaf_nodes": 7,
+            "learning_rate": 0.1,
+            "random_state": 0,
+        }
+        settings.update(_tuned_overrides(name, params))
+        return HistGradientBoostingClassifier(**settings).fit(X, targets)
     if name == "xgboost":
         if "xgboost" not in available_backends():
             raise RuntimeError("xgboost is not installed")
         from xgboost import XGBClassifier
 
-        return XGBClassifier(
-            n_estimators=5,
-            max_depth=3,
-            eval_metric="logloss",
-            verbosity=0,
-            random_state=0,
-        ).fit(X, targets)
+        settings = {
+            "n_estimators": 5,
+            "max_depth": 3,
+            "eval_metric": "logloss",
+            "verbosity": 0,
+            "random_state": 0,
+        }
+        settings.update(_tuned_overrides(name, params))
+        return XGBClassifier(**settings).fit(X, targets)
     if name == "lightgbm":
         if "lightgbm" not in available_backends():
             raise RuntimeError("lightgbm is not installed")
         from lightgbm import LGBMClassifier
 
-        return LGBMClassifier(
-            n_estimators=50,
-            num_leaves=7,
-            min_child_samples=20,
-            learning_rate=0.05,
-            verbose=-1,
-            n_jobs=1,
-            random_state=0,
-        ).fit(np.asarray(X, dtype=float), targets)
+        settings = {
+            "n_estimators": 50,
+            "num_leaves": 7,
+            "min_child_samples": 20,
+            "learning_rate": 0.05,
+            "verbose": -1,
+            "n_jobs": 1,
+            "random_state": 0,
+        }
+        settings.update(_tuned_overrides(name, params))
+        return LGBMClassifier(**settings).fit(np.asarray(X, dtype=float), targets)
     if name == "tabpfn_v2":
         if "tabpfn_v2" not in available_backends():
             raise RuntimeError("tabpfn is not installed")
@@ -313,3 +337,21 @@ def compare_backends(
     """
     oof = collect_backend_oof(rows, names, window, embargo)
     return {name: _scores([(p, actual) for p, actual, _ in pairs]) for name, pairs in oof.items()}
+
+
+def scores_by_year(
+    oof_by_backend: dict[str, list[tuple[float, int, dict[str, Any]]]],
+) -> dict[str, dict[int, dict[str, float]]]:
+    """Score each backend separately per event year.
+
+    Aggregate OOF scores hide regime shifts: a backend can win overall and
+    lose in the most recent season (the "volatile overachiever" pattern).
+    """
+    report: dict[str, dict[int, dict[str, float]]] = {}
+    for name, pairs in oof_by_backend.items():
+        grouped: dict[int, list[tuple[float, int]]] = {}
+        for probability, actual, row in pairs:
+            year = _row_time(row or {}).year
+            grouped.setdefault(year, []).append((probability, actual))
+        report[name] = {year: _scores(items) for year, items in sorted(grouped.items())}
+    return report

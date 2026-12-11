@@ -9,18 +9,133 @@ Why max and not last:
     (see Trainer._generate_predictions). Comparing best-at-decision with
     last-at-close would produce a positive bias by construction. Using max
     on both sides makes CLV apples-to-apples.
+
+Why the aggregation runs in SQL:
+    ``odds_snapshots`` grows without bound (13M+ rows in production). Pulling
+    every row into Python cost multiple GiB of RSS and pushed the 24/7 worker
+    past its 4G cgroup limit. SQLite ranks the rows in its own temp storage,
+    so the process keeps a flat, tiny memory footprint.
 """
 
 from __future__ import annotations
 
 import logging
-import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from betdash.db.repository import Repository
 
 logger = logging.getLogger(__name__)
+
+# Eligibility mirrors the previous Python implementation exactly:
+#   * canonical events joined by event_uid (unparseable start_at drops out)
+#   * only pre-match snapshots (is_live = 0) observed strictly before start_at
+#   * observed no earlier than the fallback window (default 24h) before start
+#   * finite odds strictly above 1.0. SQLite has no isfinite(); +inf compares
+#     greater than every finite double, so ``< 1e308`` excludes it, and NaN is
+#     stored as NULL, which fails ``> 1.0``.
+# ``is_primary`` marks the narrower close window, which always wins.
+_ELIGIBLE = """
+WITH eligible AS (
+    SELECT s.event_uid AS event_uid,
+           s.market AS market,
+           s.line AS line,
+           s.outcome AS outcome,
+           COALESCE(s.bookmaker, 'None') AS bookmaker,
+           s.odds_decimal AS odds_closing,
+           s.observed_at AS captured_at,
+           s.id AS row_id,
+           CASE
+               WHEN julianday(s.observed_at) >=
+                    julianday(c.start_at) - (:close_minutes / 1440.0)
+               THEN 1 ELSE 0
+           END AS is_primary
+    FROM canonical_events c
+    JOIN odds_snapshots s ON s.event_uid = c.event_uid
+    WHERE s.is_live = 0
+      AND s.odds_decimal > 1.0
+      AND s.odds_decimal < 1e308
+      AND julianday(s.observed_at) < julianday(c.start_at)
+      AND julianday(s.observed_at) >= julianday(c.start_at) - (:fallback_hours / 24.0)
+),
+ranked AS (
+    SELECT *,
+           ROW_NUMBER() OVER (
+               PARTITION BY event_uid, market, line, outcome, is_primary
+               ORDER BY odds_closing DESC, captured_at, row_id
+           ) AS rn_event,
+           ROW_NUMBER() OVER (
+               PARTITION BY event_uid, market, line, outcome, bookmaker, is_primary
+               ORDER BY odds_closing DESC, captured_at, row_id
+           ) AS rn_book
+    FROM eligible
+)
+"""
+
+# One pass over the snapshots keeps both the per-key and the per-book winners;
+# everything after that touches only ~360k rows in SQLite temp storage.
+_STAGE = (
+    _ELIGIBLE
+    + """
+INSERT INTO closing_ranked(
+    event_uid, market, line, outcome, bookmaker, odds_closing, captured_at,
+    is_primary, rn_event, rn_book
+)
+SELECT event_uid, market, line, outcome, bookmaker, odds_closing, captured_at,
+       is_primary, rn_event, rn_book
+FROM ranked
+WHERE rn_event = 1 OR rn_book = 1
+"""
+)
+
+_CLOSING_ROWS = """
+INSERT INTO closing_lines(
+    event_uid, market, line, outcome, odds_closing, bookmaker, captured_at
+)
+SELECT event_uid, market, line, outcome, odds_closing, bookmaker, captured_at
+FROM (
+    SELECT *,
+           ROW_NUMBER() OVER (
+               PARTITION BY event_uid, market, line, outcome
+               ORDER BY is_primary DESC
+           ) AS pick
+    FROM closing_ranked
+    WHERE rn_event = 1
+)
+WHERE pick = 1
+"""
+
+_PER_BOOK_ROWS = """
+INSERT INTO closing_lines_book(
+    event_uid, market, line, outcome, bookmaker, odds_closing, captured_at
+)
+SELECT event_uid, market, line, outcome, bookmaker, odds_closing, captured_at
+FROM (
+    SELECT *,
+           ROW_NUMBER() OVER (
+               PARTITION BY event_uid, market, line, outcome, bookmaker
+               ORDER BY is_primary DESC
+           ) AS pick
+    FROM closing_ranked
+    WHERE rn_book = 1
+)
+WHERE pick = 1
+"""
+
+_CREATE_STAGE = """
+CREATE TEMP TABLE IF NOT EXISTS closing_ranked (
+    event_uid TEXT NOT NULL,
+    market TEXT NOT NULL,
+    line REAL,
+    outcome TEXT NOT NULL,
+    bookmaker TEXT NOT NULL,
+    odds_closing REAL NOT NULL,
+    captured_at TEXT NOT NULL,
+    is_primary INTEGER NOT NULL,
+    rn_event INTEGER NOT NULL,
+    rn_book INTEGER NOT NULL
+)
+"""
 
 
 def _to_dt(value: Any) -> datetime | None:
@@ -41,116 +156,39 @@ def refresh_closing_lines(
     close_window_minutes: int = 60,
     fallback_window_hours: int = 24,
 ) -> int:
-    """Rebuild closing_lines. Returns number of rows written."""
-    events = repo.events_for_resolution()
-    start_by_uid: dict[str, datetime] = {}
-    for ev in events:
-        s = _to_dt(ev.start_at)
-        if s is not None:
-            start_by_uid[str(ev.event_uid)] = s
-
-    with repo.connection() as conn:
-        rows = conn.execute(
-            """
-            SELECT event_uid, market, line, outcome, odds_decimal, bookmaker, observed_at
-            FROM odds_snapshots
-            WHERE is_live = 0
-            ORDER BY event_uid, market, line, outcome, observed_at, id
-            """
-        ).fetchall()
-
-    primary: dict[tuple, dict] = {}
-    fallback: dict[tuple, dict] = {}
-    book_primary: dict[tuple, dict] = {}
-    book_fallback: dict[tuple, dict] = {}
-    close_delta = timedelta(minutes=close_window_minutes)
-    fallback_delta = timedelta(hours=fallback_window_hours)
-
-    def _keep_best(target: dict[tuple, dict], key: tuple, payload: dict) -> None:
-        prev = target.get(key)
-        if prev is None or payload["odds_closing"] > prev["odds_closing"]:
-            target[key] = payload
-
-    for row in rows:
-        uid = str(row["event_uid"])
-        start_at = start_by_uid.get(uid)
-        if start_at is None:
-            continue
-        observed = _to_dt(row["observed_at"])
-        if observed is None or observed >= start_at:
-            continue
-        odds = float(row["odds_decimal"])
-        if not math.isfinite(odds) or odds <= 1.0:
-            continue
-        key = (uid, str(row["market"]), row["line"], str(row["outcome"]))
-        book_key = (*key, str(row["bookmaker"]))
-        payload = {
-            "odds_closing": odds,
-            "bookmaker": row["bookmaker"],
-            "captured_at": observed.isoformat(),
-        }
-        in_primary = observed >= start_at - close_delta
-        in_fallback = observed >= start_at - fallback_delta
-        if in_primary:
-            _keep_best(primary, key, payload)
-            _keep_best(book_primary, book_key, payload)
-        elif in_fallback:
-            _keep_best(fallback, key, payload)
-            _keep_best(book_fallback, book_key, payload)
-
-    closing = dict(fallback)
-    closing.update(primary)
-    per_book = dict(book_fallback)
-    per_book.update(book_primary)
+    """Rebuild closing_lines. Returns number of closing lines written."""
+    params = {
+        "close_minutes": float(close_window_minutes),
+        "fallback_hours": float(fallback_window_hours),
+    }
     with repo.connection() as conn:
         conn.execute("DELETE FROM closing_lines")
         conn.execute("DELETE FROM closing_lines_book")
-        if closing:
-            conn.executemany(
-                """
-                INSERT INTO closing_lines(event_uid, market, line, outcome, odds_closing, bookmaker, captured_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    (
-                        uid,
-                        market,
-                        line,
-                        outcome,
-                        v["odds_closing"],
-                        v["bookmaker"],
-                        v["captured_at"],
-                    )
-                    for (uid, market, line, outcome), v in closing.items()
-                ],
-            )
-            conn.executemany(
-                """
-                INSERT INTO closing_lines_book(event_uid, market, line, outcome, bookmaker, odds_closing, captured_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    (
-                        uid,
-                        market,
-                        line,
-                        outcome,
-                        v["bookmaker"],
-                        v["odds_closing"],
-                        v["captured_at"],
-                    )
-                    for (uid, market, line, outcome, _book), v in per_book.items()
-                ],
-            )
+        conn.execute(_CREATE_STAGE)
+        conn.execute("DELETE FROM temp.closing_ranked")
+        conn.execute(_STAGE, params)
+        conn.execute(_CLOSING_ROWS)
+        conn.execute(_PER_BOOK_ROWS)
+        counts = conn.execute(
+            "SELECT COUNT(*) AS total, COALESCE(SUM(pick = 1 AND is_primary = 1), 0) AS primary_rows"
+            " FROM ("
+            "   SELECT is_primary, ROW_NUMBER() OVER ("
+            "       PARTITION BY event_uid, market, line, outcome"
+            "       ORDER BY is_primary DESC) AS pick"
+            "   FROM closing_ranked WHERE rn_event = 1"
+            " )"
+        ).fetchone()
+        per_book = int(conn.execute("SELECT COUNT(*) FROM closing_lines_book").fetchone()[0])
+        written = int(conn.execute("SELECT COUNT(*) FROM closing_lines").fetchone()[0])
         conn.commit()
-    if not closing:
+    if not written:
         logger.warning("No closing lines found; cleared stale closing lines tables")
         return 0
     logger.info(
         "Refreshed %d closing lines (%d primary, %d fallback-only, %d per-book)",
-        len(closing),
-        len(primary),
-        len(closing) - len(primary),
-        len(per_book),
+        written,
+        int(counts["primary_rows"]),
+        written - int(counts["primary_rows"]),
+        per_book,
     )
-    return len(closing)
+    return written

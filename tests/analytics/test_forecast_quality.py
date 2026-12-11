@@ -98,3 +98,11 @@ def test_market_pairs_skips_invalid_rows_and_keeps_valid_pairs():
     assert len(pairs) == 2
     assert pairs[0] == (pytest.approx(0.6), pytest.approx(0.6), 1)
     assert pairs[1][2] == 0
+
+
+def test_forecast_quality_report_adds_by_year_breakdown(tmp_path):
+    report = forecast_quality_report(_seed(tmp_path / "by_year.db"))
+
+    assert set(report["by_year"]) == {"2026"}
+    assert report["by_year"]["2026"]["n"] == 2
+    assert math.isclose(report["by_year"]["2026"]["brier_market"], 0.25)

@@ -68,6 +68,89 @@ def test_xgboost_disables_verbosity_without_unused_params(monkeypatch):
     assert "suppress_warnings" not in params
 
 
+def _fake_xgboost(monkeypatch):
+    from betdash.models import estimators
+
+    class FakeXGB:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def fit(self, X, y):
+            return self
+
+        def get_params(self):
+            return dict(self.kwargs)
+
+    monkeypatch.setattr(
+        estimators.importlib.util, "find_spec", lambda name: object() if name == "xgboost" else None
+    )
+    monkeypatch.setitem(
+        __import__("sys").modules, "xgboost", type("M", (), {"XGBClassifier": FakeXGB})
+    )
+    return FakeXGB
+
+
+def test_fit_backend_applies_tuned_params_and_drops_unknown_keys(monkeypatch):
+    _fake_xgboost(monkeypatch)
+    monkeypatch.setattr(
+        "betdash.models.backend_tuning.current_backend_params",
+        lambda name, path=None: {"n_estimators": 60, "max_depth": 4, "random_state": 7, "bogus": 1},
+    )
+
+    params = estimators.fit_backend("xgboost", [[0.0], [1.0]], [0, 1]).get_params()
+
+    assert params["n_estimators"] == 60
+    assert params["max_depth"] == 4
+    assert params["random_state"] == 0
+    assert "bogus" not in params
+
+
+def test_fit_backend_explicit_params_replace_tuned_file(monkeypatch):
+    _fake_xgboost(monkeypatch)
+    monkeypatch.setattr(
+        "betdash.models.backend_tuning.current_backend_params",
+        lambda name, path=None: {"n_estimators": 60, "max_depth": 4},
+    )
+
+    params = estimators.fit_backend(
+        "xgboost", [[0.0], [1.0]], [0, 1], params={"max_depth": 2}
+    ).get_params()
+
+    assert params["max_depth"] == 2
+    assert params["n_estimators"] == 5
+
+
+def test_fit_backend_ignores_tuning_for_logreg(monkeypatch):
+    monkeypatch.setattr(
+        "betdash.models.backend_tuning.current_backend_params",
+        lambda name, path=None: (_ for _ in ()).throw(AssertionError("must not read tuning")),
+    )
+
+    model = estimators.fit_backend("logreg", [[0.0], [1.0]], [0, 1])
+
+    assert model.predict_proba([[1.0]])[0][1] > 0.5
+
+
+def test_scores_by_year_groups_pairs_per_backend():
+    report = estimators.scores_by_year(
+        {
+            "logreg": [
+                (0.9, 1, {"event_start_at": "2025-05-01T10:00:00+00:00"}),
+                (0.8, 1, {"event_start_at": "2025-06-01T10:00:00+00:00"}),
+                (0.2, 0, {"event_start_at": "2026-01-01T10:00:00+00:00"}),
+            ]
+        }
+    )
+
+    assert set(report["logreg"]) == {2025, 2026}
+    assert report["logreg"][2025]["n"] == 2
+    assert report["logreg"][2026]["brier"] == pytest.approx(0.04)
+
+
+def test_scores_by_year_keeps_backends_without_pairs():
+    assert estimators.scores_by_year({"hist_gb": []}) == {"hist_gb": {}}
+
+
 def test_compare_backends_reports_n_and_log_loss():
     rows = [
         {
