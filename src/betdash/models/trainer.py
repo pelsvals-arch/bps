@@ -1512,6 +1512,13 @@ class Trainer:
             "blend_alpha": float(self._state.get("blend_alpha") or 0.0),
             "calibration_breakpoints": self._state.get("calibration_breakpoints"),
             "heavy_metrics": False,
+            # Explicit observability fields (heavy mode fills real values).
+            "oof_samples": None,
+            "oof_brier": None,
+            "oof_log_loss": None,
+            "calibration_ece": None,
+            "holdout_days": int(getattr(self.settings, "holdout_days", 60) or 0),
+            "holdout": {"n": 0, "brier": None, "log_loss": None, "ece": None},
         }
 
     def _build_metrics(
