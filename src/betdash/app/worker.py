@@ -376,6 +376,8 @@ class Worker:
             seconds=interval,
             max_instances=1,
             coalesce=True,
+            misfire_grace_time=300,
+            replace_existing=True,
         )
         self.scheduler.add_job(
             _log_memory_usage,
@@ -383,6 +385,8 @@ class Worker:
             seconds=_RSS_LOG_INTERVAL_SECONDS,
             max_instances=1,
             coalesce=True,
+            misfire_grace_time=60,
+            replace_existing=True,
         )
         self.scheduler.add_job(
             self._prune_snapshots,
@@ -390,6 +394,8 @@ class Worker:
             seconds=max(3600, int(self.settings.snapshot_prune_interval_hours) * 3600),
             max_instances=1,
             coalesce=True,
+            misfire_grace_time=3600,
+            replace_existing=True,
         )
         self.scheduler.add_job(
             self._refresh_closing_lines,
@@ -397,6 +403,8 @@ class Worker:
             seconds=_HOURLY_JOB_SECONDS,
             max_instances=1,
             coalesce=True,
+            misfire_grace_time=300,
+            replace_existing=True,
         )
         self.scheduler.add_job(
             self._backfill_clv,
@@ -404,6 +412,8 @@ class Worker:
             seconds=_HOURLY_JOB_SECONDS,
             max_instances=1,
             coalesce=True,
+            misfire_grace_time=300,
+            replace_existing=True,
         )
         self.scheduler.add_job(
             self._run_maintenance,
@@ -412,6 +422,8 @@ class Worker:
             minute=0,
             max_instances=1,
             coalesce=True,
+            misfire_grace_time=3600,
+            replace_existing=True,
         )
         self.scheduler.add_job(
             self._check_calibration_drift,
@@ -421,6 +433,8 @@ class Worker:
             minute=0,
             max_instances=1,
             coalesce=True,
+            misfire_grace_time=3600,
+            replace_existing=True,
         )
         self.scheduler.start()
         self._started = True
