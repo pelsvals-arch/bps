@@ -24,6 +24,7 @@ def main() -> int:
         holdout = m.get("holdout") or {}
         calibrated = m.get("holdout_calibrated") or {}
         guard = m.get("calibration_guard") or {}
+        feedback = m.get("settled_prediction_feedback") or {}
         out.append(
             {
                 "run_id": r["run_id"],
@@ -45,6 +46,9 @@ def main() -> int:
                 "holdout_calibrated_delta_log_loss": calibrated.get("delta_log_loss_vs_raw"),
                 "calibration_kept": guard.get("kept"),
                 "calibration_guard_reason": guard.get("reason"),
+                "settled_feedback_n": feedback.get("n_settled"),
+                "settled_feedback_model_brier": (feedback.get("model") or {}).get("brier") or feedback.get("model_brier"),
+                "settled_feedback_model_log_loss": (feedback.get("model") or {}).get("log_loss") or feedback.get("model_log_loss"),
             }
         )
     print(json.dumps(out, ensure_ascii=False, indent=2))
