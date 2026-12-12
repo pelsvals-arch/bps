@@ -68,6 +68,113 @@ def test_outcome_passes_result_comment_to_score_parser(monkeypatch):
     assert outcome in {"p1", "p2"}
 
 
+def _seed_line(
+    db_path,
+    *,
+    market: str,
+    outcome: str,
+    line: float,
+    score: str,
+    model_prob: float = 0.6,
+    result_a: str = "Roger Federer",
+    result_b: str = "Novak Djokovic",
+):
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
+    conn.execute(
+        "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
+        ("e1", "tennis", "ATP", '["name:Novak Djokovic","name:Roger Federer"]', now, 1.0),
+    )
+    conn.execute(
+        "INSERT INTO predictions(prediction_id,event_uid,market,outcome,line,model_prob,odds_decimal,observed_at,clv) VALUES(?,?,?,?,?,?,?,?,?)",
+        ("p1id", "e1", market, outcome, line, model_prob, 2.0, now, 0.0),
+    )
+    conn.execute(
+        "INSERT INTO results(event_uid,participant_a,participant_b,score,source) VALUES(?,?,?,?,?)",
+        ("e1", result_a, result_b, score, "test"),
+    )
+    conn.commit()
+    conn.close()
+    return repo
+
+
+@pytest.mark.parametrize(
+    ("market", "outcome", "line", "score", "expected"),
+    [
+        ("total_games", "under", 22.5, "6-4 6-4", 1),
+        ("total_games", "over", 22.5, "6-4 6-4", 0),
+        ("total_games", "over", 19.5, "6-4 6-4", 1),
+        # result_a is canonical p2 here, so the left score belongs to p2.
+        ("game_handicap", "p2", -3.5, "6-4 6-4", 1),
+        ("game_handicap", "p1", -3.5, "6-4 6-4", 0),
+        ("game_handicap", "p1", 3.5, "6-4 6-4", 0),
+    ],
+)
+def test_prediction_outcome_settles_line_markets(tmp_path, market, outcome, line, score, expected):
+    repo = _seed_line(
+        tmp_path / f"{market}-{outcome}.db",
+        market=market,
+        outcome=outcome,
+        line=line,
+        score=score,
+    )
+
+    report = backfill_prediction_outcomes(repo)
+    rows = prediction_outcomes(repo)
+
+    assert report["settled"] == 1
+    assert rows[0]["market"] == market
+    assert rows[0]["actual"] == expected
+
+
+def test_prediction_outcome_skips_push(tmp_path):
+    repo = _seed_line(
+        tmp_path / "push.db", market="total_games", outcome="over", line=20.0, score="6-4 6-4"
+    )
+
+    report = backfill_prediction_outcomes(repo)
+
+    assert report["skipped"] == 1
+    assert prediction_outcomes(repo) == []
+
+
+def test_prediction_outcome_skips_unreliable_line_totals(tmp_path):
+    repo = _seed_line(
+        tmp_path / "retired.db",
+        market="total_games",
+        outcome="over",
+        line=10.5,
+        score="6-4 3-2 RET",
+    )
+
+    report = backfill_prediction_outcomes(repo)
+
+    assert report["skipped"] == 1
+    assert prediction_outcomes(repo) == []
+
+
+def test_calibration_drift_ignores_line_market_outcomes(tmp_path):
+    db_path = tmp_path / "drift.db"
+    repo = Repository(str(db_path))
+    conn = sqlite3.connect(str(db_path))
+    now = datetime.now(timezone.utc).isoformat()
+    for market, prob, actual in (("match_winner", 0.5, 1), ("total_games", 0.99, 0)):
+        conn.execute(
+            "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,actual,brier,log_loss,settled_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (f"{market}-id", "e1", market, "over", prob, actual, (prob - actual) ** 2, 1.0, now),
+        )
+    conn.commit()
+    conn.close()
+
+    from betdash.app.worker import calibration_drift_report
+
+    report = calibration_drift_report(repo)
+
+    assert report["n_recent"] == 1
+
+
 def test_prediction_outcome_uses_canonical_order(tmp_path):
     repo = _seed(tmp_path / "canonical.db")
 

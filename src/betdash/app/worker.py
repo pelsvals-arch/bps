@@ -67,14 +67,21 @@ def calibration_drift_report(
 
     cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).isoformat()
     with repository.connection() as connection:
+        columns = {
+            str(row[1])
+            for row in connection.execute("PRAGMA table_info(prediction_outcomes)").fetchall()
+        }
+        # Older/fake schemas may lack the market column; only filter when it is
+        # present so drift checks stay match_winner-only on real databases.
+        market_filter = "AND market = 'match_winner' " if "market" in columns else ""
         recent = connection.execute(
             "SELECT model_prob, actual FROM prediction_outcomes "
-            "WHERE julianday(settled_at) >= julianday(?)",
+            f"WHERE julianday(settled_at) >= julianday(?) {market_filter}",
             (cutoff,),
         ).fetchall()
         older = connection.execute(
             "SELECT model_prob, actual FROM prediction_outcomes "
-            "WHERE julianday(settled_at) < julianday(?)",
+            f"WHERE julianday(settled_at) < julianday(?) {market_filter}",
             (cutoff,),
         ).fetchall()
         run = connection.execute(

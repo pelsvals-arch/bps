@@ -106,3 +106,53 @@ def test_forecast_quality_report_adds_by_year_breakdown(tmp_path):
     assert set(report["by_year"]) == {"2026"}
     assert report["by_year"]["2026"]["n"] == 2
     assert math.isclose(report["by_year"]["2026"]["brier_market"], 0.25)
+
+
+def test_forecast_quality_report_separates_line_markets(tmp_path):
+    db = tmp_path / "line_markets.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    with repo.connection() as conn:
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "q-line",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]),
+                "2026-01-04T10:00:00Z",
+                1.0,
+            ),
+        )
+        for prediction_id, market, outcome, line, prob in (
+            ("q-winner", "match_winner", "p1", None, 0.4),
+            ("q-total", "total_games", "over", 20.5, 0.6),
+        ):
+            conn.execute(
+                "INSERT INTO predictions (prediction_id,event_uid,market,outcome,line,model_prob,observed_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (prediction_id, "q-line", market, outcome, line, prob, "2026-01-04T09:00:00Z"),
+            )
+            conn.execute(
+                "INSERT INTO prediction_outcomes (prediction_id,event_uid,market,outcome,model_prob,actual,brier,log_loss,settled_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    prediction_id,
+                    "q-line",
+                    market,
+                    outcome,
+                    prob,
+                    1,
+                    (prob - 1) ** 2,
+                    -math.log(prob),
+                    "2026-01-04T12:00:00Z",
+                ),
+            )
+
+    report = forecast_quality_report(repo)
+
+    assert report["model"]["n"] == 1
+    assert set(report["by_market"]) == {"match_winner", "total_games"}
+    assert report["by_market"]["total_games"]["n"] == 1
+    assert report["n_settled"] == 2

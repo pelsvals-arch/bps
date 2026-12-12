@@ -22,10 +22,11 @@ def _finite_odds(value: Any) -> float | None:
 
 
 def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
-    by_event: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    by_event: dict[tuple[str, str, Any], dict[str, dict[str, Any]]] = defaultdict(dict)
     for row in rows:
         if row.get("outcome") in {"p1", "p2"}:
-            by_event[str(row.get("event_uid"))][str(row["outcome"])] = row
+            key = (str(row.get("event_uid")), str(row.get("market")), row.get("line"))
+            by_event[key][str(row["outcome"])] = row
     pairs: list[tuple[float, float, int]] = []
     for outcomes in by_event.values():
         if set(outcomes) != {"p1", "p2"}:
@@ -70,13 +71,26 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
     links = link_prediction_results(repo)
     settlement = backfill_prediction_outcomes(repo)
     rows = prediction_outcomes(repo)
-    calibration = calibration_report([(row["model_prob"], row["actual"]) for row in rows])
-    comparison = market_comparison(_market_pairs(rows))
+    match_rows = [row for row in rows if str(row.get("market")) == "match_winner"]
+    calibration = calibration_report([(row["model_prob"], row["actual"]) for row in match_rows])
+    comparison = market_comparison(_market_pairs(match_rows))
     by_year = {
         year: market_comparison(pairs)
-        for year, pairs in market_pairs_by_year(rows).items()
+        for year, pairs in market_pairs_by_year(match_rows).items()
         if pairs
     }
+    by_market: dict[str, dict[str, Any]] = {}
+    for market in sorted({str(row.get("market")) for row in rows}):
+        market_rows = [row for row in rows if str(row.get("market")) == market]
+        market_calibration = calibration_report(
+            [(row["model_prob"], row["actual"]) for row in market_rows]
+        )
+        by_market[market] = {
+            "n": market_calibration["n"],
+            "brier": market_calibration["brier"],
+            "log_loss": market_calibration["log_loss"],
+            "ece": market_calibration.get("ece"),
+        }
     return {
         "links": links,
         "settlement": settlement,
@@ -94,4 +108,5 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
         },
         "market": comparison,
         "by_year": by_year,
+        "by_market": by_market,
     }

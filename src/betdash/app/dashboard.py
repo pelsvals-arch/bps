@@ -861,8 +861,11 @@ class StreamlitRuntime:
 
         df = pd.DataFrame(list(rows))
         st.metric("Settled", len(df))
-        actual_mean = cast(pd.Series, pd.to_numeric(df.get("actual"), errors="coerce")).mean()
-        brier_mean = cast(pd.Series, pd.to_numeric(df.get("brier"), errors="coerce")).mean()
+        # Aggregate calibration only over winner markets; line markets carry
+        # different base rates and would distort the headline numbers.
+        winner_df = df[df["market"] == "match_winner"] if "market" in df.columns else df
+        actual_mean = cast(pd.Series, pd.to_numeric(winner_df.get("actual"), errors="coerce")).mean()
+        brier_mean = cast(pd.Series, pd.to_numeric(winner_df.get("brier"), errors="coerce")).mean()
         st.metric(
             "Paired-outcome hit rate",
             f"{float(actual_mean) * 100:.1f}%" if pd.notna(actual_mean) else "n/a",  # type: ignore[arg-type]
@@ -872,6 +875,24 @@ class StreamlitRuntime:
             "Hit rate below ~50% on two-way outcomes is not automatically good; compare Brier/log-loss and market parity."
         )
         st.metric("Mean Brier", f"{float(brier_mean):.4f}" if pd.notna(brier_mean) else "n/a")  # type: ignore[arg-type]
+        by_market = report.get("by_market") or {}
+        if by_market:
+            st.subheader("By market")
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "market": market_name,
+                            "n": agg.get("n"),
+                            "brier": agg.get("brier"),
+                            "log_loss": agg.get("log_loss"),
+                            "ece": agg.get("ece"),
+                        }
+                        for market_name, agg in sorted(by_market.items())
+                    ]
+                ),
+                width="stretch",
+            )
         market = report.get("market") or {}
         if market.get("n"):
             st.metric("Market log-loss", f"{float(market['log_loss_market']):.4f}")
