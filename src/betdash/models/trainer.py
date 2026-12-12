@@ -1562,6 +1562,8 @@ class Trainer:
             "sports": sports,
             "model_type": self._state.get("model_backend"),
             "blend_alpha": float(self._state.get("blend_alpha") or 0.0),
+            "blend_pairs": None,
+            "blend_alpha_source": "light_mode",
             "calibration_breakpoints": self._state.get("calibration_breakpoints"),
             "calibration_guard": None,
             "heavy_metrics": False,
