@@ -694,6 +694,8 @@ class Trainer:
         events = self.repo.events_for_resolution()
         results_dict = {str(row["event_uid"]): row for row in self.repo.results()}
         all_results = list(results_dict.values())
+        linked_actuals = getattr(self.repo, "linked_result_actuals", None)
+        linked_rows = linked_actuals() if callable(linked_actuals) else {}
 
         candidates: list[tuple[datetime, str, Any, dict[str, Any], int]] = []
         for event in events:
@@ -704,9 +706,28 @@ class Trainer:
             if _event_has_junk_participants(event):
                 continue
             result = results_dict.get(event.event_uid)
-            if result is None:
-                continue
-            actual = self._actual_for_event(event, result)
+            actual: int | None
+            if result is not None:
+                actual = self._actual_for_event(event, result)
+            else:
+                linked = linked_rows.get(str(event.event_uid))
+                if linked is None:
+                    continue
+                parts = tuple(str(p) for p in (getattr(event, "participant_ids", None) or ()))
+                if len(parts) != 2:
+                    continue
+                # The linker already established the pair; reuse its settled
+                # label instead of requiring an exact raw-name match between
+                # the bookmaker feed and the results feed.
+                actual = int(linked["actual"])
+                result = {
+                    "event_uid": event.event_uid,
+                    "participant_a": parts[0],
+                    "participant_b": parts[1],
+                    "score": str(linked.get("score") or ""),
+                    "comment": "",
+                    "source": "",
+                }
             if actual is None:
                 continue
             start_at = _to_dt(event.start_at)
@@ -882,6 +903,7 @@ class Trainer:
         if self.settings.enable_tabpfn:
             try:
                 from tabpfn import TabPFNClassifier
+
                 from betdash.models.estimators import _tabpfn_version
 
                 if len(set(y)) >= 2:
@@ -1724,6 +1746,8 @@ class Trainer:
             "oof_samples": oof_report["n"],
             "oof_hit_rate": oof_hit_rate,
             "blend_alpha": blend_alpha,
+            "blend_pairs": len(blend_pairs),
+            "blend_alpha_source": "fitted" if blend_pairs else "no_market_pairs",
             "blend_weight": blend_weight,
             "blend_losses": blend_losses,
             "calibration_breakpoints": calibration_breakpoints,

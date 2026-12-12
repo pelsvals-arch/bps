@@ -1451,6 +1451,46 @@ class Repository:
             ).fetchall()
         return {str(row[0]) for row in rows}
 
+    def linked_result_actuals(self) -> dict[str, dict[str, Any]]:
+        """Return settled link labels for events whose result has another uid.
+
+        A prediction event and its result often carry different canonical
+        uids (bookmaker feed vs. results feed), so the trainer cannot join
+        them by ``event_uid``.  The hourly linker already resolved those
+        pairs; this method feeds the settled 1X2 outcome back into training
+        so that market-bearing rows are not silently dropped.
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT l.prediction_event_uid AS event_uid,
+                       p.actual_outcome AS actual,
+                       r.score AS score
+                FROM prediction_result_links l
+                JOIN predictions p
+                  ON p.event_uid = l.prediction_event_uid
+                 AND p.market = 'match_winner'
+                 AND p.outcome = 'p1'
+                LEFT JOIN results r ON r.event_uid = l.result_event_uid
+                WHERE p.actual_outcome IS NOT NULL
+                GROUP BY l.prediction_event_uid, p.actual_outcome
+                """
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        conflicting: set[str] = set()
+        for row in rows:
+            uid = str(row["event_uid"])
+            if uid in conflicting:
+                continue
+            actual = int(row["actual"])
+            existing = out.get(uid)
+            if existing is not None and existing["actual"] != actual:
+                out.pop(uid, None)
+                conflicting.add(uid)
+                continue
+            out[uid] = {"actual": actual, "score": str(row["score"] or "")}
+        return out
+
     def save_score_distribution(self, row: dict[str, Any]) -> None:
         """Store one provider's score distribution for an event and model run."""
         self.save_score_distributions([row])

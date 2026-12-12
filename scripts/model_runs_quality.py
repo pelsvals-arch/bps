@@ -13,7 +13,7 @@ DB = ROOT / "data" / "betdash.sqlite"
 
 
 def main() -> int:
-    conn = sqlite3.connect(DB)
+    conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
         "select run_id, created_at, metrics_json from model_runs order by created_at desc limit 10"
@@ -32,6 +32,9 @@ def main() -> int:
                 "oof_brier": m.get("oof_brier"),
                 "oof_log_loss": m.get("oof_log_loss"),
                 "calibration_ece": m.get("calibration_ece"),
+                "blend_alpha": m.get("blend_alpha"),
+                "blend_pairs": m.get("blend_pairs"),
+                "blend_alpha_source": m.get("blend_alpha_source"),
                 "holdout_split_mode": m.get("holdout_split_mode"),
                 "holdout_n": holdout.get("n"),
                 "holdout_brier": holdout.get("brier") if holdout.get("brier") is not None else m.get("holdout_brier"),

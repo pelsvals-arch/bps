@@ -4,6 +4,8 @@
 
 ### Added
 - Unified CLI/legacy flags parity; `doctor` command; SQLite backup/maintenance commands.
+- Trainer reuses settled cross-uid links (`prediction_result_links`) through `Repository.linked_result_actuals()`, so bookmaker-feed events that never got their own `results` row still contribute training labels and market priors instead of being dropped.
+- `model_runs.metrics_json` records `blend_pairs` and `blend_alpha_source` (in addition to OOF/holdout/calibration metrics), and `scripts/model_runs_quality.py` shows them read-only.
 - Tray autostart and 24/7 user systemd service management.
 - CI quality gates: ruff check/format, pyright, pytest+coverage, pip-audit; pre-commit config.
 - Snapshot freshness in `status`/`doctor`; adapter degraded/error observability.
@@ -16,6 +18,7 @@
 
 ### Changed
 - Median consensus over per-book de-vig probabilities.
+- Trainer now fits the market blend alpha from linked market-bearing rows instead of leaving it at `0.0` when the checkpoint has no directly resolved market rows.
 - Deterministic collector payload hash (sha256).
 - Repository `status()`/read-only connection support for non-mutating checks.
 - Winline adapter decodes the real public WebSocket protocol (step-16 dictionaries, step-3 pre-match records, tennis match-winner market 491, odds `u16/100`) with real captured fixtures instead of a synthetic frame format.

@@ -1978,3 +1978,66 @@ def test_generate_predictions_stops_at_max_predictions(tmp_path):
     preds = t._generate_predictions("run-1", None, {}, {}, now=now)
 
     assert len(preds) == 100
+
+
+def test_collect_new_rows_uses_linked_result_actuals(tmp_path):
+    repo = Repository(str(tmp_path / "linked.sqlite"))
+    start = NOW - timedelta(hours=2)
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="e-linked",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("name:кравченко г", "name:ринкон д"),
+            start_at=start,
+            mapping_confidence=0.99,
+        )
+    )
+    observed = start - timedelta(minutes=30)
+    with repo.connection() as conn:
+        for bookmaker, odds in (("winline", 1.8), ("marathon", 1.85)):
+            conn.execute(
+                """
+                INSERT INTO odds_snapshots(
+                    event_uid, bookmaker, market, outcome, odds_decimal,
+                    observed_at, adapter_version, is_live
+                ) VALUES ('e-linked', ?, 'match_winner', 'p1', ?, ?, 'v1', 0)
+                """,
+                (bookmaker, odds, observed.isoformat()),
+            )
+            conn.execute(
+                """
+                INSERT INTO odds_snapshots(
+                    event_uid, bookmaker, market, outcome, odds_decimal,
+                    observed_at, adapter_version, is_live
+                ) VALUES ('e-linked', ?, 'match_winner', 'p2', ?, ?, 'v1', 0)
+                """,
+                (bookmaker, round(odds + 0.2, 2), observed.isoformat()),
+            )
+    with repo.connection() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO prediction_result_links "
+            "(prediction_event_uid, result_event_uid, confidence) VALUES (?,?,?)",
+            ("e-linked", "espn:linked", 1.0),
+        )
+        conn.execute(
+            """
+            INSERT INTO predictions(
+                prediction_id, event_uid, market, outcome, model_prob, observed_at,
+                actual_outcome
+            ) VALUES ('pred-linked', 'e-linked', 'match_winner', 'p1', 0.6, ?, 1)
+            """,
+            (observed.isoformat(),),
+        )
+        conn.execute(
+            "INSERT INTO results(event_uid, participant_a, participant_b, score, event_date) "
+            "VALUES ('espn:linked', 'Kravchenko G', 'Rincon D', '6-4 4-6 6-3', '2026-01-10')"
+        )
+
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    rows = trainer._collect_new_rows({}, {}, set())
+
+    assert [row["event_uid"] for row in rows] == ["e-linked"]
+    assert rows[0]["actual"] == 1
+    assert rows[0]["market_p1"] is not None
+    assert rows[0]["market_coverage"] >= 1

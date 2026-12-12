@@ -1,10 +1,25 @@
 # Model backends
 
 The trainer picks a backend from `available_backends()` (`logreg`, `hist_gb`,
-plus `xgboost`/`lightgbm`/`tabpfn_v2` when their dependencies are installed).
-`MODEL_BACKEND=auto` compares them on chronological out-of-fold predictions;
-an explicit value pins the backend. `ENABLE_TABPFN_V2` gates TabPFN v2 and
-`TABPFN_V2_MODEL_PATH` points at its weights.
+plus `xgboost`/`lightgbm`/`catboost`/`tabpfn` when their dependencies are
+installed). `MODEL_BACKEND=auto` compares them on chronological out-of-fold
+predictions; an explicit value pins the backend. `ENABLE_TABPFN` gates TabPFN,
+`TABPFN_MODEL_VERSION` defaults to `v3.5-fast`, and `TABPFN_MODEL_PATH` points
+at local weights (the worker service loads the ROCm libraries for it).
+
+Tree defaults are regularized (XGBoost `n_estimators=100`, learning rate 0.05,
+subsample/colsample, min child weight and L2; LightGBM subsampling/colsample
+and L2), and CatBoost is part of the tuning whitelist/grid.
+
+## Cross-uid result links
+
+Bookmaker-feed events often have no `results` row under their own
+`event_uid`; the results feed uses a different canonical uid. The hourly
+linker resolves those pairs and the trainer consumes the settled labels via
+`Repository.linked_result_actuals()`. This keeps market-bearing rows in
+training and lets `fit_blend_alpha` learn from real market pairs instead of
+leaving the blend at `0.0`. Recent `model_runs.metrics_json` reports
+`blend_pairs` and `blend_alpha_source` so the decision is auditable.
 
 ## Honest validation rules
 
@@ -66,15 +81,16 @@ it won fewer than half of the folds, so the evidence is not clear. Decision:
 **keep isotonic calibration**. Platt scaling looked better on the holdout as
 a check, but that is not selection evidence and was not adopted.
 
-## TabPFN v2
+## TabPFN (v2 history; current default is v3.5-fast)
 
-Default: **disabled** (`ENABLE_TABPFN_V2=false`).
+Historical v2 decision (kept for the numbers): **disabled**
+(`ENABLE_TABPFN_V2=false` in that release).
 
-Enable it only when `scripts/ab_backends.py` shows the holdout 95% CI for its
-delta log-loss (baseline − tabpfn) excluding zero in its favour
+Enable TabPFN only when `scripts/ab_backends.py` shows the holdout 95% CI for
+its delta log-loss (baseline − tabpfn) excluding zero in its favour
 (`ci_lo > 0`). A CI that includes zero, or that favours the baseline, keeps it
-disabled. The trainer records the current decision in the `tabpfn_v2_decision`
-metric.
+disabled. Current code uses `ENABLE_TABPFN` with `TABPFN_MODEL_VERSION=v3.5-fast`
+and local weights.
 
 Current decision: **keep disabled**. Run on 2026-12-07 against the trainer
 checkpoint with a 68-day window (the default 60 yielded no holdout rows): no
@@ -115,9 +131,10 @@ on pre-holdout OOF log-loss.
 
 ## Backend hyperparameter tuning
 
-The built-in defaults are intentionally tiny (for example `xgboost`
-`n_estimators=5`) so the worker loop stays cheap. The maintenance contour can
-explore a bounded grid and persist the winner:
+The built-in tree defaults are regularized rather than tiny (XGBoost
+`n_estimators=100`, LightGBM with subsampling/L2) so the worker loop stays
+cheap while raw probabilities stay away from 0/1. The maintenance contour can
+explore a bounded grid and persist the winner (CatBoost is included):
 
 - `BACKEND_TUNING_ENABLED=1` turns it on (default off; only the heavy
   maintenance trainer runs it).
