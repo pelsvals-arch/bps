@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+# ruff: noqa: E402
+"""Show recent model_runs quality metrics (read-only)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DB = ROOT / "data" / "betdash.sqlite"
+
+
+def main() -> int:
+    conn = sqlite3.connect(DB)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "select run_id, created_at, metrics_json from model_runs order by created_at desc limit 10"
+    ).fetchall()
+    out = []
+    for r in rows:
+        m = json.loads(r["metrics_json"] or "{}")
+        holdout = m.get("holdout") or {}
+        out.append(
+            {
+                "run_id": r["run_id"],
+                "created_at": r["created_at"],
+                "model_type": m.get("model_type") or m.get("model_backend"),
+                "samples": m.get("samples"),
+                "oof_samples": m.get("oof_samples"),
+                "oof_brier": m.get("oof_brier"),
+                "oof_log_loss": m.get("oof_log_loss"),
+                "calibration_ece": m.get("calibration_ece"),
+                "holdout_split_mode": m.get("holdout_split_mode"),
+                "holdout_n": holdout.get("n"),
+                "holdout_brier": holdout.get("brier") if holdout.get("brier") is not None else m.get("holdout_brier"),
+                "holdout_log_loss": holdout.get("log_loss") if holdout.get("log_loss") is not None else m.get("holdout_log_loss"),
+            }
+        )
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

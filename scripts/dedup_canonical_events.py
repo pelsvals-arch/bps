@@ -4,7 +4,8 @@
 
 Safety:
 - Default is DRY RUN (no mutation).
-- --apply mutates the target DB. Use only after explicit approval and backup.
+- --apply mutates the target DB and requires --confirm APPLY and --backup <existing file>.
+- On unique conflicts, the group is skipped (no silent data loss).
 """
 
 from __future__ import annotations
@@ -88,54 +89,50 @@ def groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 def apply_group(conn: sqlite3.Connection, g: dict[str, Any]) -> dict[str, Any]:
     winner = g["winner"]
-    moved = {}
-    for table, col in TABLES:
-        try:
-            cur = conn.execute(f"update {table} set {col}=? where {col}=?", (winner, g["losers"][0]))
-            # handle multiple losers
-        except Exception:
-            pass
-    # safer explicit loop
+    merged_losers: list[str] = []
     for loser in g["losers"]:
-        for table, col in TABLES:
-            try:
-                # avoid unique conflicts by deleting rows that would collide
-                # generic approach: try update; on conflict delete loser rows
-                conn.execute("savepoint sp")
-                try:
-                    conn.execute(f"update {table} set {col}=? where {col}=?", (winner, loser))
-                    conn.execute("release sp")
-                except sqlite3.IntegrityError:
-                    conn.execute("rollback to sp")
-                    conn.execute("release sp")
-                    conn.execute(f"delete from {table} where {col}=?", (loser,))
-            except Exception:
-                try:
-                    conn.execute("release sp")
-                except Exception:
-                    pass
-        conn.execute("delete from event_aliases where event_uid=?", (loser,))
-        conn.execute("delete from canonical_events where event_uid=?", (loser,))
-    return {"winner": winner, "merged_losers": g["losers"]}
+        conn.execute("savepoint grp")
+        try:
+            for table, col in TABLES:
+                conn.execute(f"update {table} set {col}=? where {col}=?", (winner, loser))
+            conn.execute("delete from event_aliases where event_uid=?", (loser,))
+            conn.execute("delete from canonical_events where event_uid=?", (loser,))
+            conn.execute("release grp")
+            merged_losers.append(loser)
+        except sqlite3.IntegrityError:
+            conn.execute("rollback to grp")
+            # skip this loser/group on conflict (no silent data loss)
+        except Exception:
+            conn.execute("rollback to grp")
+    return {"winner": winner, "merged_losers": merged_losers, "skipped_losers": [u for u in g["losers"] if u not in merged_losers]}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default="data/betdash.sqlite")
     ap.add_argument("--apply", action="store_true", help="Apply mutations (requires explicit approval + backup)")
+    ap.add_argument("--confirm", default="", help="Must be APPLY when --apply is used")
+    ap.add_argument("--backup", default="", help="Path to existing backup file (required for --apply)")
     args = ap.parse_args()
     conn = sqlite3.connect(args.db)
     conn.row_factory = sqlite3.Row
     gs = groups(conn)
     plan = [g for g in gs if not g["conflicting_results"]]
     skipped = [g for g in gs if g["conflicting_results"]]
-    print(json.dumps({"mode": "apply" if args.apply else "dry_run", "db": args.db, "mergeable_groups": len(plan), "skipped_conflicting": len(skipped), "sample": plan[:5]}, ensure_ascii=False, indent=2))
+    report = {"mode": "apply" if args.apply else "dry_run", "db": args.db, "mergeable_groups": len(plan), "skipped_conflicting": len(skipped), "sample": plan[:5]}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
     if not args.apply:
         return 0
+    backup = Path(args.backup) if args.backup else None
+    if args.confirm != "APPLY" or backup is None or not backup.exists() or backup.stat().st_size == 0:
+        raise SystemExit("Refusing to apply: require --confirm APPLY and --backup <existing non-empty backup>")
+    applied = []
     with conn:
         for g in plan:
-            apply_group(conn, g)
-    print(json.dumps({"applied_groups": len(plan)}, ensure_ascii=False))
+            applied.append(apply_group(conn, g))
+    merged = sum(len(x.get("merged_losers") or []) for x in applied)
+    skipped_losers = sum(len(x.get("skipped_losers") or []) for x in applied)
+    print(json.dumps({"applied_groups": len(applied), "merged_losers": merged, "skipped_losers": skipped_losers}, ensure_ascii=False))
     return 0
 
 
