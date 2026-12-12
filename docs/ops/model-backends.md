@@ -27,6 +27,12 @@ leaving the blend at `0.0`. Recent `model_runs.metrics_json` reports
   (`analytics/holdout.py:time_holdout`).
 - Calibration is fitted on pre-holdout rows only; per market group, with
   identity below `CALIBRATION_MIN_SAMPLES` (default 100).
+- The curve must also survive an honest check: it is applied to the holdout
+  rows and dropped (calibration becomes identity) when it worsens holdout
+  log-loss by more than `CALIBRATION_HOLDOUT_TOLERANCE` (0.002) with at least
+  `CALIBRATION_HOLDOUT_MIN_ROWS` (50) rows. The decision is reported as
+  `calibration_guard` and the calibrated holdout metrics as
+  `holdout_calibrated` in `model_runs.metrics_json`.
 - Backend selection (`compare_backends` / `collect_backend_oof` in the trainer)
   receives only pre-holdout rows.
 - Holdout rows are used only to report metrics, segments and bootstrap CIs.

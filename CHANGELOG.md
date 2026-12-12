@@ -21,6 +21,7 @@
 ### Changed
 - Median consensus over per-book de-vig probabilities.
 - Trainer now fits the market blend alpha from linked market-bearing rows instead of leaving it at `0.0` when the checkpoint has no directly resolved market rows.
+- Calibration is fitted on pre-holdout rows and then guarded on the holdout: if it worsens holdout log-loss beyond the small tolerance (0.002, n>=50), the trainer drops the curve (identity) so production does not ship a calibration that hurts log-loss. `model_runs.metrics_json` reports `holdout_calibrated` and `calibration_guard`.
 - Deterministic collector payload hash (sha256).
 - Repository `status()`/read-only connection support for non-mutating checks.
 - Winline adapter decodes the real public WebSocket protocol (step-16 dictionaries, step-3 pre-match records, tennis match-winner market 491, odds `u16/100`) with real captured fixtures instead of a synthetic frame format.

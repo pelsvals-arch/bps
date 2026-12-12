@@ -22,6 +22,8 @@ def main() -> int:
     for r in rows:
         m = json.loads(r["metrics_json"] or "{}")
         holdout = m.get("holdout") or {}
+        calibrated = m.get("holdout_calibrated") or {}
+        guard = m.get("calibration_guard") or {}
         out.append(
             {
                 "run_id": r["run_id"],
@@ -39,6 +41,10 @@ def main() -> int:
                 "holdout_n": holdout.get("n"),
                 "holdout_brier": holdout.get("brier") if holdout.get("brier") is not None else m.get("holdout_brier"),
                 "holdout_log_loss": holdout.get("log_loss") if holdout.get("log_loss") is not None else m.get("holdout_log_loss"),
+                "holdout_calibrated_log_loss": calibrated.get("log_loss"),
+                "holdout_calibrated_delta_log_loss": calibrated.get("delta_log_loss_vs_raw"),
+                "calibration_kept": guard.get("kept"),
+                "calibration_guard_reason": guard.get("reason"),
             }
         )
     print(json.dumps(out, ensure_ascii=False, indent=2))

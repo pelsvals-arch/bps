@@ -117,6 +117,36 @@ BACKEND_TUNING_MIN_IMPROVEMENT = 0.0005
 NO_MARKET_CONFIDENCE_FACTOR = 0.9
 HOLDOUT_BOOTSTRAP_RESAMPLES = 1000
 HOLDOUT_BOOTSTRAP_SEED = 7
+# An isotonic curve must earn its place: keep it only when it does not make
+# out-of-sample log-loss meaningfully worse than the raw backend output.
+CALIBRATION_HOLDOUT_TOLERANCE = 0.002
+CALIBRATION_HOLDOUT_MIN_ROWS = 50
+
+
+def _calibration_guard(
+    delta_log_loss: float | None,
+    holdout_rows: int,
+    tolerance: float = CALIBRATION_HOLDOUT_TOLERANCE,
+    min_rows: int = CALIBRATION_HOLDOUT_MIN_ROWS,
+) -> dict[str, Any]:
+    """Decide whether an OOS calibration curve is safe to ship."""
+    if delta_log_loss is None or int(holdout_rows) < int(min_rows):
+        return {
+            "kept": True,
+            "delta_log_loss_vs_raw": delta_log_loss,
+            "reason": "insufficient_holdout",
+        }
+    if float(delta_log_loss) > float(tolerance):
+        return {
+            "kept": False,
+            "delta_log_loss_vs_raw": float(delta_log_loss),
+            "reason": "calibration_worsens_holdout_log_loss",
+        }
+    return {
+        "kept": True,
+        "delta_log_loss_vs_raw": float(delta_log_loss),
+        "reason": "calibration_ok",
+    }
 TENNIS_MARKETS = frozenset(
     {
         "match_winner",
@@ -1533,6 +1563,7 @@ class Trainer:
             "model_type": self._state.get("model_backend"),
             "blend_alpha": float(self._state.get("blend_alpha") or 0.0),
             "calibration_breakpoints": self._state.get("calibration_breakpoints"),
+            "calibration_guard": None,
             "heavy_metrics": False,
             # Explicit observability fields (heavy mode fills real values).
             "oof_samples": None,
@@ -1542,6 +1573,7 @@ class Trainer:
             "holdout_days": int(getattr(self.settings, "holdout_days", 60) or 0),
             "holdout_split_mode": "none",
             "holdout": {"n": 0, "brier": None, "log_loss": None, "ece": None},
+            "holdout_calibrated": None,
         }
 
     def _build_metrics(
@@ -1703,6 +1735,33 @@ class Trainer:
             calibration_pairs,
             min_samples=int(getattr(self.settings, "calibration_min_samples", 100) or 0),
         )
+        # The calibration curve above is fitted without the holdout rows, so
+        # applying it to them measures the model that production actually
+        # serves rather than the raw, over-confident backend output.
+        calibrated_holdout_rows: list[dict[str, Any]] = []
+        for row in perf_holdout:
+            calibrated_prob, _group, _samples = apply_market_calibration(
+                calibration_breakpoints,
+                row.get("market"),
+                float(row.get("model_prob") or 0.5),
+            )
+            calibrated_holdout_rows.append({**row, "model_prob": calibrated_prob})
+        holdout_calibrated_eval = evaluate_holdout(calibrated_holdout_rows)
+        holdout_calibration_delta_log_loss = (
+            None
+            if holdout_calibrated_eval["log_loss"] is None
+            or holdout_eval["log_loss"] is None
+            else float(holdout_calibrated_eval["log_loss"]) - float(holdout_eval["log_loss"])
+        )
+        # Keep the fitted isotonic curve only when it does not hurt the
+        # primary metric on rows it never saw. A curve that improves ECE but
+        # costs log-loss is a net loss for a probability model.
+        calibration_guard = _calibration_guard(
+            holdout_calibration_delta_log_loss,
+            holdout_calibrated_eval["n"],
+        )
+        if not calibration_guard["kept"]:
+            calibration_breakpoints = {}
         market_cmp = market_comparison(blend_pairs)
         stakes = []
         stake_rows = oof_rows or [(row.get("p1_prob"), None, row) for row in processed_rows]
@@ -1752,6 +1811,7 @@ class Trainer:
             "blend_losses": blend_losses,
             "calibration_breakpoints": calibration_breakpoints,
             "calibration_market_groups": calibration_group_counts(calibration_breakpoints),
+            "calibration_guard": calibration_guard,
             "calibration_min_samples": int(
                 getattr(self.settings, "calibration_min_samples", 100) or 0
             ),
@@ -1769,6 +1829,15 @@ class Trainer:
                 "delta_brier": holdout_eval["delta_brier"],
                 "bootstrap": holdout_ci,
                 "segments": holdout_segments,
+            },
+            "holdout_calibrated": {
+                "n": holdout_calibrated_eval["n"],
+                "accuracy": holdout_calibrated_eval["accuracy"],
+                "log_loss": holdout_calibrated_eval["log_loss"],
+                "brier": holdout_calibrated_eval["brier"],
+                "ece": holdout_calibrated_eval["ece"],
+                "auc": holdout_calibrated_eval["auc"],
+                "delta_log_loss_vs_raw": holdout_calibration_delta_log_loss,
             },
             "tabpfn_decision": {
                 "enabled": bool(self.settings.enable_tabpfn),
