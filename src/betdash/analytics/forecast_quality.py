@@ -58,6 +58,33 @@ def _event_year(row: dict[str, Any]) -> str:
     return "unknown"
 
 
+def _is_neutral_fallback(row: dict[str, Any]) -> bool:
+    """True for the old no-model fallback (constant 0.5, no market prior)."""
+    try:
+        model = float(row.get("model_prob"))
+    except (TypeError, ValueError):
+        return False
+    if abs(model - 0.5) > 1e-9:
+        return False
+    raw = row.get("raw_model_prob")
+    if raw is not None:
+        try:
+            if abs(float(raw) - 0.5) > 1e-9:
+                return False
+        except (TypeError, ValueError):
+            return False
+    market = row.get("prediction_market_prob")
+    if market is not None:
+        return False
+    coverage = row.get("market_coverage")
+    try:
+        if coverage is not None and int(coverage) > 0:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def market_pairs_by_year(rows: list[dict[str, Any]]) -> dict[str, list[tuple[float, float, int]]]:
     """Group settled market pairs by the year the event started."""
     by_year: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -71,7 +98,9 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
     links = link_prediction_results(repo)
     settlement = backfill_prediction_outcomes(repo)
     rows = prediction_outcomes(repo)
-    match_rows = [row for row in rows if str(row.get("market")) == "match_winner"]
+    neutral = [row for row in rows if _is_neutral_fallback(row)]
+    scored_rows = [row for row in rows if not _is_neutral_fallback(row)]
+    match_rows = [row for row in scored_rows if str(row.get("market")) == "match_winner"]
     calibration = calibration_report([(row["model_prob"], row["actual"]) for row in match_rows])
     comparison = market_comparison(_market_pairs(match_rows))
     by_year = {
@@ -80,8 +109,8 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
         if pairs
     }
     by_market: dict[str, dict[str, Any]] = {}
-    for market in sorted({str(row.get("market")) for row in rows}):
-        market_rows = [row for row in rows if str(row.get("market")) == market]
+    for market in sorted({str(row.get("market")) for row in scored_rows}):
+        market_rows = [row for row in scored_rows if str(row.get("market")) == market]
         market_calibration = calibration_report(
             [(row["model_prob"], row["actual"]) for row in market_rows]
         )
@@ -95,6 +124,8 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
         "links": links,
         "settlement": settlement,
         "n_settled": len(rows),
+        "n_neutral_fallback": len(neutral),
+        "n_scored": len(scored_rows),
         "sample_type": "historical_settled_predictions_not_oof",
         "warning": (
             "Stored predictions are historical settled predictions, not out-of-sample; "

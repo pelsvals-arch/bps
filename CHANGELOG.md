@@ -4,7 +4,7 @@
 
 ### Added
 - Line-market settlement: `total_games` and `game_handicap` predictions are now scored from completed final scores (pushes/retirements/walkovers/match tiebreaks stay unsettled), so 5,700+ previously unmeasured predictions gain Brier/log-loss/CLV history. `set_handicap` stays unsettled until its bookmaker line scale is confirmed.
-- `forecast_quality_report()` reports calibration per market (`by_market`) while keeping headline model/market comparison winner-only; the dashboard shows a by-market table and no longer mixes line probabilities into the winner Brier/hit rate.
+- `forecast_quality_report()` reports calibration per market (`by_market`) while keeping headline model/market comparison winner-only; the dashboard shows a by-market table and no longer mixes line probabilities into the winner Brier/hit rate. It also excludes old neutral fallback predictions (0.5/no market context) from scored quality metrics and reports their count separately.
 - Unified CLI/legacy flags parity; `doctor` command; SQLite backup/maintenance commands.
 - Trainer reuses settled cross-uid links (`prediction_result_links`) through `Repository.linked_result_actuals()`, so bookmaker-feed events that never got their own `results` row still contribute training labels and market priors instead of being dropped.
 - `model_runs.metrics_json` records `blend_pairs` and `blend_alpha_source` (in addition to OOF/holdout/calibration metrics), and `scripts/model_runs_quality.py` shows them read-only.
