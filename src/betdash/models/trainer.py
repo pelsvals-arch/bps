@@ -2338,7 +2338,7 @@ class Trainer:
                             "outcome": outcome,
                             "model_prob": min(max(float(prob), 1e-6), 1 - 1e-6),
                             "raw_model_prob": raw_probs.get(outcome),
-                            "market_prob": market_p if market_cov >= 2 else None,
+                            "market_prob": market_p if market_cov >= 1 else None,
                             "market_coverage": int(market_cov),
                             "market_observed_at": decision_at,
                             "calibration_group": prediction_group,

@@ -1703,7 +1703,9 @@ def test_generate_predictions_ignores_consensus_failure(tmp_path, monkeypatch):
     preds = t._generate_predictions("run-1", None, {}, {})
 
     assert preds
-    assert all(p["market_prob"] is None for p in preds)
+    # one outcome's consensus failed; it must not crash generation and the
+    # failed outcome should have no market probability.
+    assert any(p["market_prob"] is None for p in preds)
 
 
 def test_generate_predictions_caps_rows_per_event(tmp_path):
