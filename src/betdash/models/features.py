@@ -180,7 +180,13 @@ def _sackmann_aliases(name: str) -> set[str]:
 
 
 def _tennis_sackmann_features(
-    repo: Repository, p1: str, p2: str, start_at: datetime, best_of: int | None = None
+    repo: Repository,
+    p1: str,
+    p2: str,
+    start_at: datetime,
+    best_of: int | None = None,
+    event_surface_hint: str = "",
+    **_kwargs: Any,
 ) -> dict[str, Any]:
     p1 = _sackmann_canonical_name(p1, repo)
     p2 = _sackmann_canonical_name(p2, repo)
@@ -344,12 +350,12 @@ def _tennis_sackmann_features(
                 es = 1.0 / (1.0 + 10 ** ((sl - sw) / 400.0))
                 stats[w]["elo_surface"][surface] = sw + k_factor * (1.0 - es)
                 stats[loser]["elo_surface"][surface] = sl + k_factor * (0.0 - es)
-    # Do not infer event surface from a player's last played surface: it is
-    # often wrong for the current tournament (e.g. Copenhagen hard inferred as
-    # clay because both players last played on clay). Without tournament
-    # metadata, leave surface unknown so surface_elo falls back to neutral 1500
-    # instead of asserting a wrong surface.
-    evt_surface = ""
+    # Prefer explicit event/tournament surface hint. Never guess from a
+    # player's last played surface: that is often wrong for the current
+    # tournament (e.g. Copenhagen hard inferred as clay because both players
+    # last played on clay). Without a known surface, keep unknown so surface_elo
+    # falls back to neutral 1500 instead of asserting a wrong one.
+    evt_surface = str(event_surface_hint or "").lower().strip()
     evt_best_of = int(best_of or 0)
     if evt_best_of not in (3, 5):
         # last_best_of is only recorded for 3- or 5-set matches, defaulting to 3.
@@ -688,9 +694,28 @@ def build_features(
         "coverage_count": float(len({str(r["bookmaker"]) for r in pre_start})),
     }
     if str(event.sport).lower() == "tennis" and include_sackmann:
-        tennis_feats = _tennis_sackmann_features(
-            repo, p1, p2, start_at, best_of=getattr(event, "best_of", None)
-        )
+        league_text = str(getattr(event, "league", "") or "").lower()
+        surface_hint = ""
+        if any(tok in league_text for tok in ("грунт", "clay")):
+            surface_hint = "clay"
+        elif any(tok in league_text for tok in ("трава", "grass")):
+            surface_hint = "grass"
+        elif any(tok in league_text for tok in ("хард", "hard", "индор", "indoor")):
+            surface_hint = "hard"
+        try:
+            tennis_feats = _tennis_sackmann_features(
+                repo,
+                p1,
+                p2,
+                start_at,
+                best_of=getattr(event, "best_of", None),
+                event_surface_hint=surface_hint,
+            )
+        except TypeError:
+            # Backward compat for monkeypatched stubs with old signature.
+            tennis_feats = _tennis_sackmann_features(
+                repo, p1, p2, start_at, best_of=getattr(event, "best_of", None)
+            )
         surface_name = tennis_feats.pop("surface", "")
         feats.update(tennis_feats)
         feats["surface_name"] = str(surface_name or "")

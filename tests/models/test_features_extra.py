@@ -318,3 +318,31 @@ def test_build_features_does_not_guess_event_surface_from_last_played(tmp_path):
     # Per-surface historical Elo is still tracked; only the selected event
     # surface is unknown.
     assert feats["p1_elo_clay"] != 1500.0 or feats["p2_elo_clay"] != 1500.0
+
+
+def test_build_features_uses_league_surface_hint_when_present(tmp_path):
+    repo = Repository(str(tmp_path / "features.db"))
+    _insert_sackmann(
+        repo,
+        [
+            {
+                "tourney_date": "20260201",
+                "surface": "Clay",
+                "winner_name": "Alice Smith",
+                "loser_name": "Bob Jones",
+            }
+        ],
+    )
+    ev = _event()
+    ev = CanonicalEvent(
+        event_uid=ev.event_uid,
+        sport=ev.sport,
+        league="ATP Challenger (хард)",
+        participant_ids=ev.participant_ids,
+        start_at=ev.start_at,
+        mapping_confidence=ev.mapping_confidence,
+    )
+    feats = features_module.build_features(ev, repo)
+    assert feats["surface_name"] == "hard"
+    # selected surface follows event hint, not player's last played clay
+    assert feats["p1_surface_elo"] == feats["p1_elo_hard"]
