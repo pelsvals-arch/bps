@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# ruff: noqa: E402
+"""Dry-run/apply merge for duplicate canonical events.
+
+Safety:
+- Default is DRY RUN (no mutation).
+- --apply mutates the target DB. Use only after explicit approval and backup.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+JUNK_RE = re.compile(r"^(?:name:)?\s*(?:\d+\s*[-–]?\s*(?:й|ый|ой)?\s*сет|set\s*\d+)\s*$", re.IGNORECASE)
+TABLES = [
+    ("odds_snapshots", "event_uid"),
+    ("predictions", "event_uid"),
+    ("prediction_outcomes", "event_uid"),
+    ("results", "event_uid"),
+    ("prediction_result_links", "prediction_event_uid"),
+    ("closing_lines", "event_uid"),
+    ("event_source_map", "event_uid"),
+    ("event_observations", "event_uid"),
+    ("bets", "event_uid"),
+]
+
+
+def is_junk(participant_ids: list[str]) -> bool:
+    return any(bool(JUNK_RE.match(str(p or "").strip())) for p in participant_ids)
+
+
+def score(conn: sqlite3.Connection, uid: str) -> tuple[int, int, str]:
+    def c(table: str, col: str) -> int:
+        try:
+            return int(conn.execute(f"select count(*) from {table} where {col}=?", (uid,)).fetchone()[0])
+        except Exception:
+            return 0
+    evidence = c("results", "event_uid") * 100 + c("predictions", "event_uid") * 10 + c("closing_lines", "event_uid")
+    snaps = c("odds_snapshots", "event_uid")
+    return (evidence, snaps, uid)
+
+
+def groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        select participant_ids, substr(start_at,1,13) as hour_bucket, group_concat(event_uid) as event_uids
+        from canonical_events
+        group by participant_ids, hour_bucket
+        having count(*) > 1
+        """
+    ).fetchall()
+    out = []
+    for pids_json, hour_bucket, uids_csv in rows:
+        pids = json.loads(pids_json)
+        if is_junk(pids):
+            continue
+        uids = [u for u in (uids_csv or "").split(",") if u]
+        items = []
+        conflicting = False
+        result_scores = set()
+        for uid in uids:
+            ev = conn.execute("select event_uid, score_json from canonical_events where event_uid=?", (uid,)).fetchone() if False else None
+            r = conn.execute("select score, participant_a, participant_b from results where event_uid=? limit 1", (uid,)).fetchone()
+            if r and r[0]:
+                result_scores.add(str(r[0]))
+            items.append(uid)
+        if len(result_scores) > 1:
+            conflicting = True
+        if len(items) < 2:
+            continue
+        ranked = sorted(items, key=lambda uid: score(conn, uid), reverse=True)
+        winner = ranked[0]
+        losers = [u for u in ranked[1:] if u != winner]
+        out.append({
+            "participant_ids": pids,
+            "hour_bucket": hour_bucket,
+            "winner": winner,
+            "losers": losers,
+            "conflicting_results": conflicting,
+        })
+    return out
+
+
+def apply_group(conn: sqlite3.Connection, g: dict[str, Any]) -> dict[str, Any]:
+    winner = g["winner"]
+    moved = {}
+    for table, col in TABLES:
+        try:
+            cur = conn.execute(f"update {table} set {col}=? where {col}=?", (winner, g["losers"][0]))
+            # handle multiple losers
+        except Exception:
+            pass
+    # safer explicit loop
+    for loser in g["losers"]:
+        for table, col in TABLES:
+            try:
+                # avoid unique conflicts by deleting rows that would collide
+                # generic approach: try update; on conflict delete loser rows
+                conn.execute("savepoint sp")
+                try:
+                    conn.execute(f"update {table} set {col}=? where {col}=?", (winner, loser))
+                    conn.execute("release sp")
+                except sqlite3.IntegrityError:
+                    conn.execute("rollback to sp")
+                    conn.execute("release sp")
+                    conn.execute(f"delete from {table} where {col}=?", (loser,))
+            except Exception:
+                try:
+                    conn.execute("release sp")
+                except Exception:
+                    pass
+        conn.execute("delete from event_aliases where event_uid=?", (loser,))
+        conn.execute("delete from canonical_events where event_uid=?", (loser,))
+    return {"winner": winner, "merged_losers": g["losers"]}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--db", default="data/betdash.sqlite")
+    ap.add_argument("--apply", action="store_true", help="Apply mutations (requires explicit approval + backup)")
+    args = ap.parse_args()
+    conn = sqlite3.connect(args.db)
+    conn.row_factory = sqlite3.Row
+    gs = groups(conn)
+    plan = [g for g in gs if not g["conflicting_results"]]
+    skipped = [g for g in gs if g["conflicting_results"]]
+    print(json.dumps({"mode": "apply" if args.apply else "dry_run", "db": args.db, "mergeable_groups": len(plan), "skipped_conflicting": len(skipped), "sample": plan[:5]}, ensure_ascii=False, indent=2))
+    if not args.apply:
+        return 0
+    with conn:
+        for g in plan:
+            apply_group(conn, g)
+    print(json.dumps({"applied_groups": len(plan)}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
