@@ -344,9 +344,12 @@ def _tennis_sackmann_features(
                 es = 1.0 / (1.0 + 10 ** ((sl - sw) / 400.0))
                 stats[w]["elo_surface"][surface] = sw + k_factor * (1.0 - es)
                 stats[loser]["elo_surface"][surface] = sl + k_factor * (0.0 - es)
-    evt_surface = (
-        (stats.get(p1) or {}).get("last_surface") or (stats.get(p2) or {}).get("last_surface") or ""
-    )
+    # Do not infer event surface from a player's last played surface: it is
+    # often wrong for the current tournament (e.g. Copenhagen hard inferred as
+    # clay because both players last played on clay). Without tournament
+    # metadata, leave surface unknown so surface_elo falls back to neutral 1500
+    # instead of asserting a wrong surface.
+    evt_surface = ""
     evt_best_of = int(best_of or 0)
     if evt_best_of not in (3, 5):
         # last_best_of is only recorded for 3- or 5-set matches, defaulting to 3.

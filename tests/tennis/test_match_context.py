@@ -34,6 +34,10 @@ def test_build_features_exposes_real_surface_and_best_of(tmp_path):
 
     features = build_features(event, repo)
 
-    assert features["surface_name"] == "clay"
+    # Event surface is unknown without tournament metadata; do not guess from
+    # players' last played surface.
+    assert features["surface_name"] == ""
+    assert features["p1_surface_elo"] == 1500.0
+    assert features["p2_surface_elo"] == 1500.0
     assert isinstance(features["surface"], float)
     assert features["best_of"] == 3

@@ -290,3 +290,31 @@ def test_remember_sackmann_rows_evicts_when_cache_is_full():
         assert cache[("db", "20990101", 0)] == [("new",)]
     finally:
         cache.clear()
+
+
+def test_build_features_does_not_guess_event_surface_from_last_played(tmp_path):
+    """Surface must not be inferred from players' last played surface.
+
+    A wrong inferred surface (e.g. clay for a hard-court event) biases
+    surface_elo and leaks into reasons. Without tournament metadata the
+    event surface is unknown and surface_elo must stay neutral.
+    """
+    repo = Repository(str(tmp_path / "features.db"))
+    _insert_sackmann(
+        repo,
+        [
+            {
+                "tourney_date": "20260201",
+                "surface": "Clay",
+                "winner_name": "Alice Smith",
+                "loser_name": "Bob Jones",
+            }
+        ],
+    )
+    feats = features_module.build_features(_event(), repo)
+    assert feats["surface_name"] == ""
+    assert feats["p1_surface_elo"] == 1500.0
+    assert feats["p2_surface_elo"] == 1500.0
+    # Per-surface historical Elo is still tracked; only the selected event
+    # surface is unknown.
+    assert feats["p1_elo_clay"] != 1500.0 or feats["p2_elo_clay"] != 1500.0

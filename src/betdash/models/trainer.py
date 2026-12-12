@@ -1998,12 +1998,11 @@ class Trainer:
         surf_p1 = _f("p1_surface_elo")
         surf_p2 = _f("p2_surface_elo")
         surface = str(features.get("surface_name") or "").strip()
-        if surf_p1 is not None and surf_p2 is not None and (surf_p1 > 0 or surf_p2 > 0):
-            label = f" {surface}" if surface else ""
+        if surface and surf_p1 is not None and surf_p2 is not None and (surf_p1 > 0 or surf_p2 > 0):
             diff = surf_p1 - surf_p2
             fav = "P1" if diff >= 0 else "P2"
             context.append(
-                f"Surface Elo{label} {surf_p1:.0f} vs {surf_p2:.0f} ({fav} +{abs(diff):.0f})"
+                f"Surface Elo {surface} {surf_p1:.0f} vs {surf_p2:.0f} ({fav} +{abs(diff):.0f})"
             )
 
         rank_p1 = _f("p1_rank")

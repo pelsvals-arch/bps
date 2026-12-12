@@ -102,7 +102,10 @@ def test_sackmann_elo_blend_uses_surface_weight(tmp_path: Path, monkeypatch) -> 
     )
     overall_only = build_features(event, repo)
 
-    assert surface_only["surface_name"] == "hard"
+    # Event surface is unknown (not guessed from last played surface), so the
+    # selected surface_elo is neutral. The blend weight still applies.
+    assert surface_only["surface_name"] == ""
+    assert surface_only["p1_surface_elo"] == 1500.0
     assert surface_only["p1_elo_blend"] == pytest.approx(surface_only["p1_surface_elo"])
     assert overall_only["p1_elo_blend"] == pytest.approx(overall_only["p1_elo_sackmann"])
     assert surface_only["p1_elo_blend"] != overall_only["p1_elo_blend"]

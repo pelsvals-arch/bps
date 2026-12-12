@@ -123,4 +123,8 @@ def test_surface_elo_is_tracked_per_surface(tmp_path: Path) -> None:
 
     assert features["p1_elo_hard"] > features["p2_elo_hard"]
     assert features["p1_elo_clay"] < features["p2_elo_clay"]
-    assert features["p1_surface_elo"] > features["p2_surface_elo"]
+    # Event surface is unknown (not guessed from last played surface), so the
+    # selected surface_elo stays neutral.
+    assert features["surface_name"] == ""
+    assert features["p1_surface_elo"] == 1500.0
+    assert features["p2_surface_elo"] == 1500.0
