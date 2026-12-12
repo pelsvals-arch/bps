@@ -91,7 +91,11 @@ def test_light_metrics_reuses_state_evaluation(tmp_path):
     assert metrics["model_type"] == "xgboost"
     assert metrics["blend_alpha"] == 0.35
     assert metrics["calibration_breakpoints"] == [[0.0, 0.5, 1.0]]
-    assert "oof_brier" not in metrics
+    # Observability keys are present but empty in light mode (no heavy eval).
+    assert metrics["oof_brier"] is None
+    assert metrics["oof_log_loss"] is None
+    assert metrics["calibration_ece"] is None
+    assert metrics["holdout"]["n"] == 0
 
 
 def test_hot_first_run_without_rows_uses_light_metrics(tmp_path):
