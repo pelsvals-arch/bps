@@ -527,7 +527,7 @@ def build_features(
     with repo.connection() as conn:
         snap_rows = conn.execute(
             """
-            SELECT bookmaker, market, outcome, odds_decimal, observed_at
+            SELECT bookmaker, market, outcome, odds_decimal, observed_at, line
             FROM odds_snapshots
             WHERE event_uid = ? AND is_live = 0
             ORDER BY observed_at, id
@@ -575,6 +575,46 @@ def build_features(
         p1_consensus = p1_implied / (p1_implied + p2_implied)
     else:
         p1_consensus = 0.5
+
+    # Best price is the *lowest* implied probability, so the fallback above is
+    # deliberately conservative. When several books quote both sides, use the
+    # median of their de-vigged probabilities instead: that is the benchmark
+    # the dashboard reports and the one the model should learn from.
+    from betdash.db.repository import Snapshot
+    from betdash.markets.consensus import consensus_prob
+
+    winner_markets = {"match_winner", "moneyline", "winner"}
+    consensus_snaps: list[Snapshot] = []
+    for row in pre_start:
+        market_name = str(row["market"])
+        outcome_name = str(row["outcome"])
+        if market_name not in winner_markets or outcome_name not in {"p1", "p2"}:
+            continue
+        observed_at = _to_dt(row["observed_at"])
+        if observed_at is None:
+            continue
+        odds = _safe_float(row["odds_decimal"])
+        if odds <= 1.0:
+            continue
+        line = None
+        if row["line"] is not None:
+            line = _safe_float(row["line"])
+        consensus_snaps.append(
+            Snapshot(
+                event_uid=str(event.event_uid),
+                bookmaker=str(row["bookmaker"]),
+                market=market_name,
+                outcome=outcome_name,
+                odds_decimal=odds,
+                observed_at=observed_at,
+                source_event_id="",
+                adapter_version="",
+                line=line,
+            )
+        )
+    consensus_p1, coverage = consensus_prob(consensus_snaps, "p1")
+    if coverage >= 1 and 0.0 < consensus_p1 < 1.0:
+        p1_consensus = float(consensus_p1)
 
     results = cached_results if cached_results is not None else repo.results()
     event_day = start_at.date()

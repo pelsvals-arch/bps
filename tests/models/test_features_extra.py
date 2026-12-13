@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import pytest
+
 from betdash.data.sackmann import ensure_sackmann_tables
 from betdash.db.repository import Repository, Snapshot
 from betdash.models import features as features_module
@@ -145,6 +147,27 @@ def test_build_features_ignores_unparseable_snapshot_odds(tmp_path):
 
     assert feats["market_p1_consensus"] == 0.5
     assert feats["coverage_count"] == 1.0
+
+
+def test_market_consensus_uses_median_of_per_book_de_vig(tmp_path):
+    repo = Repository(str(tmp_path / "consensus.db"))
+    event = _event()
+    observed = START - timedelta(hours=1)
+    repo.save_snapshots(
+        [
+            Snapshot(event.event_uid, "book-a", "match_winner", "p1", 1.5, observed, "s", "v1"),
+            Snapshot(event.event_uid, "book-a", "match_winner", "p2", 3.0, observed, "s", "v1"),
+            Snapshot(event.event_uid, "book-b", "match_winner", "p1", 1.5, observed, "s", "v1"),
+            Snapshot(event.event_uid, "book-b", "match_winner", "p2", 2.0, observed, "s", "v1"),
+        ]
+    )
+
+    feats = features_module.build_features(event, repo, include_sackmann=False)
+
+    # Book de-vig p1: 0.667 and 0.571 -> median 0.619. The old best-price
+    # estimate used max(1.5) / max(3.0) and returned 0.667.
+    assert feats["market_p1_consensus"] == pytest.approx(0.619, abs=0.002)
+    assert feats["market_p1_consensus"] < 0.65
 
 
 def test_result_rows_with_unknown_winner_do_not_pollute_history(tmp_path):

@@ -102,7 +102,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-FEATURES_VERSION = "baseline-v2"
+FEATURES_VERSION = "baseline-v3"
 TENNIS_ONLY_SPORT = "tennis"
 ELO_PER_RANK_UNIT = 15.0
 MARKET_PRIOR_MAX_AGE_HOURS = 6
