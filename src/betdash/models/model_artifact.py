@@ -137,6 +137,23 @@ def save_model_artifact(
         return _write_model_artifact(checkpoint_dir, artifact)
 
 
+def _load_pickle_cpu_mapped(path: Path) -> Any:
+    """Load a pickle containing torch CUDA tensors onto CPU."""
+    import io
+    import torch
+
+    class _CPUUnpickler(pickle.Unpickler):
+        def find_class(self, module: str, name: str) -> Any:
+            if module == "torch.storage" and name == "_load_from_bytes":
+                def _load_from_bytes(b: bytes) -> Any:
+                    return torch.load(io.BytesIO(b), map_location="cpu", weights_only=False)
+                return _load_from_bytes
+            return super().find_class(module, name)
+
+    with path.open("rb") as handle:
+        return _CPUUnpickler(handle).load()
+
+
 def load_model_artifact(
     checkpoint_dir: str | Path,
     *,
@@ -153,8 +170,15 @@ def load_model_artifact(
             if not path.exists():
                 logger.debug("No trainer model artifact at %s", path)
                 return None
-            with path.open("rb") as handle:
-                artifact = pickle.load(handle)
+            try:
+                with path.open("rb") as handle:
+                    artifact = pickle.load(handle)
+            except RuntimeError as exc:
+                if "cuda" in str(exc).lower():
+                    # Artifact may contain torch tensors saved on CUDA; load on CPU.
+                    artifact = _load_pickle_cpu_mapped(path)
+                else:
+                    raise
         if not isinstance(artifact, ModelArtifact):
             raise TypeError(f"unexpected artifact type {type(artifact)!r}")
         if artifact.format != ARTIFACT_FORMAT:
