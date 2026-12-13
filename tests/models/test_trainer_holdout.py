@@ -83,6 +83,22 @@ def test_calibration_is_fitted_without_holdout_rows(tmp_path):
     assert metrics["holdout_days"] == 60
 
 
+def test_short_span_holdout_describes_its_actual_split(tmp_path):
+    now = datetime.now(timezone.utc)
+    rows = [
+        _row(f"d{i}", now - timedelta(days=10) + timedelta(days=i), i % 2)
+        for i in range(11)
+    ]
+    trainer = _trainer(tmp_path, calibration_min_samples=1)
+
+    metrics = trainer._build_metrics(rows, [], {"folds": []}, oof_rows=[])
+
+    assert metrics["holdout_split_mode"] == "fraction_20pct_time_ordered"
+    assert metrics["holdout_span_days"] == pytest.approx(10.0, abs=0.05)
+    assert metrics["holdout_days_effective"] == pytest.approx(2.0, abs=0.11)
+    assert metrics["holdout_start_at"] == rows[8]["event_start_at"]
+
+
 def test_checkpoint_migrates_legacy_calibration_breakpoints(tmp_path):
     checkpoint = tmp_path / "ckpt"
     checkpoint.mkdir()

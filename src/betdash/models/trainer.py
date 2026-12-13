@@ -1620,6 +1620,9 @@ class Trainer:
             "oof_min_train_rows": MIN_OOF_TRAIN_ROWS,
             "calibration_ece": None,
             "holdout_days": int(getattr(self.settings, "holdout_days", 60) or 0),
+            "holdout_days_effective": None,
+            "holdout_span_days": None,
+            "holdout_start_at": None,
             "holdout_split_mode": "none",
             "holdout": {"n": 0, "brier": None, "log_loss": None, "ece": None},
             "holdout_calibrated": None,
@@ -1644,15 +1647,26 @@ class Trainer:
         rows = sorted(valid, key=_row_time)
         holdout_days = max(int(getattr(self.settings, "holdout_days", 60) or 0), 0)
         holdout_split_mode = f"last_{holdout_days}_days"
+        holdout_span_days = 0.0
+        if len(rows) >= 2:
+            first_time = _row_time(rows[0])[0]
+            last_time = _row_time(rows[-1])[0]
+            holdout_span_days = max(0.0, (last_time - first_time).total_seconds() / 86400.0)
+        holdout_days_effective = float(holdout_days)
+        holdout_start_at: str | None = None
         fit_rows, _time_holdout_rows = time_holdout(rows, days=holdout_days)
         holdout_start_dt = None
         if not _time_holdout_rows and len(rows) >= 5:
             cut = max(1, int(len(rows) * 0.8))
             cut = min(cut, len(rows) - 1)
             fit_rows, _time_holdout_rows = rows[:cut], rows[cut:]
-            holdout_split_mode = "fraction_20pct_fallback"
+            holdout_split_mode = "fraction_20pct_time_ordered"
+            holdout_days_effective = round(holdout_span_days * 0.2, 1)
             first = _time_holdout_rows[0]
             holdout_start_dt = _to_dt(first.get("event_start_at")) or _to_dt(first.get("observed_at"))
+            raw_start = first.get("event_start_at") or first.get("observed_at")
+            if raw_start is not None:
+                holdout_start_at = str(raw_start)
         brier = logloss = roi = hit_rate = clv_avg = max_dd = None
         calib_bins: list[dict[str, Any]] = []
         model_type: str | None = None
@@ -1867,6 +1881,9 @@ class Trainer:
             ),
             "calibration_ece": oof_report.get("ece"),
             "holdout_days": holdout_days,
+            "holdout_days_effective": holdout_days_effective,
+            "holdout_span_days": round(holdout_span_days, 1),
+            "holdout_start_at": holdout_start_at,
             "holdout_split_mode": holdout_split_mode,
             "holdout": {
                 "n": holdout_eval["n"],
