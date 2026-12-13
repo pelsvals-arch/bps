@@ -17,7 +17,10 @@ def _oof_row(event_uid, day, actual, strength):
     }
 
 
-def test_oof_rows_are_time_sorted_and_actual_filtered(tmp_path):
+def test_oof_rows_are_time_sorted_and_actual_filtered(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 0)
     trainer = Trainer(Repository(str(tmp_path / "oof.db")), Settings())
     late = [
         _oof_row("late0", 4, 1, 0.8),
@@ -77,6 +80,10 @@ def test_blend_repository_lookup_is_indexed_by_event_uid():
 
 def test_tabpfn_oof_probabilities_work_with_calibration_and_blend(tmp_path, monkeypatch):
     import types
+
+    import betdash.models.trainer as trainer_module
+
+    monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 0)
 
     tabpfn = types.ModuleType("tabpfn")
 
