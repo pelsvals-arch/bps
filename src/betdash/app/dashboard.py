@@ -11,7 +11,7 @@ import atexit
 import logging
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -373,6 +373,29 @@ class StreamlitRuntime:
                 logger.debug("dashboard: failed to read result links", exc_info=True)
         return finished - {""}
 
+    def _active_events(
+        self, events: list[Any], now: datetime | None = None
+    ) -> list[Any]:
+        """Keep matches that are live or still in the future.
+
+        A match is considered live for ``SCORE_MARKET_MAX_AGE_HOURS`` after its
+        scheduled start; older start times are stale dashboard noise. Events
+        without a start time are kept because they cannot be proven stale.
+        """
+        reference = now or datetime.now(timezone.utc)
+        cutoff = reference - timedelta(hours=SCORE_MARKET_MAX_AGE_HOURS)
+        active: list[Any] = []
+        for event in events:
+            start = getattr(event, "start_at", None)
+            if start is None:
+                active.append(event)
+                continue
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            if start >= cutoff:
+                active.append(event)
+        return active
+
     def opportunity_feed(self) -> list[dict[str, Any]]:
         repo = self.repository
         if repo is None:
@@ -392,6 +415,7 @@ class StreamlitRuntime:
         events = tennis_only(repo.events_for_resolution())
         finished = self._finished_event_uids(repo)
         events = [e for e in events if e.event_uid not in finished]
+        events = self._active_events(events)
         labels = self._event_labels(events)
         feed: list[dict[str, Any]] = []
         now = datetime.now(timezone.utc)
@@ -588,6 +612,7 @@ class StreamlitRuntime:
         events = tennis_only(repo.events_for_resolution())
         finished = self._finished_event_uids(repo)
         events = [e for e in events if e.event_uid not in finished]
+        events = self._active_events(events)
         labels = self._event_labels(events)
         if event_uid:
             events = [e for e in events if e.event_uid == event_uid]
@@ -655,15 +680,17 @@ class StreamlitRuntime:
         except Exception:
             logger.debug("dashboard: failed to read events for predictions", exc_info=True)
             events = []
+        # Finished and stale matches must never appear among active views.
+        finished_events = self._finished_event_uids(repo)
+        events = [e for e in events if e.event_uid not in finished_events]
+        events = self._active_events(events)
         labels = self._event_labels(events)
         by_uid = {e.event_uid: e for e in events}
-        # Finished matches must never appear among active views; their data is
-        # already stored as results.
-        finished_events = self._finished_event_uids(repo)
+        active_uids = set(by_uid)
         out = []
         for r in rows:
             uid = str(r.get("event_uid"))
-            if uid in finished_events:
+            if uid not in active_uids:
                 continue
             ev = by_uid.get(uid)
             out.append(
@@ -1315,7 +1342,16 @@ class StreamlitRuntime:
                 if "sport" in view.columns:
                     view = cast(pd.DataFrame, view[view["sport"].astype(str) == TENNIS_ONLY_SPORT])
                 mts = cast(pd.Series, pd.to_numeric(view.get("minutes_to_start"), errors="coerce"))
-                view = cast(pd.DataFrame, view[mts.isna() | (mts <= float(horizon_h) * 60)])
+                view = cast(
+                    pd.DataFrame,
+                    view[
+                        mts.isna()
+                        | (
+                            (mts <= float(horizon_h) * 60)
+                            & (mts >= -SCORE_MARKET_MAX_AGE_HOURS * 60)
+                        )
+                    ],
+                )
 
                 ranked = cast(
                     pd.DataFrame,

@@ -30,7 +30,7 @@ def _event(uid="e1", sport="tennis", league="ATP", start_at=None, participants=N
         event_uid=uid,
         sport=sport,
         league=league,
-        start_at=start_at or datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc),
+        start_at=start_at or datetime.now(timezone.utc) + timedelta(hours=1),
         participant_ids=participants or ("name:ivan petrov", "name:petr sokolov"),
     )
 
