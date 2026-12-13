@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     enable_tabpfn: bool = False
     tabpfn_model_path: str | None = None
     tabpfn_model_version: str = "v3.5-fast"
+    # "auto" uses CUDA when available. Set to "cpu" to avoid ROCm/CUDA hangs.
+    tabpfn_device: str = "auto"
     model_backend: str = "auto"
     backend_tuning_enabled: bool = False
     backend_tuning_rows_limit: int = 1500

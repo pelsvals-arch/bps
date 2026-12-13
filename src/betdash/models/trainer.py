@@ -415,18 +415,31 @@ class Trainer:
         )
         if artifact is None:
             return
-        # TabPFN artifacts hang on this host when CUDA is unavailable (cuda.synchronize).
-        # Skip loading so trainer can fall back/retrain on a CPU-safe backend.
+        # TabPFN artifacts can hang on this host (observed torch.cuda.synchronize()
+        # deadlock during inference). Skip loading when TabPFN is explicitly set to CPU
+        # or when CUDA is unavailable, so trainer falls back to a CPU-safe backend.
         if getattr(artifact, "backend_type", "") == "tabpfn":
+            requested_device = str(getattr(self.settings, "tabpfn_device", "auto") or "auto").lower()
+            if requested_device == "auto":
+                try:
+                    import torch
+                    resolved = "cuda" if torch.cuda.is_available() else "cpu"
+                except Exception:
+                    resolved = "cpu"
+            else:
+                resolved = requested_device
             try:
                 import torch
                 cuda_ok = torch.cuda.is_available()
             except Exception:
                 cuda_ok = False
-            if not cuda_ok:
+            if resolved == "cpu" or not cuda_ok:
                 logger.warning(
-                    "Skipping TabPFN model artifact on CPU-only host; "
-                    "will use/fallback to a CPU-safe backend"
+                    "Skipping TabPFN model artifact (tabpfn_device=%s, resolved=%s, cuda_ok=%s); "
+                    "use a CPU-safe backend or set tabpfn_device=cuda after verifying stability",
+                    requested_device,
+                    resolved,
+                    cuda_ok,
                 )
                 return
         with self._lock:
@@ -967,10 +980,13 @@ class Trainer:
                 if len(set(y)) >= 2:
                     import torch
 
+                    requested_device = str(getattr(self.settings, "tabpfn_device", "cpu") or "cpu").lower()
+                    if requested_device == "auto":
+                        requested_device = "cuda" if torch.cuda.is_available() else "cpu"
                     classifier = TabPFNClassifier.create_default_for_version(
                         _tabpfn_version(self.settings.tabpfn_model_version),
                         model_path=self.settings.tabpfn_model_path or "auto",
-                        device="cuda" if torch.cuda.is_available() else "cpu",
+                        device=requested_device,
                     )
                     classifier.fit(X, y)
                     if record_state:
