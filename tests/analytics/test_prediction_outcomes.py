@@ -377,6 +377,69 @@ def test_resolved_pid_uses_cache_and_survives_resolver_errors():
     assert Counting.calls == 1
 
 
+def test_prediction_outcome_reports_missing_result_reason(tmp_path):
+    repo = _seed(tmp_path / "reason-missing.db", with_result=False)
+
+    report = backfill_prediction_outcomes(repo)
+
+    assert report["skipped_by_reason"] == {"no_result": 1}
+    assert report["skipped_by_market"] == {"match_winner": 1}
+
+
+def test_prediction_outcome_reports_unreliable_score_reason(tmp_path):
+    repo = _seed_line(
+        tmp_path / "reason-retired.db",
+        market="total_games",
+        outcome="over",
+        line=10.5,
+        score="6-4 3-2 RET",
+    )
+
+    report = backfill_prediction_outcomes(repo)
+
+    assert report["skipped_by_reason"] == {"unreliable_score": 1}
+    assert report["skipped_by_market"] == {"total_games": 1}
+
+
+def test_prediction_outcome_reports_unsupported_market_reason(tmp_path):
+    repo = _seed_line(
+        tmp_path / "reason-unsupported.db",
+        market="set_handicap",
+        outcome="p1",
+        line=1.5,
+        score="6-4 6-4",
+    )
+
+    report = backfill_prediction_outcomes(repo)
+
+    assert report["skipped_by_reason"] == {"unsupported_market": 1}
+    assert report["skipped_by_market"] == {"set_handicap": 1}
+
+
+def test_prediction_outcome_reports_push_reason(tmp_path):
+    repo = _seed_line(
+        tmp_path / "reason-push.db",
+        market="total_games",
+        outcome="over",
+        line=20.0,
+        score="6-4 6-4",
+    )
+
+    report = backfill_prediction_outcomes(repo)
+
+    assert report["skipped_by_reason"] == {"push": 1}
+
+
+def test_prediction_outcome_reports_bad_participants_reason(tmp_path):
+    repo = _seed(tmp_path / "reason-malformed.db")
+    with repo._connect() as conn:
+        conn.execute("UPDATE canonical_events SET participant_ids='not json' WHERE event_uid='e1'")
+
+    report = backfill_prediction_outcomes(repo)
+
+    assert report["skipped_by_reason"] == {"bad_participants": 1}
+
+
 def test_outcome_rejects_unrelated_resolution():
     class UnrelatedResolver:
         def resolve(self, key):

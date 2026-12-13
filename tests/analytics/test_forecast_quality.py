@@ -29,8 +29,8 @@ def _seed(db, *, both_odds=True):
             ("q-result", "Djokovic N.", "Alcaraz C.", "2-0", "ATP", "2026-01-04", "tennis-data"),
         )
         conn.execute(
-            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at) "
-            "VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,odds_decimal,observed_at,clv) "
+            "VALUES (?,?,?,?,?,?,?,?)",
             (
                 "q1",
                 "q-pred",
@@ -39,6 +39,7 @@ def _seed(db, *, both_odds=True):
                 0.4,
                 2.0 if both_odds else None,
                 "2026-01-04T09:00:00Z",
+                -0.02,
             ),
         )
         if both_odds:
@@ -60,6 +61,17 @@ def test_forecast_quality_report_scores_model_and_market(tmp_path):
     assert math.isclose(report["model"]["brier"], 0.16)
     assert report["market"]["n"] == 2
     assert math.isclose(report["market"]["brier_market"], 0.25)
+
+
+def test_forecast_quality_report_reports_coverage_by_market(tmp_path):
+    report = forecast_quality_report(_seed(tmp_path / "coverage.db"))
+
+    coverage = report["coverage"]["by_market"]["match_winner"]
+    assert coverage["n_predictions"] == 2
+    assert coverage["n_settled"] == 2
+    assert coverage["settle_rate"] == 1.0
+    assert coverage["clv_n"] == 1
+    assert coverage["clv_avg"] == pytest.approx(-0.02)
 
 
 def test_forecast_quality_report_excludes_incomplete_market_pairs(tmp_path):

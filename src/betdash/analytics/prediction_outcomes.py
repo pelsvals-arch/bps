@@ -131,9 +131,54 @@ def _safe_prob(value: Any) -> float | None:
     return min(1.0 - _PROB_EPS, max(_PROB_EPS, p))
 
 
-def backfill_prediction_outcomes(repo: Any) -> dict[str, int]:
-    """Write one outcome row per settled settled-able prediction."""
-    report = {"settled": 0, "skipped": 0}
+def _line_failure_reason(
+    market: str,
+    line: Any,
+    outcome: str,
+    result: sqlite3.Row,
+    side: str,
+) -> str:
+    """Name why ``_line_actual`` returned ``None`` for a line market."""
+    try:
+        line_value = float(line)
+    except (TypeError, ValueError):
+        return "invalid_line"
+    if not math.isfinite(line_value):
+        return "invalid_line"
+    try:
+        comment = str(result["comment"] or "")
+    except (IndexError, KeyError):
+        comment = ""
+    score = parse_tennis_score(str(result["score"] or ""), comment)
+    if score is None or not score.totals_reliable:
+        return "unreliable_score"
+    value = resolve_tennis_market(market, line_value, outcome, score, side)
+    if value not in {0.0, 1.0}:
+        return "push"
+    return "unknown_line_failure"  # pragma: no cover - kept for defensive clarity
+
+
+def _record_skip(report: dict[str, Any], reason: str, market: str) -> None:
+    report["skipped"] += 1
+    by_reason = report["skipped_by_reason"]
+    by_market = report["skipped_by_market"]
+    by_reason[reason] = int(by_reason.get(reason, 0)) + 1
+    by_market[market] = int(by_market.get(market, 0)) + 1
+
+
+def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
+    """Write one outcome row per settled settled-able prediction.
+
+    ``skipped_by_reason`` and ``skipped_by_market`` explain every row that did
+    not settle, so missing coverage is a data problem with a name instead of a
+    single opaque counter.
+    """
+    report: dict[str, Any] = {
+        "settled": 0,
+        "skipped": 0,
+        "skipped_by_reason": {},
+        "skipped_by_market": {},
+    }
     with repo.connection() as connection:
         rows = connection.execute(
             """
@@ -157,33 +202,55 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, int]:
         resolver: Any = None
         name_cache: dict[str, str] = {}
         for row in rows:
+            market = str(row["market"])
+            actual: int | None = None
+            p: float | None = None
+            reason: str | None = None
             try:
                 participants = json.loads(row["participant_ids"])
                 if not isinstance(participants, list):
                     raise ValueError("participant_ids must be a list")
-                market = str(row["market"])
-                actual: int | None = None
-                if market == "match_winner" and row["outcome"] in {"p1", "p2"}:
+                if market == "match_winner" and row["outcome"] not in {"p1", "p2"}:
+                    reason = "unsupported_market"
+                elif market != "match_winner" and market not in _LINE_MARKETS:
+                    reason = "unsupported_market"
+                elif row["participant_a"] is None:
+                    reason = "no_result"
+                elif market == "match_winner":
                     winner = _outcome(participants, row)
                     if winner is None and resolver is None:
                         resolver = _resolver_for(repo)
                     if winner is None and resolver is not None:
                         winner = _outcome(participants, row, resolver, name_cache)
-                    if winner is not None:
+                    if winner is None:
+                        reason = (
+                            "pair_mismatch"
+                            if _participant_side(participants, row, resolver, name_cache) is None
+                            else "unknown_winner"
+                        )
+                    else:
                         actual = 1 if row["outcome"] == winner else 0
-                elif market in _LINE_MARKETS:
+                else:
                     side = _participant_side(participants, row)
                     if side is None and resolver is None:
                         resolver = _resolver_for(repo)
                     if side is None and resolver is not None:
                         side = _participant_side(participants, row, resolver, name_cache)
-                    if side is not None:
+                    if side is None:
+                        reason = "pair_mismatch"
+                    else:
                         actual = _line_actual(market, row["line"], row["outcome"], row, side)
+                        if actual is None:
+                            reason = _line_failure_reason(
+                                market, row["line"], row["outcome"], row, side
+                            )
                 p = _safe_prob(row["model_prob"])
             except (TypeError, ValueError, json.JSONDecodeError):
-                actual, p = None, None
+                actual, p, reason = None, None, "bad_participants"
+            if actual is not None and p is None:
+                reason = "invalid_probability"
             if actual is None or p is None:
-                report["skipped"] += 1
+                _record_skip(report, reason or "unknown", market)
                 continue
             clv = row["clv"]
             connection.execute(

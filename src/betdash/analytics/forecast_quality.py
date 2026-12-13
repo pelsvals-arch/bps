@@ -50,6 +50,39 @@ def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
     return pairs
 
 
+def _coverage(repo: Any, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Per-market settlement and CLV coverage, not just scored samples."""
+    with repo.connection() as connection:
+        totals = connection.execute(
+            "SELECT market, COUNT(*) AS n FROM predictions GROUP BY market"
+        ).fetchall()
+    settled_by_market: dict[str, int] = defaultdict(int)
+    clvs_by_market: dict[str, list[float]] = defaultdict(list)
+    for row in rows:
+        market = str(row.get("market") or "")
+        settled_by_market[market] += 1
+        try:
+            clv = float(row.get("clv"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(clv):
+            clvs_by_market[market].append(clv)
+    by_market: dict[str, dict[str, Any]] = {}
+    for row in totals:
+        market = str(row["market"])
+        n_predictions = int(row["n"] or 0)
+        n_settled = int(settled_by_market.get(market, 0))
+        clvs = clvs_by_market.get(market, [])
+        by_market[market] = {
+            "n_predictions": n_predictions,
+            "n_settled": n_settled,
+            "settle_rate": (n_settled / n_predictions) if n_predictions else 0.0,
+            "clv_n": len(clvs),
+            "clv_avg": (sum(clvs) / len(clvs)) if clvs else None,
+        }
+    return {"by_market": by_market}
+
+
 def _event_year(row: dict[str, Any]) -> str:
     raw = str(row.get("event_start_at") or "").strip()
     year = raw[:4]
@@ -123,6 +156,7 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
     return {
         "links": links,
         "settlement": settlement,
+        "coverage": _coverage(repo, rows),
         "n_settled": len(rows),
         "n_neutral_fallback": len(neutral),
         "n_scored": len(scored_rows),
