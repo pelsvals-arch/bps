@@ -244,3 +244,23 @@ tail -f data/logs/betdash-worker.log data/logs/betdash-worker.err.log
 - `hourly linking` ≠ `hourly model maintenance`; hot worker hourly outcomes vs daily `betdash-maintenance`.
 - `memory checks passed` ≠ `RAM/CPU can never exhaust`; cgroup and systemd-oomd remain the final safeguards.
 - Stale claims in compressed chats, especially “only 44 predictions”, “no links”, “nothing pushed”, “worker turned off”, or old memory limits `2G/3G`, are superseded by current checks on this snapshot.
+
+## 11. Дополнение 2026-12-13: измерение (track A)
+
+Дизайн и план: `docs/superpowers/specs/2026-12-13-measurement-first-design.md`, `docs/superpowers/plans/2026-12-13-measurement-first.md`.
+
+**committed, не pushed:**
+
+- `605bf21` OOF warm-up `MIN_OOF_TRAIN_ROWS = 500` + `oof_min_train_rows` в metrics; прежние OOF-метрики на почти пустых фолдах больше не завышают log loss.
+- `7582f42` самоописывающий holdout: `holdout_split_mode`, `holdout_span_days`, `holdout_days_effective`, `holdout_start_at`; fallback переименован в `fraction_20pct_time_ordered` (80/20 по времени, без перемешивания).
+- `2e16937` рыночная фича `p1_consensus` считается через `consensus_prob` (median per-book de-vig), а не по лучшей цене; `FEATURES_VERSION = baseline-v3`.
+- `8348292` сортировка импортов (pre-existing I001).
+- `f499940` воронка сеттлмента: `skipped_by_reason`, `skipped_by_market`; покрытие по рынкам: `coverage.by_market` (`n_predictions`, `n_settled`, `settle_rate`, `clv_n`, `clv_avg`).
+- `f448ba2` тестовые фикстуры OOF опущены ниже warm-up gate.
+
+**runtime checked на `data/betdash.sqlite` (2026-12-13):**
+
+- `settled = 420`, `skipped = 12322`; причины: `no_result = 10984`, `unsupported_market = 1332` (весь `set_handicap`), `unreliable_score = 4`, `unknown_winner = 2`.
+- По рынкам: `match_winner` 8186 прогнозов / 312 settled / CLV n=132 avg **−0.0189**; `total_games` 3080 / 108 / CLV n=108 avg **−0.0065**; `game_handicap` 144 / 0; `set_handicap` 1332 / 0.
+- Главный блокер качества данных — **`no_result` (89% пропусков)**: у прогнозного события нет связанного результата, а не ошибка разбора линии. Следующий шаг — диагностика `prediction_result_links` / `results` по этим событиям (покрытие результатов и матчинг имён/дат), а не новые фичи модели.
+- `ruff check src tests` — clean; полный `pytest -q` — exit 0, coverage 98.36% (гейт 60% пройден).
