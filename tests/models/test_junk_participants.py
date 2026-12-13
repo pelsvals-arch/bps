@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from betdash.models.trainer import _event_has_junk_participants, _is_junk_participant
 from betdash.normalize.models import CanonicalEvent
-from datetime import datetime, timezone
 
 
 def test_is_junk_participant_detects_set_placeholders() -> None:

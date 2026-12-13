@@ -140,6 +140,7 @@ def save_model_artifact(
 def _load_pickle_cpu_mapped(path: Path) -> Any:
     """Load a pickle containing torch CUDA tensors onto CPU."""
     import io
+
     import torch
 
     class _CPUUnpickler(pickle.Unpickler):

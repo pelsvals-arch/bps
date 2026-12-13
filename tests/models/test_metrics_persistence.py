@@ -4,7 +4,7 @@ import json
 
 from betdash.config import Settings
 from betdash.db.repository import Repository
-from betdash.models.trainer import Trainer, ModelRun
+from betdash.models.trainer import ModelRun, Trainer
 
 
 def test_write_model_run_persists_oof_holdout_calibration_metrics(tmp_path) -> None:
