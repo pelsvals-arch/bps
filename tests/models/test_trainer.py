@@ -258,12 +258,17 @@ def test_trainer_fit_model_returns_tabpfn_backend(
     model = trainer._fit_model(rows)
 
     assert model is not None
-    assert model["type"] == "tabpfn"
-    assert model["model"] is not None
-    assert model["features"] == ["elo_p1", "elo_p2"]
-    assert FakeTabPFNClassifier.version is version.V3_5_FAST
-    assert FakeTabPFNClassifier.device == expected_device
-    assert FakeTabPFNClassifier.kwargs["model_path"] == "/tmp/model.ckpt"
+    if cuda_available:
+        assert model["type"] == "tabpfn"
+        assert model["model"] is not None
+        assert model["features"] == ["elo_p1", "elo_p2"]
+        assert FakeTabPFNClassifier.version is version.V3_5_FAST
+        assert FakeTabPFNClassifier.device == expected_device
+        assert FakeTabPFNClassifier.kwargs["model_path"] == "/tmp/model.ckpt"
+    else:
+        # Auto mode avoids TabPFN on CPU-only hosts (slow/hang risk); falls back.
+        assert model["type"] == "logreg"
+        assert model["features"] == ["elo_p1", "elo_p2"]
 
 
 def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monkeypatch, caplog):

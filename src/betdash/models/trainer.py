@@ -415,6 +415,20 @@ class Trainer:
         )
         if artifact is None:
             return
+        # TabPFN artifacts hang on this host when CUDA is unavailable (cuda.synchronize).
+        # Skip loading so trainer can fall back/retrain on a CPU-safe backend.
+        if getattr(artifact, "backend_type", "") == "tabpfn":
+            try:
+                import torch
+                cuda_ok = torch.cuda.is_available()
+            except Exception:
+                cuda_ok = False
+            if not cuda_ok:
+                logger.warning(
+                    "Skipping TabPFN model artifact on CPU-only host; "
+                    "will use/fallback to a CPU-safe backend"
+                )
+                return
         with self._lock:
             self._model = artifact.model
             self._state["model_backend"] = artifact.backend_type
@@ -929,8 +943,22 @@ class Trainer:
         feature_names = sorted({k for row in numeric for k in row})
         X = [[row.get(k, 0.0) for k in feature_names] for row in numeric]
         y = [int(r["actual"]) for r in rows]
+        requested = str(getattr(self.settings, "model_backend", "auto") or "auto")
         fallback_to_backend = False
-        if self.settings.enable_tabpfn:
+        # Respect explicit non-TabPFN backend requests. Auto uses TabPFN only when
+        # enabled and CUDA is available (CPU TabPFN is too slow/hangs on this host).
+        tabpfn_requested = requested in ("auto", "tabpfn")
+        tabpfn_cuda_ok = False
+        if tabpfn_requested and self.settings.enable_tabpfn:
+            try:
+                import torch
+                tabpfn_cuda_ok = torch.cuda.is_available()
+            except Exception:
+                tabpfn_cuda_ok = False
+        use_tabpfn = self.settings.enable_tabpfn and (
+            requested == "tabpfn" or (requested == "auto" and tabpfn_cuda_ok)
+        )
+        if use_tabpfn:
             try:
                 from tabpfn import TabPFNClassifier
 
@@ -970,8 +998,6 @@ class Trainer:
             )
             model.fit(X, y)
             return {"type": "logreg", "model": model, "features": feature_names}
-
-        requested = str(getattr(self.settings, "model_backend", "auto") or "auto")
 
         comparison: dict[str, dict[str, Any]] = {}
         candidates: list[str] = []
