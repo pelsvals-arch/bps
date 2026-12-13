@@ -164,6 +164,9 @@ LINE_MARKETS = TENNIS_MARKETS - {"match_winner"}
 # With test_window=1 the trainer does O(n) model fits per step, which is
 # impractical for large histories (especially with CatBoost).
 DEFAULT_TEST_WINDOW = 25
+# A fold with a handful of training rows measures the fitter, not the model.
+# OOF starts only after this many embargo-filtered training rows.
+MIN_OOF_TRAIN_ROWS = 500
 BACKEND_COMPARISON_RUN_INTERVAL = 10
 # Keep the checkpoint bounded: only the most recent resolved events need
 # their full feature dicts for warm-start metrics. All processed event uids
@@ -1510,6 +1513,7 @@ class Trainer:
             test_window,
             self.embargo,
             lambda row: _row_time(row)[0],
+            min_train_rows=MIN_OOF_TRAIN_ROWS,
         ):
             offset = positions[id(test_rows[0])]
             model: Any = None
@@ -1613,6 +1617,7 @@ class Trainer:
             "oof_samples": None,
             "oof_brier": None,
             "oof_log_loss": None,
+            "oof_min_train_rows": MIN_OOF_TRAIN_ROWS,
             "calibration_ece": None,
             "holdout_days": int(getattr(self.settings, "holdout_days", 60) or 0),
             "holdout_split_mode": "none",
@@ -1847,6 +1852,7 @@ class Trainer:
             "oof_brier": oof_report["brier"],
             "oof_log_loss": oof_report["log_loss"],
             "oof_samples": oof_report["n"],
+            "oof_min_train_rows": MIN_OOF_TRAIN_ROWS,
             "oof_hit_rate": oof_hit_rate,
             "blend_alpha": blend_alpha,
             "blend_pairs": len(blend_pairs),

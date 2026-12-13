@@ -565,7 +565,8 @@ def test_trainer_predict_with_model_returns_tabpfn_probability(tmp_path):
     assert t._predict_with_model(model, {"a": 1.0, "b": 0.0}) == 0.8
 
 
-def test_trainer_walk_forward_metrics_recorded(tmp_path):
+def test_trainer_walk_forward_metrics_recorded(tmp_path, monkeypatch):
+    monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 0)
     repo = Repository(str(tmp_path / "b.sqlite"))
     # two chronological events -> one walk-forward fold (train on first, test on second)
     for i, uid in enumerate(["e1", "e2"], start=1):
@@ -681,7 +682,8 @@ def test_map_markets_are_ignored(tmp_path):
     assert t._market_probs("map_handicap", None, {}, 0.5, None) == {}
 
 
-def test_walk_forward_oof_returns_only_test_fold_rows(tmp_path):
+def test_walk_forward_oof_returns_only_test_fold_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 0)
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     rows = [{"event_uid": str(i), "actual": i % 2, "features": {"f": i % 2}} for i in range(10)]
     oof = t._walk_forward_oof(rows, window=2)
@@ -690,6 +692,7 @@ def test_walk_forward_oof_returns_only_test_fold_rows(tmp_path):
 
 
 def test_walk_forward_oof_works_with_tabpfn_backend(tmp_path, monkeypatch):
+    monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 0)
     t = Trainer(
         _seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn=True)
     )
@@ -896,7 +899,32 @@ def test_metrics_model_version_uses_current_run_id(tmp_path):
     assert metrics["model_version"].endswith(run.run_id[:8])
 
 
+def test_walk_forward_oof_waits_for_warmup_rows(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 20)
+    t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = [
+        {
+            "event_uid": f"e{i}",
+            "event_start_at": (base + timedelta(days=i)).isoformat(),
+            "actual": i % 2,
+            "features": {"f": float(i % 2)},
+        }
+        for i in range(60)
+    ]
+
+    oof = t._walk_forward_oof_rows(rows, window=5)
+
+    assert len(oof) == 39
+    assert oof[0][2]["event_uid"] == "e21"
+
+
 def test_walk_forward_oof_reuses_cached_prefix(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 0)
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     rows = [

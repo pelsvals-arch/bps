@@ -73,10 +73,18 @@ def walk_forward_windows(
     window: int,
     embargo: timedelta,
     row_time: Callable[[dict[str, Any]], datetime],
+    *,
+    min_train_rows: int = 0,
 ) -> Iterator[tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
-    """Yield train/test splits whose train rows end before the embargo."""
+    """Yield train/test splits whose train rows end before the embargo.
+
+    Folds whose embargo-filtered training set has fewer than
+    ``min_train_rows`` rows are skipped. A one-row training set measures the
+    fitter, not the model, and drags out-of-fold metrics down.
+    """
     if window < 1:
         return
+    minimum = max(0, int(min_train_rows))
     ordered = list(rows)
     for i in range(1, len(ordered), window):
         test_rows = ordered[i : i + window]
@@ -85,6 +93,6 @@ def walk_forward_windows(
         except OverflowError:
             cutoff = row_time(test_rows[0])
         train_rows = [row for row in ordered[:i] if row_time(row) <= cutoff]
-        if not train_rows:
+        if not train_rows or len(train_rows) < minimum:
             continue
         yield train_rows, test_rows

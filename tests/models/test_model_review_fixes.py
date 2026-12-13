@@ -145,7 +145,10 @@ def test_model_diagnostics_displays_oof_metrics():
     assert "OOF" in source
 
 
-def test_oof_calibration_and_market_comparison_are_reported(tmp_path):
+def test_oof_calibration_and_market_comparison_are_reported(tmp_path, monkeypatch):
+    from betdash.models import trainer as trainer_module
+
+    monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 0)
     trainer = Trainer(Repository(str(tmp_path / "cal.sqlite")), Settings())
     rows = [
         {
