@@ -120,6 +120,19 @@ def test_forecast_quality_report_adds_by_year_breakdown(tmp_path):
     assert math.isclose(report["by_year"]["2026"]["brier_market"], 0.25)
 
 
+def test_forecast_quality_report_splits_clv_by_coverage(tmp_path):
+    repo = _seed(tmp_path / "clv_cov.db")
+    with repo.connection() as conn:
+        conn.execute("UPDATE predictions SET market_coverage=3, clv=-0.01 WHERE prediction_id='q1'")
+        conn.execute("UPDATE predictions SET market_coverage=1, clv=-0.05 WHERE prediction_id='q2'")
+    report = forecast_quality_report(repo)
+
+    by_cov = report["clv_by_coverage"]
+    assert by_cov["coverage_ge_2"]["clv_n"] == 1
+    assert by_cov["coverage_ge_2"]["clv_avg"] == pytest.approx(-0.01)
+    assert by_cov["coverage_lt_2"]["clv_n"] == 1
+    assert by_cov["coverage_lt_2"]["clv_avg"] == pytest.approx(-0.05)
+
 
 def test_forecast_quality_report_excludes_neutral_fallback_rows(tmp_path):
     repo = _seed(tmp_path / "neutral.db")
@@ -127,7 +140,14 @@ def test_forecast_quality_report_excludes_neutral_fallback_rows(tmp_path):
         conn.execute(
             "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
             "VALUES (?,?,?,?,?,?)",
-            ("q-neutral", "tennis", "ATP", json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]), "2026-01-04T10:00:00Z", 1.0),
+            (
+                "q-neutral",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Novak Djokovic", "name:Carlos Alcaraz"]),
+                "2026-01-04T10:00:00Z",
+                1.0,
+            ),
         )
         conn.execute(
             "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,raw_model_prob,market_prob,market_coverage,observed_at) "
@@ -137,12 +157,23 @@ def test_forecast_quality_report_excludes_neutral_fallback_rows(tmp_path):
         conn.execute(
             "INSERT INTO prediction_outcomes (prediction_id,event_uid,market,outcome,model_prob,actual,brier,log_loss,settled_at) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
-            ("qn1", "q-neutral", "match_winner", "p1", 0.5, 1, 0.25, 0.6931471805599453, "2026-01-05T00:00:00Z"),
+            (
+                "qn1",
+                "q-neutral",
+                "match_winner",
+                "p1",
+                0.5,
+                1,
+                0.25,
+                0.6931471805599453,
+                "2026-01-05T00:00:00Z",
+            ),
         )
     report = forecast_quality_report(repo)
     assert report["n_neutral_fallback"] >= 1
     assert report["n_scored"] == report["n_settled"] - report["n_neutral_fallback"]
     assert report["model"]["n"] == 2  # original seeded non-neutral rows only
+
 
 def test_forecast_quality_report_separates_line_markets(tmp_path):
     db = tmp_path / "line_markets.db"

@@ -91,6 +91,29 @@ def _event_year(row: dict[str, Any]) -> str:
     return "unknown"
 
 
+def _coverage_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    buckets: dict[str, list[float]] = {"coverage_ge_2": [], "coverage_lt_2": []}
+    for row in rows:
+        try:
+            coverage = int(row.get("market_coverage") or 0)
+        except (TypeError, ValueError):
+            coverage = 0
+        key = "coverage_ge_2" if coverage >= 2 else "coverage_lt_2"
+        try:
+            clv = float(row.get("clv"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(clv):
+            buckets[key].append(clv)
+    out: dict[str, Any] = {}
+    for key, clvs in buckets.items():
+        out[key] = {
+            "clv_n": len(clvs),
+            "clv_avg": (sum(clvs) / len(clvs)) if clvs else None,
+        }
+    return out
+
+
 def _is_neutral_fallback(row: dict[str, Any]) -> bool:
     """True for the old no-model fallback (constant 0.5, no market prior)."""
     try:
@@ -157,6 +180,7 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
         "links": links,
         "settlement": settlement,
         "coverage": _coverage(repo, rows),
+        "clv_by_coverage": _coverage_split(rows),
         "n_settled": len(rows),
         "n_neutral_fallback": len(neutral),
         "n_scored": len(scored_rows),
