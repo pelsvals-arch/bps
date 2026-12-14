@@ -37,7 +37,7 @@ def test_auto_backend_ignores_booster_below_minimum_samples(monkeypatch, tmp_pat
     ]
     monkeypatch.setattr(
         "betdash.models.trainer.collect_backend_oof",
-        lambda rows, names, window=5, embargo=None: {
+        lambda rows, names, window=5, embargo=None, **kwargs: {
             "lightgbm": [(0.9, 1, {})] * 10,
             "hist_gb": [(0.6, 1, {})] * 15 + [(0.4, 0, {})] * 15,
             "logreg": [(0.55, 1, {})] * 15 + [(0.45, 0, {})] * 15,
@@ -58,10 +58,10 @@ def test_auto_backend_selects_best_log_loss(monkeypatch, tmp_path):
     rows = [dict(row) for row in _ROWS]
     monkeypatch.setattr(
         "betdash.models.trainer.collect_backend_oof",
-        lambda rows, names, window=5, embargo=None: {
-            "lightgbm": [(0.8, 1, {})] * 15 + [(0.2, 0, {})] * 15,
-            "hist_gb": [(0.7, 1, {})] * 15 + [(0.3, 0, {})] * 15,
-            "logreg": [(0.6, 1, {})] * 15 + [(0.4, 0, {})] * 15,
+        lambda rows, names, window=5, embargo=None, **kwargs: {
+            "lightgbm": [(0.8, 1, {})] * 100 + [(0.2, 0, {})] * 100,
+            "hist_gb": [(0.7, 1, {})] * 100 + [(0.3, 0, {})] * 100,
+            "logreg": [(0.6, 1, {})] * 100 + [(0.4, 0, {})] * 100,
         },
     )
     monkeypatch.setattr(
@@ -76,6 +76,67 @@ def test_auto_backend_selects_best_log_loss(monkeypatch, tmp_path):
     fitted = trainer._fit_model(rows)
 
     assert fitted["type"] == "lightgbm"
+
+
+def _stub_selection(monkeypatch, by_backend):
+    monkeypatch.setattr(
+        "betdash.models.trainer.collect_backend_oof",
+        lambda rows, names, window=5, embargo=None, **kwargs: by_backend,
+    )
+    monkeypatch.setattr(
+        "betdash.models.trainer.compare_backends_by_simulation",
+        lambda oof, **kwargs: {},
+    )
+    monkeypatch.setattr(
+        "betdash.models.trainer.fit_backend",
+        lambda name, X, y, **kwargs: {"type": name, "model": object()},
+    )
+
+
+def test_auto_backend_selects_candidate_above_margin(monkeypatch, tmp_path):
+    trainer = Trainer(Repository(str(tmp_path / "margin.sqlite")), Settings(model_backend="auto"))
+    rows = [dict(row) for row in _ROWS]
+    _stub_selection(
+        monkeypatch,
+        {
+            "hist_gb": [(0.8, 1, {})] * 100 + [(0.2, 0, {})] * 100,
+            "logreg": [(0.6, 1, {})] * 100 + [(0.4, 0, {})] * 100,
+        },
+    )
+
+    fitted = trainer._fit_model(rows)
+
+    assert fitted["type"] == "hist_gb"
+    assert trainer._state["backend_selection"]["selected"] == "hist_gb"
+    assert trainer._state["backend_selection"]["reason"] == "best_oof"
+
+
+def test_auto_backend_keeps_logreg_below_margin(monkeypatch, tmp_path):
+    trainer = Trainer(Repository(str(tmp_path / "tight.sqlite")), Settings(model_backend="auto"))
+    rows = [dict(row) for row in _ROWS]
+    _stub_selection(
+        monkeypatch,
+        {
+            "hist_gb": [(0.61, 1, {})] * 100 + [(0.39, 0, {})] * 100,
+            "logreg": [(0.6, 1, {})] * 100 + [(0.4, 0, {})] * 100,
+        },
+    )
+
+    fitted = trainer._fit_model(rows)
+
+    assert fitted["type"] == "logreg"
+    assert trainer._state["backend_selection"]["reason"] == "kept_logreg_margin"
+
+
+def test_auto_backend_keeps_logreg_below_selection_samples(monkeypatch, tmp_path):
+    trainer = Trainer(Repository(str(tmp_path / "few.sqlite")), Settings(model_backend="auto"))
+    rows = [dict(row) for row in _ROWS]
+    _stub_selection(monkeypatch, {"hist_gb": [(0.9, 1, {})] * 50})
+
+    fitted = trainer._fit_model(rows)
+
+    assert fitted["type"] == "logreg"
+    assert trainer._state["backend_selection"]["reason"] == "insufficient_samples"
 
 
 def test_trainer_predicts_with_lightgbm_backend(monkeypatch):
@@ -94,7 +155,7 @@ def test_trainer_predicts_with_lightgbm_backend(monkeypatch):
 def _stub_comparison(monkeypatch, by_backend):
     monkeypatch.setattr(
         "betdash.models.trainer.collect_backend_oof",
-        lambda rows, names, window=5, embargo=None: by_backend,
+        lambda rows, names, window=5, embargo=None, **kwargs: by_backend,
     )
     monkeypatch.setattr(
         "betdash.models.trainer.compare_backends_by_simulation",

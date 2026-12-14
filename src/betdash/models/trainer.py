@@ -108,6 +108,10 @@ ELO_PER_RANK_UNIT = 15.0
 MARKET_PRIOR_MAX_AGE_HOURS = 6
 MIN_EDGE_FOR_STAKE = 0.015
 MIN_BACKEND_SAMPLES = 30
+# Backend selection must clear a real evidence bar before it replaces logreg:
+# enough OOF rows and a log-loss margin large enough not to chase fold noise.
+MIN_BACKEND_SELECTION_SAMPLES = 200
+BACKEND_SELECTION_MARGIN = 0.02
 MIN_BACKEND_TUNING_ROWS = 200
 MIN_BACKEND_TUNING_DAYS = 28
 BACKEND_TUNING_MAX_CONFIGS = 4
@@ -550,6 +554,7 @@ class Trainer:
             "blend_components": self._state.get("blend_components") if artifact_written else None,
             "blend_weight": self._state.get("blend_weight") if artifact_written else None,
             "backend_comparison": self._state.get("backend_comparison"),
+            "backend_selection": self._state.get("backend_selection"),
             "backend_simulation_summary": self._state.get("backend_simulation_summary"),
             "backend_simulation_config": self._state.get("backend_simulation_config"),
             "metrics": metrics,
@@ -1032,7 +1037,13 @@ class Trainer:
                 rows, days=int(getattr(self.settings, "holdout_days", 60) or 0)
             )
             oof_by_backend = (
-                collect_backend_oof(selection_rows, names, window=5, embargo=self.embargo)
+                collect_backend_oof(
+                    selection_rows,
+                    names,
+                    window=DEFAULT_TEST_WINDOW,
+                    embargo=self.embargo,
+                    min_train_rows=MIN_OOF_TRAIN_ROWS,
+                )
                 if selection_rows
                 else {}
             )
@@ -1103,9 +1114,50 @@ class Trainer:
                 )
                 for name, scores in comparison.items()
                 if math.isfinite(float(scores.get("log_loss", math.nan)))
-                and int(scores.get("n") or 0) >= MIN_BACKEND_SAMPLES
+                and int(scores.get("n") or 0) >= MIN_BACKEND_SELECTION_SAMPLES
             ]
-            candidates = [name for _, _, _, name in sorted(scored)]
+            selection: dict[str, Any] = {
+                "selected": "logreg",
+                "reason": "insufficient_samples",
+                "n": 0,
+                "log_loss": None,
+                "margin": None,
+            }
+            if scored:
+                best_ll, _best_brier, _neg_n, best_name = scored[0]
+                logreg_entry = comparison.get("logreg") or {}
+                logreg_ll = float(logreg_entry.get("log_loss", math.nan))
+                selection.update(
+                    {
+                        "selected": best_name,
+                        "reason": "best_oof",
+                        "n": int((comparison.get(best_name) or {}).get("n") or 0),
+                        "log_loss": best_ll,
+                    }
+                )
+                if best_name != "logreg":
+                    if not math.isfinite(logreg_ll):
+                        selection["reason"] = "no_logreg_baseline"
+                    elif best_ll + BACKEND_SELECTION_MARGIN < logreg_ll:
+                        selection["margin"] = round(logreg_ll - best_ll, 4)
+                    else:
+                        selection.update(
+                            {
+                                "selected": "logreg",
+                                "reason": "kept_logreg_margin",
+                                "n": int(logreg_entry.get("n") or 0),
+                                "log_loss": logreg_ll,
+                                "margin": round(logreg_ll - best_ll, 4),
+                            }
+                        )
+                else:
+                    selection["n"] = int(logreg_entry.get("n") or 0)
+                    selection["log_loss"] = logreg_ll if math.isfinite(logreg_ll) else best_ll
+            if record_state:
+                self._state["backend_selection"] = selection
+            selected = str(selection["selected"])
+            ranked = [name for _, _, _, name in sorted(scored)]
+            candidates = [selected] + [name for name in ranked if name != selected]
             candidates.extend(name for name in ("logreg",) if name not in candidates)
             if record_state:
                 self._maybe_tune_backends(selection_rows, comparison)
@@ -1612,6 +1664,7 @@ class Trainer:
             "blend_alpha_source": "light_mode",
             "calibration_breakpoints": self._state.get("calibration_breakpoints"),
             "calibration_guard": None,
+            "backend_selection": self._state.get("backend_selection"),
             "heavy_metrics": False,
             # Explicit observability fields (heavy mode fills real values).
             "oof_samples": None,
@@ -1959,6 +2012,7 @@ class Trainer:
                 "backend_comparison": self._tag_backend_comparison(
                     self._state.get("backend_comparison"), datetime.now(timezone.utc)
                 ),
+                "backend_selection": self._state.get("backend_selection"),
                 "backend_comparison_by_year": dict(
                     self._state.get("backend_comparison_by_year") or {}
                 ),

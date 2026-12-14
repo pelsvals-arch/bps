@@ -466,9 +466,9 @@ def test_step_auto_reuses_backend_selected_by_comparison(tmp_path, monkeypatch):
     repo = _seed_repo(tmp_path)
     _add_result_event(repo, uid="e2", p1="p3", p2="p4", winner="p4")
 
-    def fake_oof(rows, names, window=5, embargo=None):
-        good = [(0.9, 1, {}), (0.1, 0, {})] * 15
-        weak = [(0.5, 1, {}), (0.5, 0, {})] * 15
+    def fake_oof(rows, names, window=5, embargo=None, **kwargs):
+        good = [(0.9, 1, {}), (0.1, 0, {})] * 100
+        weak = [(0.5, 1, {}), (0.5, 0, {})] * 100
         return {"hist_gb": good, "logreg": weak}
 
     monkeypatch.setattr(trainer_module, "collect_backend_oof", fake_oof)
@@ -996,7 +996,7 @@ def test_fit_model_passes_trainer_embargo_to_backend_oof(tmp_path, monkeypatch):
     trainer.embargo = timedelta(hours=4)
     seen: dict[str, object] = {}
 
-    def fake_oof(rows, names, window=5, embargo=None):
+    def fake_oof(rows, names, window=5, embargo=None, **kwargs):
         seen["embargo"] = embargo
         return {}
 

@@ -51,7 +51,7 @@ def test_backend_selection_receives_only_pre_holdout_rows(tmp_path, monkeypatch)
     ]
     seen: list[str] = []
 
-    def fake_oof(rows, names, window=5, embargo=None):
+    def fake_oof(rows, names, window=5, embargo=None, **kwargs):
         seen.extend(str(row["event_uid"]) for row in rows)
         return {}
 
