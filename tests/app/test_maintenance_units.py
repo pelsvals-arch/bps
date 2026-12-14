@@ -12,7 +12,10 @@ def test_maintenance_units_render():
     unit, timer = service.render_maintenance_units()
     assert "-m betdash.app --maintenance" in unit
     assert "Type=oneshot" in unit
-    assert "MemoryMax=6G" in unit
+    assert "MemoryHigh=8G" in unit
+    assert "MemoryMax=12G" in unit
+    assert "MemorySwapMax=4G" in unit
+    assert "TimeoutStartSec=2h" in unit
     assert "OnCalendar=*-*-* 04:30:00" in timer
     assert "Persistent=true" in timer
 
