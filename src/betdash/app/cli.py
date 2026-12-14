@@ -237,6 +237,7 @@ def edge_status_cmd() -> None:
         if dates:
             rows_min, rows_max = min(dates), max(dates)
     snapshot_range = None
+    eligible_snapshot_candidates = None
     try:
         repo = Repository(settings.db_path, init=False)
         with repo.connection(read_only=True) as conn:
@@ -247,6 +248,25 @@ def edge_status_cmd() -> None:
                 "min_observed_at": row[0],
                 "max_observed_at": row[1],
                 "count": row[2],
+            }
+            # How many snapshot-backed events are already linked to results but
+            # still not present in trainer processed rows (unblocks market baseline).
+            checkpoint_path2 = Path(settings.checkpoint_dir) / "trainer_checkpoint.json"
+            processed_uids = set()
+            if checkpoint_path2.exists():
+                try:
+                    cp = json.loads(checkpoint_path2.read_text(encoding="utf-8"))
+                    processed_uids = {str(u) for u in (cp.get("processed_event_uids") or [])}
+                    processed_uids.update(str(r.get("event_uid")) for r in (cp.get("processed_rows") or []))
+                except Exception:
+                    processed_uids = set()
+            snap_uids = {r[0] for r in conn.execute("select distinct event_uid from odds_snapshots").fetchall()}
+            linked = {r[0] for r in conn.execute("select distinct prediction_event_uid from prediction_result_links").fetchall()}
+            eligible = [u for u in linked if u in snap_uids and u not in processed_uids]
+            eligible_snapshot_candidates = {
+                "snapshot_uids": len(snap_uids),
+                "linked_snapshot_uids": len([u for u in linked if u in snap_uids]),
+                "eligible_unprocessed": len(eligible),
             }
     except Exception as exc:
         snapshot_range = {"error": str(exc)}
@@ -284,6 +304,7 @@ def edge_status_cmd() -> None:
             "max_time": rows_max,
         },
         "odds_snapshots": snapshot_range,
+        "eligible_snapshot_candidates": eligible_snapshot_candidates,
         "gate": "NO_GO (need market_baseline_available and delta_log_loss>0 on same holdout; CLV CI > 0)",
     }
     typer.echo(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
