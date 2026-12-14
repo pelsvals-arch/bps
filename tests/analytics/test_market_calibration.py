@@ -138,6 +138,20 @@ def test_fit_market_calibration_supports_platt_and_shrunk_isotonic():
     assert mixed == pytest.approx(0.75 * isotonic_only + 0.25 * 0.9)
 
 
+def test_fit_market_calibration_uses_per_group_method():
+    pairs = [(0.9, 0)] * 60 + [(0.2, 1)] * 60
+
+    calibration = fit_market_calibration(
+        {"match_winner": pairs, "total_games": pairs},
+        min_samples=100,
+        method_by_group={"match_winner": "platt"},
+    )
+
+    assert "platt" in calibration["match_winner"]
+    assert "platt" not in calibration["total_games"]
+    assert calibration["total_games"]["breakpoints"]
+
+
 def test_compare_calibration_methods_without_folds_is_inconclusive():
     report = compare_calibration_methods([(0.5, 1)] * 20, min_samples=100)
 

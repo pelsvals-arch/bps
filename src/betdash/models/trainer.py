@@ -28,6 +28,7 @@ from betdash.analytics.calibration import (
     apply_market_calibration,
     calibration_group_counts,
     calibration_report,
+    compare_calibration_methods,
     fit_blend_alpha,
     fit_market_calibration,
     kelly_fraction,
@@ -151,6 +152,30 @@ def _calibration_guard(
         "delta_log_loss_vs_raw": float(delta_log_loss),
         "reason": "calibration_ok",
     }
+
+
+def _select_calibration_methods(
+    pairs_by_group: Mapping[str, Sequence[tuple[float, int]]],
+    min_samples: int,
+) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """Pick a calibration method per market from expanding-fold OOF evidence."""
+    methods: dict[str, str] = {}
+    selection: dict[str, dict[str, Any]] = {}
+    for group, pairs in pairs_by_group.items():
+        report = compare_calibration_methods(pairs, min_samples=min_samples)
+        selection[group] = {
+            "n": report.get("n"),
+            "best": report.get("best"),
+            "clear": report.get("clear"),
+            "reason": report.get("reason"),
+        }
+        best = report.get("best")
+        methods[group] = (
+            str(best) if report.get("clear") and isinstance(best, str) and best else "isotonic"
+        )
+    return methods, selection
+
+
 TENNIS_MARKETS = frozenset(
     {
         "match_winner",
@@ -1663,6 +1688,8 @@ class Trainer:
             "blend_pairs": None,
             "blend_alpha_source": "light_mode",
             "calibration_breakpoints": self._state.get("calibration_breakpoints"),
+            "calibration_methods": {},
+            "calibration_selection": {},
             "calibration_guard": None,
             "backend_selection": self._state.get("backend_selection"),
             "heavy_metrics": False,
@@ -1847,9 +1874,17 @@ class Trainer:
             group = market_group(str(source.get("market") or "match_winner"))
             if group:
                 calibration_pairs.setdefault(group, []).append((float(p), int(actual)))
+        calibration_min_samples = int(getattr(self.settings, "calibration_min_samples", 100) or 0)
+        calibration_methods: dict[str, str] = {}
+        calibration_selection: dict[str, dict[str, Any]] = {}
+        if self._heavy_work:
+            calibration_methods, calibration_selection = _select_calibration_methods(
+                calibration_pairs, calibration_min_samples
+            )
         calibration_breakpoints = fit_market_calibration(
             calibration_pairs,
-            min_samples=int(getattr(self.settings, "calibration_min_samples", 100) or 0),
+            min_samples=calibration_min_samples,
+            method_by_group=calibration_methods,
         )
         # The calibration curve above is fitted without the holdout rows, so
         # applying it to them measures the model that production actually
@@ -1928,6 +1963,8 @@ class Trainer:
             "blend_losses": blend_losses,
             "calibration_breakpoints": calibration_breakpoints,
             "calibration_market_groups": calibration_group_counts(calibration_breakpoints),
+            "calibration_methods": calibration_methods,
+            "calibration_selection": calibration_selection,
             "calibration_guard": calibration_guard,
             "calibration_min_samples": int(
                 getattr(self.settings, "calibration_min_samples", 100) or 0

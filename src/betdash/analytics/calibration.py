@@ -228,11 +228,15 @@ def fit_market_calibration(
     *,
     method: str = "isotonic",
     shrink: float = 0.5,
+    method_by_group: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Fit one curve per market group, identity below ``min_samples``.
 
-    ``method`` is ``isotonic`` (default), ``platt`` or ``isotonic_shrunk``
-    (isotonic mixed with the raw probability by ``shrink``).
+    ``method`` is ``isotonic`` (default), ``platt``, ``isotonic_shrunk``
+    (isotonic mixed with the raw probability by ``shrink``), or one of the
+    ``isotonic_shrunk_<fraction>`` variants. ``method_by_group`` overrides the
+    method for individual market groups (for example a group whose OOF
+    comparison clearly prefers Platt).
     """
     minimum = max(0, int(min_samples))
     calibration: dict[str, dict[str, Any]] = {}
@@ -243,17 +247,12 @@ def fit_market_calibration(
         if len(pairs) < minimum:
             calibration[group] = {"breakpoints": [], "n": len(pairs)}
             continue
-        if method == "platt":
-            platt = fit_platt(pairs)
-            calibration[group] = (
-                {"breakpoints": [], "platt": platt, "n": len(pairs)}
-                if platt is not None
-                else {"breakpoints": [], "n": len(pairs)}
-            )
-            continue
-        entry: dict[str, Any] = {"breakpoints": fit_isotonic(pairs), "n": len(pairs)}
-        if method == "isotonic_shrunk":
-            entry["shrink"] = min(max(float(shrink), 0.0), 1.0)
+        group_method = (method_by_group or {}).get(group, method)
+        if group_method == "isotonic_shrunk":
+            fraction = min(max(float(shrink), 0.0), 1.0)
+            group_method = f"isotonic_shrunk_{fraction}"
+        entry = _spec_for_method(group_method, pairs, minimum)
+        entry["n"] = len(pairs)
         calibration[group] = entry
     return calibration
 
