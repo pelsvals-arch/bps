@@ -269,6 +269,23 @@ def test_prune_snapshots_branches(monkeypatch) -> None:
     assert _invoke(["prune-snapshots"]).exit_code == 1
 
 
+def test_refresh_results_command(monkeypatch) -> None:
+    monkeypatch.setattr(cli, "_repo", lambda: "repo")
+    calls: list[tuple[str, int, tuple[str, ...]]] = []
+    monkeypatch.setattr(
+        cli,
+        "ingest_recent_results",
+        lambda repo, days=3, tours=("atp", "wta"): calls.append((repo, days, tours))
+        or {"fetched": 2, "stored": 1, "duplicates": 1},
+    )
+
+    result = _invoke(["refresh-results", "--days", "5", "--tour", "atp"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == {"fetched": 2, "stored": 1, "duplicates": 1}
+    assert calls == [("repo", 5, ("atp",))]
+
+
 def test_closing_and_clv_commands(monkeypatch) -> None:
     monkeypatch.setattr(cli, "_repo", lambda: "repo")
     monkeypatch.setattr(cli, "refresh_closing_lines", lambda repo: 3)

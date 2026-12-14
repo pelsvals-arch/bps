@@ -37,6 +37,7 @@ from betdash.db.repository import Repository
 from betdash.live.arb import quote_report
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
 from betdash.live.live_odds import normalize_odds, quote_probabilities, value_signals
+from betdash.live.tennis_explorer import ingest_recent_results
 from betdash.markets.odds_math import (
     american_to_decimal,
     breakeven_probability,
@@ -425,6 +426,19 @@ def compact_snapshots_command(
 def refresh_closing_cmd() -> None:
     n = refresh_closing_lines(_repo())
     typer.echo(f"closing lines refreshed: {n}")
+
+
+@app.command("refresh-results")
+def refresh_results_cmd(
+    days: int = typer.Option(3, "--days", min=1, help="How many days back to fetch."),
+    tour: Optional[list[str]] = typer.Option(
+        None, "--tour", help="Tour to fetch (repeatable); defaults to atp and wta."
+    ),
+) -> None:
+    """Fetch completed match results so predictions can settle."""
+    tours = tuple(tour) if tour else ("atp", "wta")
+    report = ingest_recent_results(_repo(), days=days, tours=tours)
+    typer.echo(json.dumps(report, indent=2, default=str))
 
 
 @app.command("refresh-clv")

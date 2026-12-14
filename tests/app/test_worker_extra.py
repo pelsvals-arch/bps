@@ -271,6 +271,7 @@ def test_scheduled_jobs_swallow_errors(tmp_path: Path, monkeypatch: pytest.Monke
     def boom(*args, **kwargs):
         raise RuntimeError("boom")
 
+    monkeypatch.setattr(worker_module, "ingest_recent_results", boom)
     monkeypatch.setattr(worker_module, "link_prediction_results", boom)
     monkeypatch.setattr(worker_module, "backfill_prediction_outcomes", boom)
     monkeypatch.setattr(worker_module, "refresh_closing_lines", boom)
@@ -287,6 +288,11 @@ def test_backfill_outcomes_links_before_settling(
     calls: list[str] = []
     monkeypatch.setattr(
         worker_module,
+        "ingest_recent_results",
+        lambda repo, days=2: calls.append("fetch") or {"stored": 1},
+    )
+    monkeypatch.setattr(
+        worker_module,
         "link_prediction_results",
         lambda repo: calls.append("link") or {"linked": 1, "skipped": 0},
     )
@@ -296,7 +302,7 @@ def test_backfill_outcomes_links_before_settling(
         lambda repo: calls.append("settle") or {"settled": 1, "skipped": 0},
     )
     worker._backfill_outcomes()
-    assert calls == ["link", "settle"]
+    assert calls == ["fetch", "link", "settle"]
 
 
 def test_scheduled_jobs_log_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

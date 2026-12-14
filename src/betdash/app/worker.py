@@ -27,6 +27,7 @@ from betdash.config import Settings
 from betdash.db.maintenance import prune_old_snapshots
 from betdash.db.repository import Repository
 from betdash.ingest.collector import Collector, emit_alert
+from betdash.live.tennis_explorer import ingest_recent_results
 from betdash.logging_setup import configure_logging
 from betdash.models.trainer import Trainer
 from betdash.normalize import EntityRegistry
@@ -248,6 +249,11 @@ class Worker:
 
     def _backfill_outcomes(self) -> None:
         try:
+            # Nothing else fetches new match results, so settlement would stall
+            # forever without this hourly refresh.
+            results = ingest_recent_results(self.repository, days=2)
+            if results.get("stored"):
+                logger.info("worker: stored %d new results", results["stored"])
             links = link_prediction_results(self.repository)
             if links.get("linked"):
                 logger.info("worker: linked %d predictions to results", links["linked"])
