@@ -1751,6 +1751,8 @@ class Trainer:
         calib_bins: list[dict[str, Any]] = []
         model_type: str | None = None
         bad_actual = self._count_bad_actual()
+        rows_with_market = sum(1 for r in valid if r.get("market_p1") is not None)
+        holdout_rows_with_market = sum(1 for r in _time_holdout_rows if r.get("market_p1") is not None)
         if rows:
             # Train on the filtered rows only: otherwise bad "actual" values
             # (draws / unparsed scores) would leak into training targets.
@@ -2006,6 +2008,8 @@ class Trainer:
                     holdout_eval["delta_brier"] is not None and holdout_eval["delta_brier"] > 0
                 ),
                 "market_n": holdout_eval["market_n"],
+                "rows_with_market_p1": rows_with_market,
+                "holdout_rows_with_market_p1": holdout_rows_with_market,
                 "rule": "model_log_loss < market_log_loss on same holdout (delta_log_loss > 0 means model better)",
             },
             "holdout_by_market": holdout_by_market,
