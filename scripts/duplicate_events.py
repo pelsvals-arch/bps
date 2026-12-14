@@ -10,13 +10,14 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data/betdash.sqlite"
-JUNK_RE = re.compile(r"^(?:name:)?\s*(?:\d+\s*[-–]?\s*(?:й|ый|ой)?\s*сет|set\s*\d+)\s*$", re.IGNORECASE)
+JUNK_RE = re.compile(
+    r"^(?:name:)?\s*(?:\d+\s*[-–]?\s*(?:й|ый|ой)?\s*сет|set\s*\d+)\s*$", re.IGNORECASE
+)
 
 
 def is_junk(participant_ids: list[str]) -> bool:
@@ -37,7 +38,9 @@ def table_counts(conn: sqlite3.Connection, event_uid: str) -> dict[str, int]:
         ("bets", "event_uid"),
     ]:
         try:
-            row = conn.execute(f"select count(*) c from {table} where {col}=?", (event_uid,)).fetchone()
+            row = conn.execute(
+                f"select count(*) c from {table} where {col}=?", (event_uid,)
+            ).fetchone()
             out[table] = int(row["c"]) if row else 0
         except Exception:
             out[table] = -1
@@ -47,7 +50,11 @@ def table_counts(conn: sqlite3.Connection, event_uid: str) -> dict[str, int]:
 def score_candidate(meta: dict[str, Any]) -> tuple[int, int, int, str]:
     # Prefer event with most downstream evidence, then most snapshots, then earliest uid for stability.
     counts = meta["counts"]
-    evidence = counts.get("results", 0) * 100 + counts.get("predictions", 0) * 10 + counts.get("closing_lines", 0)
+    evidence = (
+        counts.get("results", 0) * 100
+        + counts.get("predictions", 0) * 10
+        + counts.get("closing_lines", 0)
+    )
     snaps = counts.get("raw_snapshots", 0)
     return (evidence, snaps, -len(meta["league"] or ""), meta["event_uid"])
 
@@ -97,12 +104,29 @@ def main() -> int:
         result_scores = []
         for it in items:
             if it["counts"].get("results", 0) > 0:
-                r = conn.execute("select score, participant_a, participant_b from results where event_uid=? limit 1", (it["event_uid"],)).fetchone()
+                r = conn.execute(
+                    "select score, participant_a, participant_b from results where event_uid=? limit 1",
+                    (it["event_uid"],),
+                ).fetchone()
                 if r:
-                    result_scores.append((str(r["score"] or ""), str(r["participant_a"] or ""), str(r["participant_b"] or "")))
+                    result_scores.append(
+                        (
+                            str(r["score"] or ""),
+                            str(r["participant_a"] or ""),
+                            str(r["participant_b"] or ""),
+                        )
+                    )
         uniq = {x for x in result_scores if x[0]}
         has_conflicting_results = len(uniq) > 1
-        action = "ignore_junk_placeholder" if junk else ("manual_review_conflicting_results" if has_conflicting_results else "manual_review_then_merge")
+        action = (
+            "ignore_junk_placeholder"
+            if junk
+            else (
+                "manual_review_conflicting_results"
+                if has_conflicting_results
+                else "manual_review_then_merge"
+            )
+        )
         group = {
             "participant_ids": pids,
             "hour_bucket": row["hour_bucket"],
@@ -132,7 +156,10 @@ def main() -> int:
                 "Delete non-winner canonical_events rows only after references moved.",
                 "Re-run prediction/outcome linking and model quality report.",
             ],
-            "do_not_merge": ["junk_placeholder groups (already filtered from training/prediction)", "groups with conflicting settled results without manual review"],
+            "do_not_merge": [
+                "junk_placeholder groups (already filtered from training/prediction)",
+                "groups with conflicting settled results without manual review",
+            ],
             "risk": "DB mutation affects historical predictions/results; requires explicit approval and backup.",
         },
         "groups": groups[:60],

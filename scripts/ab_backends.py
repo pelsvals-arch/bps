@@ -130,7 +130,9 @@ def blend_decision(report: dict[str, dict[str, Any]]) -> dict[str, Any]:
 def _fallback_holdout(
     rows: list[dict[str, Any]], holdout_fraction: float = 0.2
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    ordered = sorted(rows, key=lambda row: row.get("event_start_at") or row.get("observed_at") or "")
+    ordered = sorted(
+        rows, key=lambda row: row.get("event_start_at") or row.get("observed_at") or ""
+    )
     if len(ordered) < 5:
         return ordered, []
     cut = max(1, int(len(ordered) * (1.0 - holdout_fraction)))
@@ -202,7 +204,7 @@ def render_report(payload: dict[str, Any]) -> str:
     lines = [
         f"Backend A/B on the time holdout: last {payload['days']} days "
         f"({payload['holdout_rows']}/{payload['rows']} rows, "
-        f"split={payload.get('split_mode','n/a')}, baseline={payload['baseline'] or 'none'})",
+        f"split={payload.get('split_mode', 'n/a')}, baseline={payload['baseline'] or 'none'})",
         f"{'backend':<14}{'n':>6}{'log_loss':>10}{'brier':>9}{'d_logloss':>11}"
         f"{'ci_lo':>9}{'ci_hi':>9}",
     ]

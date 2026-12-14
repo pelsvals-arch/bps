@@ -40,15 +40,21 @@ def main() -> int:
                 "blend_alpha_source": m.get("blend_alpha_source"),
                 "holdout_split_mode": m.get("holdout_split_mode"),
                 "holdout_n": holdout.get("n"),
-                "holdout_brier": holdout.get("brier") if holdout.get("brier") is not None else m.get("holdout_brier"),
-                "holdout_log_loss": holdout.get("log_loss") if holdout.get("log_loss") is not None else m.get("holdout_log_loss"),
+                "holdout_brier": holdout.get("brier")
+                if holdout.get("brier") is not None
+                else m.get("holdout_brier"),
+                "holdout_log_loss": holdout.get("log_loss")
+                if holdout.get("log_loss") is not None
+                else m.get("holdout_log_loss"),
                 "holdout_calibrated_log_loss": calibrated.get("log_loss"),
                 "holdout_calibrated_delta_log_loss": calibrated.get("delta_log_loss_vs_raw"),
                 "calibration_kept": guard.get("kept"),
                 "calibration_guard_reason": guard.get("reason"),
                 "settled_feedback_n": feedback.get("n_settled"),
-                "settled_feedback_model_brier": (feedback.get("model") or {}).get("brier") or feedback.get("model_brier"),
-                "settled_feedback_model_log_loss": (feedback.get("model") or {}).get("log_loss") or feedback.get("model_log_loss"),
+                "settled_feedback_model_brier": (feedback.get("model") or {}).get("brier")
+                or feedback.get("model_brier"),
+                "settled_feedback_model_log_loss": (feedback.get("model") or {}).get("log_loss")
+                or feedback.get("model_log_loss"),
             }
         )
     print(json.dumps(out, ensure_ascii=False, indent=2))

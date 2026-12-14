@@ -41,32 +41,43 @@ def main(limit: int = 15) -> int:
         markets = {}
         for p in preds:
             key = (p["market"], p["line"])
-            markets.setdefault(key, []).append({
-                "outcome": p["outcome"],
-                "model_prob": round(float(p["model_prob"]), 4),
-                "raw_model_prob": round(float(p["raw_model_prob"]), 4) if p["raw_model_prob"] is not None else None,
-                "market_prob": round(float(p["market_prob"]), 4) if p["market_prob"] is not None else None,
-                "market_coverage": p["market_coverage"],
-                "odds_decimal": p["odds_decimal"],
-                "bookmaker": p["bookmaker"],
-            })
+            markets.setdefault(key, []).append(
+                {
+                    "outcome": p["outcome"],
+                    "model_prob": round(float(p["model_prob"]), 4),
+                    "raw_model_prob": round(float(p["raw_model_prob"]), 4)
+                    if p["raw_model_prob"] is not None
+                    else None,
+                    "market_prob": round(float(p["market_prob"]), 4)
+                    if p["market_prob"] is not None
+                    else None,
+                    "market_coverage": p["market_coverage"],
+                    "odds_decimal": p["odds_decimal"],
+                    "bookmaker": p["bookmaker"],
+                }
+            )
         reasons = json.loads(preds[0]["reasons_json"] or "[]") if preds else []
-        out.append({
-            "event_uid": ev["event_uid"],
-            "start_at": ev["start_at"],
-            "league": ev["league"],
-            "players": parts,
-            "snapshots": ev["snaps"],
-            "prediction_count": len(preds),
-            "model_run_id": str(preds[0]["model_run_id"])[:8] if preds else None,
-            "created_at": preds[0]["created_at"] if preds else None,
-            "reasons": reasons[:5],
-            "markets": [
-                {"market": k[0], "line": k[1], "outcomes": v}
-                for k, v in markets.items()
-            ],
-        })
-    print(json.dumps({"count": len(out), "generated_at": now, "events": out}, ensure_ascii=False, indent=2))
+        out.append(
+            {
+                "event_uid": ev["event_uid"],
+                "start_at": ev["start_at"],
+                "league": ev["league"],
+                "players": parts,
+                "snapshots": ev["snaps"],
+                "prediction_count": len(preds),
+                "model_run_id": str(preds[0]["model_run_id"])[:8] if preds else None,
+                "created_at": preds[0]["created_at"] if preds else None,
+                "reasons": reasons[:5],
+                "markets": [
+                    {"market": k[0], "line": k[1], "outcomes": v} for k, v in markets.items()
+                ],
+            }
+        )
+    print(
+        json.dumps(
+            {"count": len(out), "generated_at": now, "events": out}, ensure_ascii=False, indent=2
+        )
+    )
     return 0
 
 

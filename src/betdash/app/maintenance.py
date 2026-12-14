@@ -14,6 +14,6 @@ def run_maintenance(settings: Settings | None = None) -> dict[str, Any]:
     """Refit the model in the heavy contour and return the maintenance report."""
     configure_logging()
     settings = settings or Settings()
-    repository = Repository(settings.db_path)
+    repository = Repository(settings.db_path, init=False)
     trainer = Trainer(repository, settings, heavy_work=True)
     return trainer.run_maintenance()

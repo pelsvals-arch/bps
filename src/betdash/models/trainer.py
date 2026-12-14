@@ -1996,6 +1996,18 @@ class Trainer:
                 "bootstrap": holdout_ci,
                 "segments": holdout_segments,
             },
+            "edge_verdict": {
+                "market_baseline_available": holdout_eval["market_log_loss"] is not None,
+                "model_beats_market_log_loss": (
+                    holdout_eval["delta_log_loss"] is not None
+                    and holdout_eval["delta_log_loss"] > 0
+                ),
+                "model_beats_market_brier": (
+                    holdout_eval["delta_brier"] is not None and holdout_eval["delta_brier"] > 0
+                ),
+                "market_n": holdout_eval["market_n"],
+                "rule": "model_log_loss < market_log_loss on same holdout (delta_log_loss > 0 means model better)",
+            },
             "holdout_by_market": holdout_by_market,
             "holdout_calibrated": {
                 "n": holdout_calibrated_eval["n"],

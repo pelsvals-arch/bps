@@ -47,16 +47,24 @@ def test_run_maintenance_module_builds_heavy_trainer(monkeypatch, tmp_path):
 
     captured = {}
 
+    class FakeRepository:
+        def __init__(self, path, *, init=True):
+            captured["repo_path"] = path
+            captured["repo_init"] = init
+
     class FakeTrainer:
         def __init__(self, repository, settings, heavy_work=True):
             captured["heavy_work"] = heavy_work
+            captured["repository"] = repository
 
         def run_maintenance(self):
             return {"ok": True}
 
+    monkeypatch.setattr(maintenance, "Repository", FakeRepository)
     monkeypatch.setattr(maintenance, "Trainer", FakeTrainer)
     result = maintenance.run_maintenance(
         Settings(db_path=str(tmp_path / "b.sqlite"), checkpoint_dir=str(tmp_path / "ckpt"))
     )
     assert result == {"ok": True}
     assert captured["heavy_work"] is True
+    assert captured["repo_init"] is False
