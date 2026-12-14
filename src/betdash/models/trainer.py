@@ -838,13 +838,40 @@ class Trainer:
                 continue
             candidates.append((start_at, event.event_uid, event, result, int(actual)))
 
-        candidates.sort(key=lambda x: (x[0], x[1]))
+        # Prefer candidates that can produce a market baseline (have odds
+        # snapshots) so edge verdict becomes measurable sooner; keep
+        # chronological order within the selected batch for rating updates.
+        candidate_uids = [uid for _start_at, uid, _event, _result, _actual in candidates]
+        snapshot_uids: set[str] = set()
+        if candidate_uids:
+            try:
+                for offset in range(0, len(candidate_uids), 900):
+                    chunk = candidate_uids[offset : offset + 900]
+                    placeholders = ", ".join("?" for _ in chunk)
+                    with self.repo.connection(read_only=True) as conn:
+                        rows = conn.execute(
+                            f"SELECT DISTINCT event_uid FROM odds_snapshots WHERE event_uid IN ({placeholders})",
+                            chunk,
+                        ).fetchall()
+                    snapshot_uids.update(str(r["event_uid"]) for r in rows)
+            except Exception:
+                snapshot_uids = set()
+
+        def _priority(c):
+            start_at, uid = c[0], c[1]
+            has_snapshots = uid in snapshot_uids
+            return (0 if has_snapshots else 1, start_at, uid)
+
         tennis_candidates = [
             candidate for candidate in candidates if str(candidate[2].sport) == TENNIS_ONLY_SPORT
         ]
+        prioritized = sorted(tennis_candidates, key=_priority)
         relevant_candidates = (
-            tennis_candidates if limit is None else tennis_candidates[: max(1, int(limit))]
+            prioritized if limit is None else prioritized[: max(1, int(limit))]
         )
+        # Preserve chronological order within the selected batch so Elo/Glicko
+        # updates are applied in time order.
+        relevant_candidates = sorted(relevant_candidates, key=lambda x: (x[0], x[1]))
         relevant_uids = {
             event_uid for _start_at, event_uid, _event, _result, _actual in relevant_candidates
         }
