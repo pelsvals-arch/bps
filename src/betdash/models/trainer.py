@@ -298,6 +298,7 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
 
+
 _JUNK_PARTICIPANT_RE = re.compile(
     r"^(?:name:)?\s*(?:\d+\s*[-–]?\s*(?:й|ый|ой)?\s*сет|set\s*\d+)\s*$",
     re.IGNORECASE,
@@ -312,7 +313,6 @@ def _is_junk_participant(value: str) -> bool:
 def _event_has_junk_participants(event: Any) -> bool:
     parts = tuple(str(p) for p in (getattr(event, "participant_ids", None) or ()))
     return any(_is_junk_participant(p) for p in parts)
-
 
 
 def _calibration_exposure(calibration: Mapping[str, Any], market: str) -> tuple[str | None, int]:
@@ -451,10 +451,13 @@ class Trainer:
         # deadlock during inference). Skip loading when TabPFN is explicitly set to CPU
         # or when CUDA is unavailable, so trainer falls back to a CPU-safe backend.
         if getattr(artifact, "backend_type", "") == "tabpfn":
-            requested_device = str(getattr(self.settings, "tabpfn_device", "auto") or "auto").lower()
+            requested_device = str(
+                getattr(self.settings, "tabpfn_device", "auto") or "auto"
+            ).lower()
             if requested_device == "auto":
                 try:
                     import torch
+
                     resolved = "cuda" if torch.cuda.is_available() else "cpu"
                 except Exception:
                     resolved = "cpu"
@@ -462,6 +465,7 @@ class Trainer:
                 resolved = requested_device
             try:
                 import torch
+
                 cuda_ok = torch.cuda.is_available()
             except Exception:
                 cuda_ok = False
@@ -841,6 +845,9 @@ class Trainer:
         relevant_candidates = (
             tennis_candidates if limit is None else tennis_candidates[: max(1, int(limit))]
         )
+        relevant_uids = {
+            event_uid for _start_at, event_uid, _event, _result, _actual in relevant_candidates
+        }
         event_starts = {
             event_uid: start_at
             for start_at, event_uid, event, _result, _actual in relevant_candidates
@@ -851,6 +858,8 @@ class Trainer:
             if self._stop_event.is_set():
                 break
             if str(event.sport) != TENNIS_ONLY_SPORT:
+                continue
+            if event.event_uid not in relevant_uids:
                 continue
             observed_at = decision_times.get(event.event_uid)
             if observed_at is None:
@@ -1012,7 +1021,9 @@ class Trainer:
                 if len(set(y)) >= 2:
                     import torch
 
-                    requested_device = str(getattr(self.settings, "tabpfn_device", "cpu") or "cpu").lower()
+                    requested_device = str(
+                        getattr(self.settings, "tabpfn_device", "cpu") or "cpu"
+                    ).lower()
                     if requested_device == "auto":
                         requested_device = "cuda" if torch.cuda.is_available() else "cpu"
                     classifier = TabPFNClassifier.create_default_for_version(
@@ -1743,7 +1754,9 @@ class Trainer:
             holdout_split_mode = "fraction_20pct_time_ordered"
             holdout_days_effective = round(holdout_span_days * 0.2, 1)
             first = _time_holdout_rows[0]
-            holdout_start_dt = _to_dt(first.get("event_start_at")) or _to_dt(first.get("observed_at"))
+            holdout_start_dt = _to_dt(first.get("event_start_at")) or _to_dt(
+                first.get("observed_at")
+            )
             raw_start = first.get("event_start_at") or first.get("observed_at")
             if raw_start is not None:
                 holdout_start_at = str(raw_start)
@@ -1752,7 +1765,9 @@ class Trainer:
         model_type: str | None = None
         bad_actual = self._count_bad_actual()
         rows_with_market = sum(1 for r in valid if r.get("market_p1") is not None)
-        holdout_rows_with_market = sum(1 for r in _time_holdout_rows if r.get("market_p1") is not None)
+        holdout_rows_with_market = sum(
+            1 for r in _time_holdout_rows if r.get("market_p1") is not None
+        )
         if rows:
             # Train on the filtered rows only: otherwise bad "actual" values
             # (draws / unparsed scores) would leak into training targets.
@@ -1852,8 +1867,14 @@ class Trainer:
         _, perf_holdout = time_holdout(perf_rows, days=holdout_days)
         if not perf_holdout and holdout_start_dt is not None:
             perf_holdout = [
-                row for row in perf_rows
-                if (_to_dt(row.get("event_start_at")) or _to_dt(row.get("observed_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= holdout_start_dt
+                row
+                for row in perf_rows
+                if (
+                    _to_dt(row.get("event_start_at"))
+                    or _to_dt(row.get("observed_at"))
+                    or datetime.min.replace(tzinfo=timezone.utc)
+                )
+                >= holdout_start_dt
             ]
         holdout_eval = evaluate_holdout(perf_holdout)
         holdout_by_market: dict[str, dict[str, Any]] = {}
@@ -1871,8 +1892,14 @@ class Trainer:
         _, holdout_sources = time_holdout(oof_sources, days=holdout_days)
         if not holdout_sources and holdout_start_dt is not None:
             holdout_sources = [
-                row for row in oof_sources
-                if (_to_dt(row.get("event_start_at")) or _to_dt(row.get("observed_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= holdout_start_dt
+                row
+                for row in oof_sources
+                if (
+                    _to_dt(row.get("event_start_at"))
+                    or _to_dt(row.get("observed_at"))
+                    or datetime.min.replace(tzinfo=timezone.utc)
+                )
+                >= holdout_start_dt
             ]
         holdout_source_ids = {id(row) for row in holdout_sources}
         calibration_pairs: dict[str, list[tuple[float, int]]] = {}
@@ -1909,8 +1936,7 @@ class Trainer:
         holdout_calibrated_eval = evaluate_holdout(calibrated_holdout_rows)
         holdout_calibration_delta_log_loss = (
             None
-            if holdout_calibrated_eval["log_loss"] is None
-            or holdout_eval["log_loss"] is None
+            if holdout_calibrated_eval["log_loss"] is None or holdout_eval["log_loss"] is None
             else float(holdout_calibrated_eval["log_loss"]) - float(holdout_eval["log_loss"])
         )
         # Keep the fitted isotonic curve only when it does not hurt the
