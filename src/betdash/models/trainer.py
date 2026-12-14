@@ -1053,7 +1053,7 @@ class Trainer:
             names: list[BackendName] = [
                 name
                 for name in available_backends()
-                if self.settings.enable_tabpfn or name != "tabpfn"
+                if name != "tabpfn"  # tabpfn is reference-only; prod uses logreg/hist_gb/blend
             ]
             # Backend selection never sees the time holdout: it is reserved
             # for the A/B report in scripts/ab_backends.py.
