@@ -273,12 +273,16 @@ def collect_backend_oof(
     names: list[BackendName],
     window: int = 5,
     embargo: timedelta = timedelta(0),
+    *,
+    min_train_rows: int = 0,
 ) -> dict[str, list[tuple[float, int, dict[str, Any]]]]:
     """Collect chronological OOF predictions per backend."""
     usable: list[BackendName] = [name for name in names if name in available_backends()]
     predictions: dict[str, list[tuple[float, int, dict[str, Any]]]] = {name: [] for name in usable}
     ordered = sorted(rows, key=_row_time)
-    for train_rows, test_rows in walk_forward_windows(ordered, window, embargo, _row_time):
+    for train_rows, test_rows in walk_forward_windows(
+        ordered, window, embargo, _row_time, min_train_rows=min_train_rows
+    ):
         feature_names = _feature_names(train_rows)
         X_train = [_vector(row, feature_names) for row in train_rows]
         y_train = [int(row.get("actual") or 0) for row in train_rows]

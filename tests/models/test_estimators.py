@@ -170,7 +170,7 @@ def test_compare_backends_reports_n_and_log_loss():
 def test_collect_backend_oof_passes_embargo_to_walk_forward(monkeypatch):
     seen = []
 
-    def fake_windows(rows, window, embargo, row_time):
+    def fake_windows(rows, window, embargo, row_time, **kwargs):
         seen.append((window, embargo))
         return iter(())
 
@@ -184,7 +184,7 @@ def test_collect_backend_oof_passes_embargo_to_walk_forward(monkeypatch):
 def test_collect_backend_oof_defaults_to_zero_embargo(monkeypatch):
     seen = []
 
-    def fake_windows(rows, window, embargo, row_time):
+    def fake_windows(rows, window, embargo, row_time, **kwargs):
         seen.append(embargo)
         return iter(())
 
@@ -193,6 +193,20 @@ def test_collect_backend_oof_defaults_to_zero_embargo(monkeypatch):
     estimators.collect_backend_oof([], ["logreg"])
 
     assert seen == [timedelta(0)]
+
+
+def test_collect_backend_oof_passes_min_train_rows_to_walk_forward(monkeypatch):
+    calls = {}
+
+    def fake_windows(rows, window, embargo, row_time, **kwargs):
+        calls.update(kwargs)
+        return iter(())
+
+    monkeypatch.setattr(estimators, "walk_forward_windows", fake_windows)
+
+    estimators.collect_backend_oof([], ["logreg"], min_train_rows=500)
+
+    assert calls == {"min_train_rows": 500}
 
 
 def test_compare_backends_forwards_embargo(monkeypatch):
