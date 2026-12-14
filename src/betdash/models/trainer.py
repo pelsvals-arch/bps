@@ -2758,6 +2758,11 @@ class Trainer:
         )
         rebuild_all = False
         if not watermarks_unchanged and max_processed_start is not None:
+            # If we already hold snapshot-backed market rows, do not rebuild just
+            # because older non-snapshot events remain unprocessed: the collector
+            # intentionally prioritizes snapshot-backed events for market proof.
+            has_market_rows = any(r.get("market_p1") is not None for r in processed_rows)
+            snapshot_uids_for_rebuild: set[str] | None = None
             results_by_uid = {str(r.get("event_uid")): r for r in self.repo.results()}
             for event in self.repo.events_for_resolution():
                 uid = str(event.event_uid)
@@ -2768,6 +2773,20 @@ class Trainer:
                     continue
                 start_at = _to_dt(event.start_at)
                 if start_at is not None and start_at < max_processed_start:
+                    if has_market_rows:
+                        if snapshot_uids_for_rebuild is None:
+                            try:
+                                with self.repo.connection(read_only=True) as conn:
+                                    snapshot_uids_for_rebuild = {
+                                        str(r["event_uid"])
+                                        for r in conn.execute(
+                                            "select distinct event_uid from odds_snapshots"
+                                        ).fetchall()
+                                    }
+                            except Exception:
+                                snapshot_uids_for_rebuild = set()
+                        if uid not in snapshot_uids_for_rebuild:
+                            continue
                     rebuild_all = True
                     break
         if rebuild_all:
