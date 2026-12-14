@@ -213,6 +213,82 @@ def maintenance_report_cmd() -> None:
         typer.echo("Нет отчёта maintenance")
 
 
+@app.command("edge-status")
+def edge_status_cmd() -> None:
+    """Show whether the model has proven edge over the market (read-only)."""
+    settings = Settings()
+    report = read_maintenance_report(settings.checkpoint_dir) or {}
+    metrics = report.get("metrics") or {}
+    holdout = metrics.get("holdout") or {}
+    verdict = metrics.get("edge_verdict") or {}
+    checkpoint_path = Path(settings.checkpoint_dir) / "trainer_checkpoint.json"
+    rows_total = rows_with_market = 0
+    rows_min = rows_max = None
+    if checkpoint_path.exists():
+        try:
+            checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        except Exception:
+            checkpoint = {}
+        rows = checkpoint.get("processed_rows") or []
+        rows_total = len(rows)
+        rows_with_market = sum(1 for r in rows if r.get("market_p1") is not None)
+        dates = [r.get("event_start_at") or r.get("observed_at") for r in rows]
+        dates = [d for d in dates if d]
+        if dates:
+            rows_min, rows_max = min(dates), max(dates)
+    snapshot_range = None
+    try:
+        repo = Repository(settings.db_path, init=False)
+        with repo.connection(read_only=True) as conn:
+            row = conn.execute(
+                "select min(observed_at), max(observed_at), count(*) from odds_snapshots"
+            ).fetchone()
+            snapshot_range = {
+                "min_observed_at": row[0],
+                "max_observed_at": row[1],
+                "count": row[2],
+            }
+    except Exception as exc:
+        snapshot_range = {"error": str(exc)}
+    model_artifact = None
+    try:
+        artifact_path = Path(settings.checkpoint_dir) / "trainer_model.json"
+        if artifact_path.exists():
+            model_artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+            model_artifact = {
+                "backend_type": model_artifact.get("backend_type"),
+                "source": model_artifact.get("source"),
+                "created_at": model_artifact.get("created_at"),
+                "rows_count": model_artifact.get("rows_count"),
+                "features_version": model_artifact.get("features_version"),
+            }
+    except Exception:
+        model_artifact = {"error": "unreadable"}
+    payload = {
+        "artifact_written": report.get("artifact_written"),
+        "report_backend_type": report.get("backend_type"),
+        "model_artifact": model_artifact,
+        "backend_selection": report.get("backend_selection"),
+        "holdout": {
+            "n": holdout.get("n"),
+            "market_n": holdout.get("market_n"),
+            "log_loss": holdout.get("log_loss"),
+            "market_log_loss": holdout.get("market_log_loss"),
+            "delta_log_loss": holdout.get("delta_log_loss"),
+        },
+        "edge_verdict": verdict,
+        "processed_rows": {
+            "total": rows_total,
+            "with_market_p1": rows_with_market,
+            "min_time": rows_min,
+            "max_time": rows_max,
+        },
+        "odds_snapshots": snapshot_range,
+        "gate": "NO_GO (need market_baseline_available and delta_log_loss>0 on same holdout; CLV CI > 0)",
+    }
+    typer.echo(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+
+
 @app.command("install-worker")
 def install_worker_cmd() -> None:
     result = install_worker()
