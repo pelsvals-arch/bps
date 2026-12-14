@@ -4,7 +4,7 @@ from betdash.config import Settings
 def test_settings_defaults():
     settings = Settings()
 
-    assert settings.poll_seconds == 90
+    assert settings.poll_seconds == 300
     assert set(settings.bookmaker_hosts) == {
         "pari",
         "fonbet",

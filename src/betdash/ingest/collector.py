@@ -538,6 +538,7 @@ class Collector:
                 seconds=self.settings.poll_seconds,
                 max_instances=1,
                 coalesce=True,
+                misfire_grace_time=max(60, int(self.settings.poll_seconds)),
             )
             scheduler.start()
             self._scheduler = scheduler

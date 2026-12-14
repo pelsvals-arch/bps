@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     )
 
     db_path: str = "data/betdash.sqlite"
-    poll_seconds: int = 90
+    poll_seconds: int = 300
     snapshot_keep_days: int = 90
     snapshot_prune_interval_hours: int = 24
     bookmaker_hosts: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_BOOKMAKER_HOSTS))
