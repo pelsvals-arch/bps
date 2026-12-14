@@ -111,7 +111,7 @@ MIN_EDGE_FOR_STAKE = 0.015
 MIN_BACKEND_SAMPLES = 30
 # Backend selection must clear a real evidence bar before it replaces logreg:
 # enough OOF rows and a log-loss margin large enough not to chase fold noise.
-MIN_BACKEND_SELECTION_SAMPLES = 200
+MIN_BACKEND_SELECTION_SAMPLES = int(os.getenv("BETDASH_MIN_BACKEND_SELECTION_SAMPLES", "200"))
 BACKEND_SELECTION_MARGIN = 0.02
 MIN_BACKEND_TUNING_ROWS = 200
 MIN_BACKEND_TUNING_DAYS = 28
