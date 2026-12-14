@@ -86,10 +86,14 @@ def test_trainer_selects_blend_candidate_and_averages_predictions(tmp_path, monk
 
     trainer = Trainer(
         Repository(str(tmp_path / "blend.sqlite")),
-        Settings(checkpoint_dir=str(tmp_path / "ckpt"), model_backend="auto"),
+        Settings(
+            checkpoint_dir=str(tmp_path / "ckpt"),
+            model_backend="auto",
+            enable_tabpfn=False,
+        ),
     )
-    uids = [f"e{i}" for i in range(30)]
-    actuals = [i % 2 for i in range(30)]
+    uids = [f"e{i}" for i in range(200)]
+    actuals = [i % 2 for i in range(200)]
     rows = [
         {"event_uid": uid, "features": {"x": float(actual)}, "actual": actual}
         for uid, actual in zip(uids, actuals)
@@ -99,9 +103,9 @@ def test_trainer_selects_blend_candidate_and_averages_predictions(tmp_path, monk
     monkeypatch.setattr(
         trainer_module,
         "collect_backend_oof",
-        lambda rows, names, window=5, embargo=None: {
-            "hist_gb": _pairs([0.99] * 30, actuals, uids),
-            "logreg": _pairs([0.01] * 30, actuals, uids),
+        lambda rows, names, window=5, embargo=None, **kwargs: {
+            "hist_gb": _pairs([0.99] * 200, actuals, uids),
+            "logreg": _pairs([0.01] * 200, actuals, uids),
         },
     )
     monkeypatch.setattr(

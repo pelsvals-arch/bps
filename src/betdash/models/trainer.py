@@ -1130,7 +1130,7 @@ class Trainer:
                 if record_state:
                     self._state["backend_simulation_summary"] = {}
                     self._state["backend_simulation_config"] = {}
-            scored = [
+            scored = sorted(
                 (
                     float(scores["log_loss"]),
                     float(scores.get("brier", math.inf)),
@@ -1140,7 +1140,7 @@ class Trainer:
                 for name, scores in comparison.items()
                 if math.isfinite(float(scores.get("log_loss", math.nan)))
                 and int(scores.get("n") or 0) >= MIN_BACKEND_SELECTION_SAMPLES
-            ]
+            )
             selection: dict[str, Any] = {
                 "selected": "logreg",
                 "reason": "insufficient_samples",
@@ -1705,6 +1705,7 @@ class Trainer:
             "holdout_start_at": None,
             "holdout_split_mode": "none",
             "holdout": {"n": 0, "brier": None, "log_loss": None, "ece": None},
+            "holdout_by_market": {},
             "holdout_calibrated": None,
         }
 
@@ -1854,6 +1855,13 @@ class Trainer:
                 if (_to_dt(row.get("event_start_at")) or _to_dt(row.get("observed_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= holdout_start_dt
             ]
         holdout_eval = evaluate_holdout(perf_holdout)
+        holdout_by_market: dict[str, dict[str, Any]] = {}
+        holdout_market_rows: dict[str, list[dict[str, Any]]] = {}
+        for row in perf_holdout:
+            market_name = str(row.get("market") or "match_winner")
+            holdout_market_rows.setdefault(market_name, []).append(row)
+        for market_name, market_rows in sorted(holdout_market_rows.items()):
+            holdout_by_market[market_name] = evaluate_holdout(market_rows)
         holdout_ci = bootstrap_delta_ci(
             perf_holdout, n=HOLDOUT_BOOTSTRAP_RESAMPLES, seed=HOLDOUT_BOOTSTRAP_SEED
         )
@@ -1987,6 +1995,7 @@ class Trainer:
                 "bootstrap": holdout_ci,
                 "segments": holdout_segments,
             },
+            "holdout_by_market": holdout_by_market,
             "holdout_calibrated": {
                 "n": holdout_calibrated_eval["n"],
                 "accuracy": holdout_calibrated_eval["accuracy"],

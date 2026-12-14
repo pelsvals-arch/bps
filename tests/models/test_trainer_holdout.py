@@ -27,6 +27,7 @@ def _row(
     model: float = 0.5,
     market: float = 0.5,
     coverage: int = 2,
+    market_name: str = "match_winner",
 ) -> dict:
     return {
         "event_uid": uid,
@@ -38,6 +39,7 @@ def _row(
         "market_coverage": coverage,
         "offered_odds": 2.0,
         "model_prob": model,
+        "market": market_name,
     }
 
 
@@ -81,6 +83,29 @@ def test_calibration_is_fitted_without_holdout_rows(tmp_path):
     assert metrics["calibration_market_groups"] == {"match_winner": 20}
     assert metrics["holdout"]["n"] == 20
     assert metrics["holdout_days"] == 60
+
+
+def test_holdout_quality_is_reported_per_market(tmp_path):
+    now = datetime.now(timezone.utc)
+    rows = [
+        _row(
+            f"r{i}",
+            now - timedelta(days=10) + timedelta(days=i),
+            i % 2,
+            market_name="match_winner" if i % 2 == 0 else "total_games",
+        )
+        for i in range(10)
+    ]
+    trainer = _trainer(tmp_path, calibration_min_samples=1)
+    oof_rows = [(0.5, int(row["actual"]), row) for row in rows]
+
+    metrics = trainer._build_metrics(rows, [], {"folds": []}, oof_rows=oof_rows)
+
+    by_market = metrics["holdout_by_market"]
+    assert set(by_market) == {"match_winner", "total_games"}
+    assert by_market["match_winner"]["n"] == 1
+    assert by_market["total_games"]["n"] == 1
+    assert by_market["match_winner"]["log_loss"] is not None
 
 
 def test_short_span_holdout_describes_its_actual_split(tmp_path):
