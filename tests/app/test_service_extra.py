@@ -194,3 +194,11 @@ def test_service_status_parses_show_properties(xdg, monkeypatch: pytest.MonkeyPa
         "MainPID": "42",
     }
     assert status["rc"] == {"active": 0, "enabled": 0, "show": 0}
+
+
+def test_maintenance_unit_allows_long_heavy_runs(xdg) -> None:
+    unit, _timer = service.render_maintenance_units()
+
+    assert "MemoryMax=12G" in unit
+    assert "MemorySwapMax=4G" in unit
+    assert "TimeoutStartSec=2h" in unit

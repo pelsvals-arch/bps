@@ -134,9 +134,11 @@ Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
 ExecStart="{py}" -m betdash.app --maintenance
 Nice=10
-MemoryHigh=4G
-MemoryMax=6G
-MemorySwapMax=2G
+MemoryHigh=8G
+MemoryMax=12G
+MemorySwapMax=4G
+TimeoutStartSec=2h
+TimeoutStopSec=120
 StandardOutput=append:{log_dir / "betdash-maintenance.log"}
 StandardError=append:{log_dir / "betdash-maintenance.err.log"}
 """
