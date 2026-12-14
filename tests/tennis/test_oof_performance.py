@@ -107,7 +107,11 @@ def test_tabpfn_oof_probabilities_work_with_calibration_and_blend(tmp_path, monk
 
     trainer = Trainer(
         Repository(str(tmp_path / "oof.db")),
-        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn=True),
+        Settings(
+            checkpoint_dir=str(tmp_path / "ckpt"),
+            model_backend="tabpfn",
+            enable_tabpfn=True,
+        ),
     )
     rows = [
         _oof_row("e1", 1, 1, 0.7),

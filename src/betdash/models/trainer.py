@@ -559,15 +559,24 @@ class Trainer:
         artifact_written = False
         if model is not None:
             changed_on_disk = False
+            checkpoint_unreadable = False
             if self.checkpoint_path.exists():
                 try:
                     payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
                     disk_rows = payload.get("processed_rows") if isinstance(payload, dict) else None
                     changed_on_disk = rows_digest(disk_rows or []) != digest_before
-                except Exception:  # noqa: BLE001 - unreadable checkpoint means unsafe to write
+                except Exception:  # noqa: BLE001
                     errors.append(traceback.format_exc())
-                    changed_on_disk = True
-            if not changed_on_disk:
+                    checkpoint_unreadable = True
+            if checkpoint_unreadable:
+                logger.warning("Unreadable checkpoint during maintenance; skipping artifact save")
+            else:
+                if changed_on_disk:
+                    # Worker may have advanced checkpoint while maintenance trained.
+                    # The artifact is still valid for the rows we trained on (digest-bound).
+                    logger.warning(
+                        "Checkpoint changed during maintenance; saving artifact for trained rows digest"
+                    )
                 artifact_written = self._save_model_artifact("maintenance") is not None
         report = {
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -991,19 +1000,9 @@ class Trainer:
         y = [int(r["actual"]) for r in rows]
         requested = str(getattr(self.settings, "model_backend", "auto") or "auto")
         fallback_to_backend = False
-        # Respect explicit non-TabPFN backend requests. Auto uses TabPFN only when
-        # enabled and CUDA is available (CPU TabPFN is too slow/hangs on this host).
-        tabpfn_requested = requested in ("auto", "tabpfn")
-        tabpfn_cuda_ok = False
-        if tabpfn_requested and self.settings.enable_tabpfn:
-            try:
-                import torch
-                tabpfn_cuda_ok = torch.cuda.is_available()
-            except Exception:
-                tabpfn_cuda_ok = False
-        use_tabpfn = self.settings.enable_tabpfn and (
-            requested == "tabpfn" or (requested == "auto" and tabpfn_cuda_ok)
-        )
+        # Explicit tabpfn request only. `auto` must run backend comparison/selection
+        # (Track B) so production gets a measured, reproducible sklearn backend.
+        use_tabpfn = self.settings.enable_tabpfn and requested == "tabpfn"
         if use_tabpfn:
             try:
                 from tabpfn import TabPFNClassifier
@@ -1190,7 +1189,7 @@ class Trainer:
             if preferred_backend:
                 candidates = [preferred_backend]
             else:
-                candidates = ["tabpfn"] if self.settings.enable_tabpfn else ["logreg"]
+                candidates = ["logreg"]
             if "logreg" not in candidates:
                 candidates.append("logreg")
         else:
@@ -1985,11 +1984,13 @@ class Trainer:
             "holdout_split_mode": holdout_split_mode,
             "holdout": {
                 "n": holdout_eval["n"],
+                "market_n": holdout_eval["market_n"],
                 "accuracy": holdout_eval["accuracy"],
                 "log_loss": holdout_eval["log_loss"],
                 "brier": holdout_eval["brier"],
                 "ece": holdout_eval["ece"],
                 "market_log_loss": holdout_eval["market_log_loss"],
+                "market_brier": holdout_eval["market_brier"],
                 "delta_log_loss": holdout_eval["delta_log_loss"],
                 "delta_brier": holdout_eval["delta_brier"],
                 "bootstrap": holdout_ci,

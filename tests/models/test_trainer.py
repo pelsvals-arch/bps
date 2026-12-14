@@ -246,6 +246,7 @@ def test_trainer_fit_model_returns_tabpfn_backend(
         _seed_repo(tmp_path),
         Settings(
             checkpoint_dir=str(tmp_path / "ckpt"),
+            model_backend="tabpfn",
             enable_tabpfn=True,
             tabpfn_model_path="/tmp/model.ckpt",
         ),
@@ -258,17 +259,12 @@ def test_trainer_fit_model_returns_tabpfn_backend(
     model = trainer._fit_model(rows)
 
     assert model is not None
-    if cuda_available:
-        assert model["type"] == "tabpfn"
-        assert model["model"] is not None
-        assert model["features"] == ["elo_p1", "elo_p2"]
-        assert FakeTabPFNClassifier.version is version.V3_5_FAST
-        assert FakeTabPFNClassifier.device == expected_device
-        assert FakeTabPFNClassifier.kwargs["model_path"] == "/tmp/model.ckpt"
-    else:
-        # Auto mode avoids TabPFN on CPU-only hosts (slow/hang risk); falls back.
-        assert model["type"] == "logreg"
-        assert model["features"] == ["elo_p1", "elo_p2"]
+    assert model["type"] == "tabpfn"
+    assert model["model"] is not None
+    assert model["features"] == ["elo_p1", "elo_p2"]
+    assert FakeTabPFNClassifier.version is version.V3_5_FAST
+    assert FakeTabPFNClassifier.device == expected_device
+    assert FakeTabPFNClassifier.kwargs["model_path"] == "/tmp/model.ckpt"
 
 
 def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monkeypatch, caplog):
@@ -288,6 +284,7 @@ def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monk
         _seed_repo(tmp_path),
         Settings(
             checkpoint_dir=str(tmp_path / "ckpt"),
+            model_backend="tabpfn",
             enable_tabpfn=True,
         ),
     )
@@ -541,7 +538,11 @@ def test_build_metrics_records_tabpfn_backend_metadata(tmp_path, monkeypatch):
 
     trainer = Trainer(
         _seed_repo(tmp_path),
-        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn=True),
+        Settings(
+            checkpoint_dir=str(tmp_path / "ckpt"),
+            model_backend="tabpfn",
+            enable_tabpfn=True,
+        ),
     )
     rows = [
         {"actual": 0, "features": {"elo_p1": 0.6, "elo_p2": 0.4}},
@@ -1237,7 +1238,11 @@ def test_fit_model_returns_constant_when_tabpfn_import_fails_for_single_class(
     monkeypatch.setitem(sys.modules, "tabpfn", None)
     trainer = Trainer(
         _seed_repo(tmp_path),
-        Settings(checkpoint_dir=str(tmp_path / "ckpt"), enable_tabpfn=True),
+        Settings(
+            checkpoint_dir=str(tmp_path / "ckpt"),
+            model_backend="tabpfn",
+            enable_tabpfn=True,
+        ),
     )
     rows = [
         {"actual": 1, "features": {"f": 1.0}},

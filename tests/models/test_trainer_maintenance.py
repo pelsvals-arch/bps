@@ -36,7 +36,7 @@ def test_run_maintenance_writes_artifact_and_report_without_db_writes(tmp_path, 
     assert saved["metrics"] == {"accuracy": 0.5}
 
 
-def test_run_maintenance_skips_artifact_when_checkpoint_changed(tmp_path, monkeypatch):
+def test_run_maintenance_saves_artifact_even_when_checkpoint_changed(tmp_path, monkeypatch):
     t = _trainer(tmp_path)
     t._state["processed_rows"] = [{"event_uid": "e", "observed_at": "2026-01-01", "actual": 1}]
     t._state["model_backend"] = "logreg"
@@ -46,6 +46,7 @@ def test_run_maintenance_skips_artifact_when_checkpoint_changed(tmp_path, monkey
     monkeypatch.setattr(t, "_build_metrics", lambda *a, **k: {})
 
     def _fit_and_change(rows, **kwargs):
+        # Simulate worker advancing checkpoint while maintenance is running.
         t._state["processed_rows"].append(
             {"event_uid": "e2", "observed_at": "2026-01-02", "actual": 0}
         )
@@ -54,9 +55,9 @@ def test_run_maintenance_skips_artifact_when_checkpoint_changed(tmp_path, monkey
 
     monkeypatch.setattr(t, "_fit_model", _fit_and_change)
     report = t.run_maintenance()
-    assert report["artifact_written"] is False
-    assert report["backend_type"] is None
-    assert not artifact_path(tmp_path / "ckpt").exists()
+    # Artifact is for the rows maintenance actually trained on (digest-bound).
+    assert report["artifact_written"] is True
+    assert artifact_path(tmp_path / "ckpt").exists()
 
 
 def test_run_maintenance_writes_report_when_artifact_save_fails(tmp_path, monkeypatch):
