@@ -268,3 +268,26 @@ tail -f data/logs/betdash-worker.log data/logs/betdash-worker.err.log
 - `betdash-maintenance.service` падает: 2026-12-11 ABRT (4.3G peak), 2026-12-13 killed 15/TERM после 39 мин (4.3G peak). Исправлено в `65b6569`: лимиты `MemoryHigh=8G`, `MemoryMax=12G`, `MemorySwapMax=4G`, `TimeoutStartSec=2h`, `TimeoutStopSec=120` (машина: 30G RAM, ~12G available). Юнит переустановлен и `daemon-reload` выполнен.
 - Ветка запушена: `git push origin feat/worker-24-7-split` → `1ac7d4f..65b6569` (42 локальных коммита ушли на origin, без force).
 - `ruff check src tests` — clean; полный `pytest -q` — exit 0, coverage 98.36% (гейт 60% пройден).
+
+## 12. Дополнение 2026-12-14: усиление модели (track B, в работе)
+
+Дизайн/план: `docs/superpowers/specs/2026-12-14-stronger-model-design.md`, `docs/superpowers/plans/2026-12-14-stronger-model.md`.
+
+**committed, не pushed (локально, ветка впереди origin на 6 коммитов после этого handoff-коммита):**
+
+- `f05d233` `collect_backend_oof` принимает `min_train_rows` и пробрасывает в `walk_forward_windows` (OOF бэкендов уважает warm-up).
+- `602071f` выбор бэкенда по OOF с warm-up: `MIN_BACKEND_SELECTION_SAMPLES = 200`, `BACKEND_SELECTION_MARGIN = 0.02`, окно/embargo как у основной OOF; причины `insufficient_samples|best_oof|no_logreg_baseline|kept_logreg_margin`; в state/metrics пишется `backend_selection`.
+- `ed7b1c1` выбор метода калибровки по рынку только в heavy-режиме (`compare_calibration_methods` на OOF-парах без holdout); по умолчанию isotonic, переключение только при `clear` победителе; в metrics `calibration_methods`, `calibration_selection`.
+- `412914e` holdout-качество по рынкам: `holdout_by_market` (те же поля, что у `holdout`) + фиксы сортировки scored-кандидатов и blend-теста под новый порог выборки.
+- `1dffdbd` тест `test_maintenance_units_render` приведён к поднятым лимитам maintenance (8G/12G/4G/2h).
+
+**tested:**
+
+- `.venv/bin/ruff check src tests` — clean.
+- `PYTHONPATH=src .venv/bin/python -m pytest -q` — pass, 98.43% coverage (gate 60%).
+
+**runtime/blocked:**
+
+- Worker восстановлен (stale lock PID 740 удалён, `betdash-worker.service` active, PID 48440 на момент проверки). Checkpoint `baseline-v3`, `processed_rows=200`, `backlog=True`, `last_snapshot_id=13507140`.
+- Свежий maintenance-прогон с новыми полями **не выполнен**: для честного OOF нужен warm-up 500 и выборка ≥2000 строк; при 200 строках отчёт будет `insufficient_samples`/пустой OOF. Запускать после накопления строк: `BETDASH_MODEL_BACKEND=auto PYTHONPATH=src .venv/bin/python -m betdash.app --maintenance`, затем проверить `data/checkpoints/trainer_maintenance_report.json` на `backend_selection`, `calibration_methods`, `calibration_selection`, `holdout_by_market`.
+- Track C остаток (по порядку A>B>C): латентность сбора 247–293s vs `POLL_SECONDS=90` (coalesce/max-instances), CI data-quality gates, compaction snapshots (dry-run давал 15,102/1,503,869 — не стоит).
