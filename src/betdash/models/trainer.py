@@ -195,7 +195,7 @@ LINE_MARKETS = TENNIS_MARKETS - {"match_winner"}
 DEFAULT_TEST_WINDOW = 25
 # A fold with a handful of training rows measures the fitter, not the model.
 # OOF starts only after this many embargo-filtered training rows.
-MIN_OOF_TRAIN_ROWS = 500
+MIN_OOF_TRAIN_ROWS = int(os.getenv("BETDASH_MIN_OOF_TRAIN_ROWS", "500"))
 BACKEND_COMPARISON_RUN_INTERVAL = 10
 # Keep the checkpoint bounded: only the most recent resolved events need
 # their full feature dicts for warm-start metrics. All processed event uids
