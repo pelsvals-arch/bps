@@ -262,5 +262,8 @@ tail -f data/logs/betdash-worker.log data/logs/betdash-worker.err.log
 
 - `settled = 420`, `skipped = 12322`; причины: `no_result = 10984`, `unsupported_market = 1332` (весь `set_handicap`), `unreliable_score = 4`, `unknown_winner = 2`.
 - По рынкам: `match_winner` 8186 прогнозов / 312 settled / CLV n=132 avg **−0.0189**; `total_games` 3080 / 108 / CLV n=108 avg **−0.0065**; `game_handicap` 144 / 0; `set_handicap` 1332 / 0.
-- Главный блокер качества данных — **`no_result` (89% пропусков)**: у прогнозного события нет связанного результата, а не ошибка разбора линии. Следующий шаг — диагностика `prediction_result_links` / `results` по этим событиям (покрытие результатов и матчинг имён/дат), а не новые фичи модели.
+- Главный блокер качества данных был **`no_result` (89% пропусков)**: у прогнозного события нет связанного результата. Причина — результаты матчей никто не загружал: последняя запись в `results` была `2026-12-02`, хотя прогнозы идут по декабрь. Исправлено коммитом `2ead317`: worker каждый час перед линковкой тянет результаты за 2 дня (`ingest_recent_results`), плюс появилась команда `python -m betdash.app refresh-results --days N [--tour atp]`.
+- Ручной бэкфилл `refresh-results --days 12` (2026-12-14): `fetched 3208, stored 3207`; линковка `linked 344, skipped 1582`; сеттлмент вырос **420 → 2434**.
+- После бэкфилла coverage: `match_winner` 8234 прогноза / 1536 settled / CLV n=960 avg **−0.0145**; `total_games` 3098 / 880 / CLV n=618 avg **−0.0065**; `game_handicap` 144 / 20; `set_handicap` 1338 / 0. Остаток `no_result` (9018) — в основном выставочные/ITF-матчи и события без результата у источника, а не ошибка линковки.
+- `betdash-maintenance.service` падает: 2026-12-11 ABRT (4.3G peak), 2026-12-13 killed 15/TERM после 39 мин (4.3G peak) — это track C (память/стабильность), не track A.
 - `ruff check src tests` — clean; полный `pytest -q` — exit 0, coverage 98.36% (гейт 60% пройден).
