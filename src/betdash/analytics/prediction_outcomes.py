@@ -44,23 +44,33 @@ def _participant_side(
     cache: dict[str, str] | None = None,
 ) -> str | None:
     """Return the canonical p1/p2 side matching result participant_a."""
-    if not participants or not result["participant_a"]:
+    if len(participants) != 2 or not result["participant_a"]:
         return None
-    canonical_pids = tuple(sorted(_norm_pid(p) for p in participants))
     raw_a = _norm_pid(str(result["participant_a"]))
     raw_b = _norm_pid(str(result["participant_b"] or ""))
-    if sorted((raw_a, raw_b)) != list(canonical_pids):
-        # Results often arrive under Latin names while canonical events keep
-        # the bookmaker (Cyrillic) spelling, so compare through the resolver.
-        if resolver is None:
-            return None
-        name_cache = cache if cache is not None else {}
-        canonical_pids = tuple(sorted(_resolved_pid(p, resolver, name_cache) for p in participants))
-        raw_a = _resolved_pid(raw_a, resolver, name_cache)
-        raw_b = _resolved_pid(raw_b, resolver, name_cache)
-        if sorted((raw_a, raw_b)) != list(canonical_pids):
-            return None
-    return "p1" if raw_a == canonical_pids[0] else "p2"
+    name_cache = cache if cache is not None else {}
+    # Preserve original participant order: participants[0] is canonical p1.
+    canonical_raw = [_norm_pid(p) for p in participants]
+    if sorted((raw_a, raw_b)) == sorted(canonical_raw):
+        if raw_a == canonical_raw[0] and raw_a != canonical_raw[1]:
+            return "p1"
+        if raw_a == canonical_raw[1] and raw_a != canonical_raw[0]:
+            return "p2"
+        return None
+    # Results often arrive under Latin names while canonical events keep
+    # the bookmaker (Cyrillic) spelling, so compare through the resolver.
+    if resolver is None:
+        return None
+    canonical_resolved = [_resolved_pid(p, resolver, name_cache) for p in canonical_raw]
+    raw_a_r = _resolved_pid(raw_a, resolver, name_cache)
+    raw_b_r = _resolved_pid(raw_b, resolver, name_cache)
+    if sorted((raw_a_r, raw_b_r)) != sorted(canonical_resolved):
+        return None
+    if raw_a_r == canonical_resolved[0] and raw_a_r != canonical_resolved[1]:
+        return "p1"
+    if raw_a_r == canonical_resolved[1] and raw_a_r != canonical_resolved[0]:
+        return "p2"
+    return None
 
 
 def _outcome(

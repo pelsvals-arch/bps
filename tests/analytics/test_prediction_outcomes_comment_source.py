@@ -47,4 +47,5 @@ def test_prediction_outcomes_uses_comment_and_source(tmp_path):
         row = conn.execute(
             "SELECT actual FROM prediction_outcomes WHERE prediction_id='p1'"
         ).fetchone()
-    assert row["actual"] == 1
+    # participant_a is Novak (canonical p1); walkover => left/p1 won, so p2 lost.
+    assert row["actual"] == 0

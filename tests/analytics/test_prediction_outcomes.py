@@ -44,6 +44,35 @@ def _seed(
     return repo
 
 
+def test_outcome_preserves_canonical_participant_order_with_resolver(monkeypatch):
+    # Canonical order defines p1/p2. Results may arrive in swapped name order and
+    # in a different spelling; resolver maps both to same identity.
+    class FakeResolver:
+        def resolve(self, name):
+            mapping = {
+                "gaal c": "corey gaal",
+                "vuglar l": "luka vuglar",
+                "вуглар л": "luka vuglar",
+                "гаал к": "corey gaal",
+            }
+            canon = mapping.get(name)
+            if canon is None:
+                return None
+            return SimpleNamespace(canonical_name=canon)
+
+    monkeypatch.setattr(prediction_outcomes_module, "_resolver_for", lambda _repo: FakeResolver())
+    row = {
+        "participant_a": "Gaal C.",
+        "participant_b": "Vuglar L.",
+        "score": "7-5 6-2",
+        "comment": "",
+        "source": "te",
+    }
+    # p1 is Vuglar (lost), p2 is Gaal (won)
+    outcome = prediction_outcomes_module._outcome(["name:вуглар л", "name:гаал к"], row, FakeResolver(), {})
+    assert outcome == "p2"
+
+
 def test_outcome_passes_result_comment_to_score_parser(monkeypatch):
     captured = {}
 
