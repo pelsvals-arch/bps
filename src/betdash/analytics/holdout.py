@@ -100,6 +100,57 @@ def _valid_row(row: Row) -> tuple[float, float | None, int] | None:
     return prob, market, actual
 
 
+def _row_market_logloss(p: float, actual: int) -> float:
+    p = min(max(float(p), 1e-6), 1.0 - 1e-6)
+    return -(actual * math.log(p) + (1 - actual) * math.log(1 - p))
+
+
+def market_sanity(rows: Sequence[Row]) -> dict[str, Any]:
+    """Diagnose suspicious market baseline (perspective/inversion/outliers)."""
+    vals: list[tuple[float, int]] = []
+    for row in rows:
+        valid = _valid_row(row)
+        if valid is None:
+            continue
+        _prob, market, actual = valid
+        if market is None:
+            continue
+        vals.append((market, actual))
+    if not vals:
+        return {"n": 0, "suspicious": False}
+    losses = [_row_market_logloss(m, a) for m, a in vals]
+    inv_losses = [_row_market_logloss(1.0 - m, a) for m, a in vals]
+    losses_sorted = sorted(losses)
+    n = len(losses)
+    def pct(p: float) -> float:
+        idx = min(n - 1, max(0, int(round((p * (n - 1))))))
+        return losses_sorted[idx]
+    mean_ll = sum(losses) / n
+    inv_mean_ll = sum(inv_losses) / n
+    brier = sum((m - a) ** 2 for m, a in vals) / n
+    inv_brier = sum(((1.0 - m) - a) ** 2 for m, a in vals) / n
+    # perspective/inversion suspicion: inverted baseline materially better
+    inversion_better = (inv_mean_ll + 0.05) < mean_ll
+    outlier_p90 = pct(0.9)
+    outlier_max = losses_sorted[-1]
+    return {
+        "n": n,
+        "market_log_loss": mean_ll,
+        "inverted_market_log_loss": inv_mean_ll,
+        "market_brier": brier,
+        "inverted_market_brier": inv_brier,
+        "delta_log_loss_inverted_minus_market": inv_mean_ll - mean_ll,
+        "inversion_suspected": inversion_better,
+        "per_row_log_loss": {
+            "median": pct(0.5),
+            "p90": outlier_p90,
+            "max": outlier_max,
+            "mean": mean_ll,
+        },
+        "suspicious": bool(inversion_better or outlier_max > 2.5 or mean_ll > 1.2),
+    }
+
+
 def evaluate_holdout(rows: Sequence[Row]) -> dict[str, Any]:
     """Log-loss, Brier, accuracy, ECE and the delta against the market."""
     model_pairs: list[Pair] = []
@@ -142,6 +193,7 @@ def evaluate_holdout(rows: Sequence[Row]) -> dict[str, Any]:
         "market_auc": roc_auc(market_pairs),
         "brier_decomposition": brier_decomposition(model_pairs),
         "calibration": calibration_slope_intercept(model_pairs),
+        "market_sanity": market_sanity(rows),
     }
 
 

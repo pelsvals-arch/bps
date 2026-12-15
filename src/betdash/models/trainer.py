@@ -2092,6 +2092,8 @@ class Trainer:
                     ((holdout_ci or {}).get("excludes_zero") or {}).get("brier")
                 ),
                 "bootstrap_delta_log_loss": ((holdout_ci or {}).get("delta_log_loss") or {}),
+                "market_sanity_suspicious": bool((holdout_eval.get("market_sanity") or {}).get("suspicious")),
+                "market_inversion_suspected": bool((holdout_eval.get("market_sanity") or {}).get("inversion_suspected")),
                 "diagnostic_thresholds": MIN_OOF_TRAIN_ROWS < 500 or MIN_BACKEND_SELECTION_SAMPLES < 200,
                 "min_oof_train_rows": MIN_OOF_TRAIN_ROWS,
                 "min_backend_selection_samples": MIN_BACKEND_SELECTION_SAMPLES,

@@ -313,6 +313,7 @@ def edge_status_cmd() -> None:
                 ((bootstrap.get("excludes_zero") or {}).get("log_loss"))
             ),
             "bootstrap_delta_log_loss": bootstrap.get("delta_log_loss"),
+            "market_sanity": holdout.get("market_sanity"),
         },
         "edge_verdict": verdict,
         "processed_rows": {
@@ -325,15 +326,19 @@ def edge_status_cmd() -> None:
         "eligible_snapshot_candidates": eligible_snapshot_candidates,
         "settled_clv": settled_clv,
         "gate": (
-            "GO_CANDIDATE (needs CLV CI>0 + same-book/consensus split + flat ROI>=0 before money)"
-            if (
-                verdict.get("market_baseline_available")
-                and verdict.get("model_beats_market_log_loss")
-                and verdict.get("bootstrap_excludes_zero_log_loss")
-                and isinstance(settled_clv, dict)
-                and any((v or {}).get("avg_clv") is not None and float((v or {}).get("avg_clv")) > 0 for v in settled_clv.values() if isinstance(v, dict))
+            "NO_GO (market baseline sanity suspect: inverted/perspective or outliers)"
+            if verdict.get("market_sanity_suspicious")
+            else (
+                "GO_CANDIDATE (needs CLV CI>0 + same-book/consensus split + flat ROI>=0 before money)"
+                if (
+                    verdict.get("market_baseline_available")
+                    and verdict.get("model_beats_market_log_loss")
+                    and verdict.get("bootstrap_excludes_zero_log_loss")
+                    and isinstance(settled_clv, dict)
+                    and any((v or {}).get("avg_clv") is not None and float((v or {}).get("avg_clv")) > 0 for v in settled_clv.values() if isinstance(v, dict))
+                )
+                else "NO_GO (need market_baseline_available and delta_log_loss>0 on same holdout; bootstrap CI excludes zero; CLV CI > 0)"
             )
-            else "NO_GO (need market_baseline_available and delta_log_loss>0 on same holdout; bootstrap CI excludes zero; CLV CI > 0)"
         ),
     }
     typer.echo(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
