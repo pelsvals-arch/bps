@@ -310,7 +310,15 @@ def edge_status_cmd() -> None:
         },
         "odds_snapshots": snapshot_range,
         "eligible_snapshot_candidates": eligible_snapshot_candidates,
-        "gate": "NO_GO (need market_baseline_available and delta_log_loss>0 on same holdout; CLV CI > 0)",
+        "gate": (
+            "GO_CANDIDATE (diagnostic only; needs default-threshold run + bootstrap CI>0 + CLV/same-book checks)"
+            if (
+                verdict.get("market_baseline_available")
+                and verdict.get("model_beats_market_log_loss")
+                and verdict.get("bootstrap_excludes_zero_log_loss")
+            )
+            else "NO_GO (need market_baseline_available and delta_log_loss>0 on same holdout; bootstrap CI excludes zero; CLV CI > 0)"
+        ),
     }
     typer.echo(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
 
