@@ -284,6 +284,7 @@ def edge_status_cmd() -> None:
             }
     except Exception:
         model_artifact = {"error": "unreadable"}
+    bootstrap = holdout.get("bootstrap") or {}
     payload = {
         "artifact_written": report.get("artifact_written"),
         "report_backend_type": report.get("backend_type"),
@@ -295,6 +296,10 @@ def edge_status_cmd() -> None:
             "log_loss": holdout.get("log_loss"),
             "market_log_loss": holdout.get("market_log_loss"),
             "delta_log_loss": holdout.get("delta_log_loss"),
+            "bootstrap_excludes_zero_log_loss": bool(
+                ((bootstrap.get("excludes_zero") or {}).get("log_loss"))
+            ),
+            "bootstrap_delta_log_loss": bootstrap.get("delta_log_loss"),
         },
         "edge_verdict": verdict,
         "processed_rows": {
