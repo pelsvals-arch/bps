@@ -1095,9 +1095,14 @@ class Trainer:
             ]
             # Backend selection never sees the time holdout: it is reserved
             # for the A/B report in scripts/ab_backends.py.
-            selection_rows, _holdout_rows = time_holdout(
-                rows, days=int(getattr(self.settings, "holdout_days", 60) or 0)
-            )
+            _holdout_days = int(getattr(self.settings, "holdout_days", 60) or 0)
+            selection_rows, _holdout_rows = time_holdout(rows, days=_holdout_days)
+            if len(rows) >= 5 and (
+                not _holdout_rows or not selection_rows or len(_holdout_rows) < 20 or len(selection_rows) < 20
+            ):
+                _cut = max(1, int(len(rows) * 0.8))
+                _cut = min(_cut, len(rows) - 1)
+                selection_rows, _holdout_rows = rows[:_cut], rows[_cut:]
             oof_by_backend = (
                 collect_backend_oof(
                     selection_rows,
@@ -1774,7 +1779,13 @@ class Trainer:
         holdout_start_at: str | None = None
         fit_rows, _time_holdout_rows = time_holdout(rows, days=holdout_days)
         holdout_start_dt = None
-        if not _time_holdout_rows and len(rows) >= 5:
+        _holdout_degenerate = len(rows) >= 5 and (
+            not _time_holdout_rows
+            or not fit_rows
+            or len(_time_holdout_rows) < 20
+            or len(fit_rows) < 20
+        )
+        if _holdout_degenerate:
             cut = max(1, int(len(rows) * 0.8))
             cut = min(cut, len(rows) - 1)
             fit_rows, _time_holdout_rows = rows[:cut], rows[cut:]
@@ -1891,7 +1902,14 @@ class Trainer:
         blend_alpha = fit_blend_alpha(blend_pairs)
         blend_weight, blend_losses = fit_blend_weight_from_repository(self.repo)
         self._state["blend_weight"] = blend_weight
-        _, perf_holdout = time_holdout(perf_rows, days=holdout_days)
+        _perf_fit, perf_holdout = time_holdout(perf_rows, days=holdout_days)
+        _perf_degenerate = len(perf_rows) >= 5 and (
+            not perf_holdout or not _perf_fit or len(perf_holdout) < 20 or len(_perf_fit) < 20
+        )
+        if _perf_degenerate:
+            cut = max(1, int(len(perf_rows) * 0.8))
+            cut = min(cut, len(perf_rows) - 1)
+            perf_holdout = perf_rows[cut:]
         if not perf_holdout and holdout_start_dt is not None:
             perf_holdout = [
                 row
@@ -1916,7 +1934,14 @@ class Trainer:
         )
         holdout_segments = segment_report(perf_holdout)
         oof_sources = [row if isinstance(row, dict) else {} for _, _, row in oof_rows]
-        _, holdout_sources = time_holdout(oof_sources, days=holdout_days)
+        _oof_fit, holdout_sources = time_holdout(oof_sources, days=holdout_days)
+        _oof_degenerate = len(oof_sources) >= 5 and (
+            not holdout_sources or not _oof_fit or len(holdout_sources) < 20 or len(_oof_fit) < 20
+        )
+        if _oof_degenerate:
+            _cut = max(1, int(len(oof_sources) * 0.8))
+            _cut = min(_cut, len(oof_sources) - 1)
+            holdout_sources = oof_sources[_cut:]
         if not holdout_sources and holdout_start_dt is not None:
             holdout_sources = [
                 row
