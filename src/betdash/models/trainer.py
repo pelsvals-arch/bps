@@ -541,6 +541,23 @@ class Trainer:
         """Heavy refit for the maintenance contour: no DB or checkpoint writes."""
         started = time.perf_counter()
         maintenance_rows = list(self._state.get("processed_rows") or [])
+        # Refresh labels from settled DB links (settlement bugs may have been fixed).
+        linked_actuals = getattr(self.repo, "linked_result_actuals", None)
+        if callable(linked_actuals):
+            try:
+                linked = linked_actuals()
+                changed = 0
+                for row in maintenance_rows:
+                    lr = linked.get(str(row.get("event_uid") or ""))
+                    if isinstance(lr, dict) and lr.get("actual") in (0, 1):
+                        want = int(lr["actual"])
+                        if row.get("actual") != want:
+                            row["actual"] = want
+                            changed += 1
+                if changed:
+                    logger.warning("maintenance reconciled %s stale row actuals from DB", changed)
+            except Exception:
+                logger.debug("maintenance actual reconciliation skipped", exc_info=True)
         digest_before = rows_digest(maintenance_rows)
         errors: list[str] = []
         oof: Sequence[Any] = []
@@ -1801,6 +1818,19 @@ class Trainer:
         brier = logloss = roi = hit_rate = clv_avg = max_dd = None
         calib_bins: list[dict[str, Any]] = []
         model_type: str | None = None
+        # Reconcile labels from settled linked results (settlement logic may have been corrected).
+        linked_actuals = getattr(self.repo, "linked_result_actuals", None)
+        if callable(linked_actuals):
+            try:
+                linked = linked_actuals()
+                for row in rows:
+                    lr = linked.get(str(row.get("event_uid") or ""))
+                    if isinstance(lr, dict) and lr.get("actual") in (0, 1):
+                        want = int(lr["actual"])
+                        if row.get("actual") != want:
+                            row["actual"] = want
+            except Exception:
+                logger.debug("linked actual reconciliation skipped", exc_info=True)
         bad_actual = self._count_bad_actual()
         rows_with_market = sum(1 for r in valid if r.get("market_p1") is not None)
         if rows:
