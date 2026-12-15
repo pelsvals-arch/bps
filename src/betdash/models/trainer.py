@@ -2092,6 +2092,9 @@ class Trainer:
                     ((holdout_ci or {}).get("excludes_zero") or {}).get("brier")
                 ),
                 "bootstrap_delta_log_loss": ((holdout_ci or {}).get("delta_log_loss") or {}),
+                "diagnostic_thresholds": MIN_OOF_TRAIN_ROWS < 500 or MIN_BACKEND_SELECTION_SAMPLES < 200,
+                "min_oof_train_rows": MIN_OOF_TRAIN_ROWS,
+                "min_backend_selection_samples": MIN_BACKEND_SELECTION_SAMPLES,
                 "rule": "model_log_loss < market_log_loss on same holdout (delta_log_loss > 0 means model better); require bootstrap CI excludes zero and sufficient market_n before claiming edge",
             },
             "holdout_by_market": holdout_by_market,
