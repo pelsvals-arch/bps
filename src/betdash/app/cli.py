@@ -268,8 +268,21 @@ def edge_status_cmd() -> None:
                 "linked_snapshot_uids": len([u for u in linked if u in snap_uids]),
                 "eligible_unprocessed": len(eligible),
             }
+            clv_rows = conn.execute(
+                """
+                SELECT market, COUNT(*) as n, AVG(clv) as avg_clv
+                FROM prediction_outcomes
+                WHERE clv IS NOT NULL
+                GROUP BY market ORDER BY market
+                """
+            ).fetchall()
+            settled_clv = {
+                str(r[0]): {"n": int(r[1]), "avg_clv": (float(r[2]) if r[2] is not None else None)}
+                for r in clv_rows
+            }
     except Exception as exc:
         snapshot_range = {"error": str(exc)}
+        settled_clv = {"error": str(exc)}
     model_artifact = None
     try:
         artifact_path = Path(settings.checkpoint_dir) / "trainer_model.json"
@@ -310,12 +323,15 @@ def edge_status_cmd() -> None:
         },
         "odds_snapshots": snapshot_range,
         "eligible_snapshot_candidates": eligible_snapshot_candidates,
+        "settled_clv": settled_clv,
         "gate": (
-            "GO_CANDIDATE (diagnostic only; needs default-threshold run + bootstrap CI>0 + CLV/same-book checks)"
+            "GO_CANDIDATE (needs CLV CI>0 + same-book/consensus split + flat ROI>=0 before money)"
             if (
                 verdict.get("market_baseline_available")
                 and verdict.get("model_beats_market_log_loss")
                 and verdict.get("bootstrap_excludes_zero_log_loss")
+                and isinstance(settled_clv, dict)
+                and any((v or {}).get("avg_clv") is not None and float((v or {}).get("avg_clv")) > 0 for v in settled_clv.values() if isinstance(v, dict))
             )
             else "NO_GO (need market_baseline_available and delta_log_loss>0 on same holdout; bootstrap CI excludes zero; CLV CI > 0)"
         ),

@@ -171,8 +171,9 @@ def bootstrap_delta_ci(rows: Sequence[Row], n: int = 1000, seed: int = 7) -> dic
 
     A positive delta means the model beats the market. ``favors_model`` is
     true only when the 95% interval lies strictly above zero.
+    Resamples by event_uid when available to avoid overconfident CIs.
     """
-    triples: list[tuple[float, float, int]] = []
+    triples: list[tuple[float, float, int, str]] = []
     for row in rows:
         valid = _valid_row(row)
         if valid is None:
@@ -180,7 +181,8 @@ def bootstrap_delta_ci(rows: Sequence[Row], n: int = 1000, seed: int = 7) -> dic
         prob, market, actual = valid
         if market is None:
             continue
-        triples.append((prob, market, actual))
+        event_uid = str(row.get("event_uid") or "")
+        triples.append((prob, market, actual, event_uid))
     resamples = max(1, int(n))
     empty = {
         "samples": len(triples),
@@ -196,18 +198,28 @@ def bootstrap_delta_ci(rows: Sequence[Row], n: int = 1000, seed: int = 7) -> dic
     rng = random.Random(int(seed))
     log_loss_deltas: list[float] = []
     brier_deltas: list[float] = []
-    count = len(triples)
+    clusters: dict[str, list[tuple[float, float, int]]] = {}
+    for prob, market, actual, event_uid in triples:
+        key = event_uid or f"__row__{len(clusters)}"
+        clusters.setdefault(key, []).append((prob, market, actual))
+    cluster_items = list(clusters.values())
+    cluster_count = len(cluster_items)
     for _ in range(resamples):
         model_ll = market_ll = model_brier = market_brier = 0.0
-        for _ in range(count):
-            prob, market, actual = triples[rng.randrange(count)]
-            m_ll, k_ll, m_brier, k_brier = _losses(prob, market, actual)
-            model_ll += m_ll
-            market_ll += k_ll
-            model_brier += m_brier
-            market_brier += k_brier
-        log_loss_deltas.append((market_ll - model_ll) / count)
-        brier_deltas.append((market_brier - model_brier) / count)
+        sample_count = 0
+        for _ in range(cluster_count):
+            cluster = cluster_items[rng.randrange(cluster_count)]
+            for prob, market, actual in cluster:
+                m_ll, k_ll, m_brier, k_brier = _losses(prob, market, actual)
+                model_ll += m_ll
+                market_ll += k_ll
+                model_brier += m_brier
+                market_brier += k_brier
+                sample_count += 1
+        if sample_count == 0:
+            continue
+        log_loss_deltas.append((market_ll - model_ll) / sample_count)
+        brier_deltas.append((market_brier - model_brier) / sample_count)
 
     def _summary(values: Sequence[float]) -> dict[str, float]:
         return {
