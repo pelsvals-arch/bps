@@ -8,7 +8,7 @@ This independent candidate lives under `research/betdash-next/`. The repository-
 - Prequential overall Elo and shrinkage-based surface Elo.
 - All matches on a UTC calendar day receive the same pre-day rating state; outcomes update only after the whole date batch.
 - Expanding chronological out-of-fold windows with a final chronological holdout.
-- L2-regularised logistic regression; feature vectorisation and scaling fit inside each training fold.
+- L2-regularised logistic regression; feature vectorisation and scaling fit inside each training fold. A Platt calibrator is fitted on a later chronological slice of the training period only; raw and calibrated probabilities are both retained.
 - Log loss, Brier, AUC, accuracy, calibration intercept/slope, reliability bins/ECE, matched-market scores and paired UTC-date-cluster bootstrap intervals.
 - Read-only exporter from an immutable BetDash SQLite snapshot to a date-precision canonical CSV.
 
@@ -37,7 +37,7 @@ The exporter opens SQLite in read-only/query-only mode. It never writes to the s
 
 ## Evidence status
 
-- Unit/contract/temporal tests are synthetic correctness checks only.
+- Unit/contract/temporal tests are synthetic correctness checks only. Isolated GitHub Actions passed on the current candidate before the documentation-only checkpoint.
 - Synthetic data does not establish tennis forecasting skill.
 - Real-data benchmark, matched-coverage market comparison and local replay remain pending an owner-provided database snapshot.
 - Candidate and baseline must be evaluated on the exact same eligible matches, timestamps and information set before any integration decision.

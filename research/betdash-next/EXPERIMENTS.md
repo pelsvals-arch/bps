@@ -22,3 +22,15 @@
 - Coverage includes same-day leakage, multiple same-day Elo updates, chronological OOF/final holdout separation, probability metrics, date-only market prohibition, and read-only SQLite export/name mapping/non-played result exclusion.
 - This is software correctness evidence only. No real historical dataset has been evaluated and no predictive-performance improvement is claimed.
 - The research branch was then fast-forward-integrated with the latest `main` via a merge commit; `main` itself was not modified. Re-run CI on the merge head before relying on the synchronized branch.
+
+
+## EXP-002 — Train-only chronological Platt calibration
+
+**Status:** implementation and synthetic regression test pass in isolated GitHub Actions; real-data calibration impact is unknown.
+
+- The base logistic model is fitted on the earlier 80% of unique training dates.
+- A Platt logistic calibrator is fitted only on raw probabilities from the later 20% training-date tail, when at least 30 calibration rows and both classes are present.
+- If the chronological calibration tail is too small or single-class, the model uses its raw probability and records `identity_fallback`.
+- Test/holdout labels are never used to fit the calibrator.
+- Raw and calibrated probabilities, plus the calibration method, are preserved in prediction output.
+- This design trades some base-model training volume for an honest calibration sample. It must be evaluated against the uncalibrated model on real rolling folds; it is not assumed to improve Brier/log loss.
