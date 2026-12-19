@@ -113,7 +113,7 @@ The blend's CI excludes zero but in the wrong direction (it is worse), so it
 is not adopted. No holdout row had two-book market coverage, so the market
 delta is still not computable. Re-run `scripts/ab_backends.py --days <N>` on a
 host where TabPFN can load and update this section with the resulting CI
-before flipping `ENABLE_TABPFN_V2`.
+before flipping `ENABLE_TABPFN`.
 
 ## Backend blend
 

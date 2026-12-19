@@ -378,9 +378,15 @@ def doctor_cmd() -> None:
         checks["db"] = status
         checks["autostart"] = autostart_status()
         checks["service"] = service_status()
+        if not checks["service"].get("ok"):
+            checks["ok"] = False
         warnings: list[str] = []
         if int(status.get("degraded_adapters") or 0) > 0:
             warnings.append(f"degraded_adapters={status['degraded_adapters']}")
+        stale_adapters = int(status.get("stale_adapters") or 0)
+        if stale_adapters:
+            names = ", ".join(str(name) for name in (status.get("stale_adapter_names") or []))
+            warnings.append(f"stale_adapters={stale_adapters}" + (f" ({names})" if names else ""))
         parse_errors = int(status.get("parse_errors") or 0)
         if parse_errors > 0:
             warnings.append(f"parse_errors={parse_errors}")
@@ -464,7 +470,7 @@ def autostart_status_cmd() -> None:
 def install_service_cmd(
     enable_now: bool = typer.Option(True, "--enable-now/--no-enable-now"),
 ) -> None:
-    """Install user systemd service for 24/7 dashboard+collector+trainer."""
+    """Install the user systemd service for the dashboard only (use `install-worker` for collector+trainer+maintenance)."""
     result = install_service(enable_now=enable_now)
     typer.echo(json.dumps(result, default=str))
     if isinstance(result, dict) and not result.get("ok", True):
@@ -1011,7 +1017,7 @@ def mcp_cmd() -> None:
     """Run read-only MCP server (stdio) for local agents.
 
     Exposes status/health/signals/predictions/snapshots/events as tools.
-    Requires optional dependency: pip install -e '.[mcp]'
+    Requires the optional `mcp` extra: `pip install -e . --extra mcp`
     """
     try:
         from betdash.mcp_server import main as mcp_main

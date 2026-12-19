@@ -6,7 +6,7 @@
 
 `betdash-worker.service` — отдельный длительно работающий процесс, который владеет периодическими задачами:
 
-- `Collector.start()` — опрос линий букмекеров каждые `POLL_SECONDS` секунд (по умолчанию 90);
+- `Collector.start()` — опрос линий букмекеров каждые `POLL_SECONDS` секунд (по умолчанию 300);
 - `Trainer.start()` — инкрементальный пересчёт прогнозов с тем же интервалом;
 - `backfill_prediction_outcomes()` — подтяжка результатов к сохранённым прогнозам каждые `max(300, POLL_SECONDS * 5)` секунд.
 
@@ -17,6 +17,13 @@
 `MIN_CONSENSUS_SOURCES = 1`): де-виг делается по источнику, покрытие
 показывает число независимых источников, а не число ярлыков. Дополнительно
 независимые линии дают `winline` и `marathon`.
+
+`pari` и `bettery` — исторические дубликаты того же json-family фида и в
+текущем наборе адаптеров не опрашиваются (в `default_adapters()` есть только
+`fonbet`, `marathon` и `winline`), поэтому
+их health-строки остаются старыми. `Repository.status()` пересчитывает свежесть
+по `last_success`, а doctor помечает такие адаптеры как `stale_adapters`; это
+не значит, что они отдали ошибку, а значит, что новых данных у них нет.
 
 Hot worker намеренно дешёвый: он не запускает полное сравнение бэкендов и переобучение с нуля, а прогнозы считает в пределах бюджета `PREDICTION_REFRESH_BUDGET_SECONDS` (по умолчанию 60 секунд на проход). События, на которые бюджета не хватило, попадают в очередь `pending_prediction_uids` и обрабатываются в следующих проходах.
 
@@ -34,7 +41,7 @@ reclaim на обычных запросах, и шаг не завершает�
 - `data/checkpoints/trainer_model.pkl` и `data/checkpoints/trainer_model.json` — обученная модель с метаданными (hot worker подхватывает её на лету);
 - `data/checkpoints/trainer_maintenance_report.json` — отчёт последнего прогона.
 
-Юнит maintenance ограничен `MemoryHigh=4G`, `MemoryMax=6G`, `MemorySwapMax=2G` и запускается с `Nice=10`, чтобы не мешать hot worker.
+Юнит maintenance ограничен `MemoryHigh=8G`, `MemoryMax=12G`, `MemorySwapMax=4G` и запускается с `Nice=10`, чтобы не мешать hot worker.
 
 Запуск вручную:
 
