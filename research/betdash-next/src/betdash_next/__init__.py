@@ -1,3 +1,2 @@
-"""Experimental BetDash Next implementation, isolated from the production app."""
-
-__version__ = "0.1.0"
+"""Isolated experimental tennis forecasting research package."""
+__version__ = "0.2.0"

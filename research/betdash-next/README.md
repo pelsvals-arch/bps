@@ -1,26 +1,43 @@
-# BetDash Next — isolated research workspace
+# BetDash Next — isolated forecasting research
 
-This directory is an independent development area for evaluating substantial changes to BetDash.
+This is an independent candidate implementation under `research/betdash-next/`. The repository-root application remains the control/baseline and is not changed by this experiment. Nothing in this package is imported by the production application or connected to its worker.
 
-## Non-negotiable isolation
+## Current candidate (EXP-001)
 
-- The existing application at the repository root is the **control/baseline**. Do not edit or move its files while developing a candidate here.
-- Candidate code, dependencies, tests, configurations and experiment notes belong under this directory.
-- Do not import the production application as an implicit dependency. Any reused logic must be copied/adapted deliberately and covered by parity tests.
-- Never point experiments at the live SQLite database. Use an immutable, documented snapshot or a separately generated dataset. Keep private/raw data and model artifacts out of Git.
-- Do not merge candidate code into the application root until the validation protocol passes and the user has reviewed the evidence.
+- Strict canonical match CSV contract and explicit odds timestamp validation.
+- Prequential overall Elo and shrinkage-based surface Elo.
+- All matches on a UTC calendar day receive the same pre-day rating state; outcomes update only after the whole date batch has been feature-built.
+- Expanding chronological out-of-fold windows with a final chronological holdout.
+- L2-regularised logistic regression; feature vectorisation and scaling fit inside each training fold.
+- Log loss, Brier, AUC, accuracy, calibration intercept/slope, reliability bins/ECE, matched-market scores and paired UTC-date-cluster bootstrap intervals.
 
-## Intended layout
+The logistic model is an experiment, not presumed to be better than Elo. No real-data performance claim is made until the owner's historical snapshot is exported and evaluated.
 
-- `src/betdash_next/` — candidate implementation (data contracts, features, ratings/models, calibration, prediction).
-- `tests/` — unit, integration, leakage, temporal-split and regression tests.
-- `experiments/` — versioned experiment definitions and concise result summaries (no raw personal data).
-- `data/` — local-only datasets or pointers/instructions; never commit production databases.
-- `artifacts/` — local-only model outputs, folds and reports; never commit large/private artifacts.
-- `docs/` — architecture decisions, assumptions and migration notes.
+## Export and run
 
-## Development rule
+Prepare a separate, immutable canonical CSV snapshot; do not point this tool at the live database. Required and optional columns are defined in [DATA_CONTRACT.md](DATA_CONTRACT.md). The root production database must never be written by this package.
 
-Prefer the strongest experimentally supported design, even when it requires replacing core architecture or model choices. Keep each experiment reproducible: commit hash, dataset fingerprint, feature version, time window, split definition, random seeds, model configuration and metrics must be recorded.
+Python 3.13+:
 
-A model or refactor is not an improvement merely because tests pass or in-sample metrics improve. It must beat strong baselines on identical, leakage-safe out-of-sample observations with uncertainty reported.
+```bash
+cd research/betdash-next
+python -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/python -m pytest -q
+.venv/bin/python -m betdash_next --help
+.venv/bin/python -m betdash_next \
+  --input /path/to/immutable-matches.csv \
+  --output /tmp/betdash-next-report.json \
+  --predictions /tmp/betdash-next-predictions.csv
+```
+
+The report and predictions are written to local paths. The input file SHA-256, date range, fold boundaries and sample sizes are recorded.
+
+## Evidence status
+
+- Unit/contract/temporal tests are synthetic correctness checks only.
+- Synthetic data does not establish tennis forecasting skill.
+- A real historical benchmark, matched-coverage market comparison and local replay remain pending an owner-provided database snapshot.
+- Candidate and baseline must be evaluated on the exact same eligible matches, timestamps and information set before any integration decision.
+
+No production database mutation, main-branch change, automatic merge or deployment is performed here.

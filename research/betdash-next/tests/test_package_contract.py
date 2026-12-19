@@ -1,5 +1,5 @@
 from betdash_next import __version__
 
 
-def test_package_has_explicit_experimental_version() -> None:
-    assert __version__ == "0.1.0"
+def test_isolated_candidate_version() -> None:
+    assert __version__ == "0.2.0"

@@ -1,25 +1,20 @@
-# Local datasets and sensitive source exports
 data/*
 !data/README.md
+artifacts/*
+!artifacts/README.md
 *.sqlite
 *.sqlite3
 *.db
-
-# Local model outputs, folds and reports
-artifacts/*
-!artifacts/README.md
+*.csv
+*.parquet
 *.joblib
 *.pkl
-*.parquet
-*.feather
-
-# Python tooling
 .venv/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
 .coverage
 htmlcov/
-dist/
 build/
+dist/
 *.egg-info/
