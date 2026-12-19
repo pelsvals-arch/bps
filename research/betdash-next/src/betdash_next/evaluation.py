@@ -45,10 +45,7 @@ def metrics(rows: list[Prediction], field: str) -> dict:
             "reliability": [],
         }
     y = [row.actual for row in rows]
-    p = [
-        min(1 - EPS, max(EPS, float(getattr(row, field))))
-        for row in rows
-    ]
+    p = [min(1 - EPS, max(EPS, float(getattr(row, field)))) for row in rows]
     reliability = []
     ece = 0.0
     for bin_index in range(10):
@@ -136,6 +133,16 @@ def paired_date_bootstrap(
     }
 
 
+def _segment_metrics(rows: list[Prediction], field: str) -> dict:
+    groups = defaultdict(list)
+    for row in rows:
+        groups[str(getattr(row, field))].append(row)
+    return {
+        key: metrics(group, "p_logistic")
+        for key, group in sorted(groups.items())
+    }
+
+
 def evaluate(
     rows: list[Prediction],
     seed: int = 17,
@@ -151,8 +158,13 @@ def evaluate(
     result["logistic_minus_elo"] = paired_date_bootstrap(
         rows, "p_logistic", "p_elo", seed, bootstrap_samples
     )
-    result["logistic_minus_market"] = paired_date_bootstrap(
-        matched, "p_logistic", "p_market", seed + 1, bootstrap_samples
+    result["logistic_minus_surface_elo"] = paired_date_bootstrap(
+        rows, "p_logistic", "p_surface_elo", seed + 1, bootstrap_samples
     )
+    result["logistic_minus_market"] = paired_date_bootstrap(
+        matched, "p_logistic", "p_market", seed + 2, bootstrap_samples
+    )
+    result["by_tour"] = _segment_metrics(rows, "tour")
+    result["by_surface"] = _segment_metrics(rows, "surface")
     result["n"] = len(rows)
     return result
