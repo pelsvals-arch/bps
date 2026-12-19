@@ -71,7 +71,6 @@ class PrequentialElo:
         b_n, b_wins, b90_n, b90_wins, b30, b_surface_n, b_surface_wins = summary(
             player_b
         )
-
         rest_a = (
             min(60, (day - player_a.last_day).days)
             if player_a.last_day and player_a.last_day < day
@@ -86,18 +85,15 @@ class PrequentialElo:
         surface_b_n = player_b.surface_n.get(match.surface, 0)
         weight_a = surface_a_n / (surface_a_n + self.surface_prior)
         weight_b = surface_b_n / (surface_b_n + self.surface_prior)
-
         if match.surface == "unknown":
             weight_a = 0.0
             weight_b = 0.0
-
         rating_a = player_a.elo + weight_a * (
             player_a.surface_rating(match.surface) - player_a.elo
         )
         rating_b = player_b.elo + weight_b * (
             player_b.surface_rating(match.surface) - player_b.elo
         )
-
         return {
             "elo_diff": player_a.elo - player_b.elo,
             "surface_elo_diff": rating_a - rating_b,
@@ -122,13 +118,11 @@ class PrequentialElo:
         ordered = validate(matches)
         output: list[FeatureRow] = []
         index = 0
-
         while index < len(ordered):
             day = ordered[index].day
             end = index
             while end < len(ordered) and ordered[end].day == day:
                 end += 1
-
             batch = ordered[index:end]
             batch_features = [(match, self._features(match)) for match in batch]
             output.extend(
@@ -138,7 +132,6 @@ class PrequentialElo:
             overall_deltas: dict[str, list[float]] = defaultdict(list)
             surface_deltas: dict[tuple[str, str], list[float]] = defaultdict(list)
             surface_base: dict[tuple[str, str], float] = {}
-
             for match, _ in batch_features:
                 player_a = self.players[match.p1]
                 player_b = self.players[match.p2]
@@ -148,7 +141,6 @@ class PrequentialElo:
                 )
                 overall_deltas[match.p1].append(delta)
                 overall_deltas[match.p2].append(-delta)
-
                 if match.surface != "unknown":
                     key_a = (match.p1, match.surface)
                     key_b = (match.p2, match.surface)
@@ -162,11 +154,8 @@ class PrequentialElo:
                     surface_base[key_a] = rating_a
                     surface_base[key_b] = rating_b
 
-            # Each match contributes a full K-factor update, including multiple
-            # matches played by the same player on one UTC date.
             for player_id, deltas in overall_deltas.items():
                 self.players[player_id].elo += sum(deltas)
-
             for key, deltas in surface_deltas.items():
                 player_id, surface = key
                 player = self.players[player_id]
@@ -182,9 +171,7 @@ class PrequentialElo:
                 player_b.history.append((day, 1 - match.actual, match.surface))
                 player_a.last_day = day
                 player_b.last_day = day
-
             index = end
-
         return output
 
 
