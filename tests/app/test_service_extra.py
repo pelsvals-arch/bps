@@ -180,7 +180,12 @@ def test_service_status_parses_show_properties(xdg, monkeypatch: pytest.MonkeyPa
             return _proc(stdout="active\n")
         if args[0] == "is-enabled":
             return _proc(stdout="enabled\n")
-        return _proc(stdout="ActiveState=active\nSubState=running\nMalformed line\nMainPID=42\n")
+        return _proc(
+            stdout=(
+                "LoadState=loaded\nActiveState=active\nSubState=running\n"
+                "UnitFileState=enabled\nMainPID=42\n"
+            )
+        )
 
     monkeypatch.setattr(service, "_systemctl", fake_systemctl)
     status = service.service_status()
@@ -188,12 +193,42 @@ def test_service_status_parses_show_properties(xdg, monkeypatch: pytest.MonkeyPa
     assert status["installed"] is True
     assert status["active"] == "active"
     assert status["enabled"] == "enabled"
+    assert status["ok"] is True
+    assert status["load_state"] == "loaded"
+    assert status["unit_file_state"] == "enabled"
     assert status["props"] == {
+        "LoadState": "loaded",
         "ActiveState": "active",
         "SubState": "running",
+        "UnitFileState": "enabled",
         "MainPID": "42",
     }
     assert status["rc"] == {"active": 0, "enabled": 0, "show": 0}
+
+
+def test_service_status_ok_false_for_bad_unit(xdg, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service.shutil, "which", lambda name: "/usr/bin/systemctl")
+    path = service.service_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("unit", encoding="utf-8")
+
+    def fake_systemctl(*args: str, check: bool = False) -> subprocess.CompletedProcess:
+        if args[0] == "is-enabled":
+            return _proc(stdout="enabled\n")
+        return _proc(
+            stdout=(
+                "LoadState=error\nActiveState=inactive\nSubState=dead\n"
+                "UnitFileState=enabled\nMainPID=0\n"
+            )
+        )
+
+    monkeypatch.setattr(service, "_systemctl", fake_systemctl)
+    status = service.service_status()
+
+    assert status["ok"] is False
+    assert status["load_state"] == "error"
+    assert status["active"] == "inactive"
+    assert status["service"]["ok"] is False
 
 
 def test_maintenance_unit_allows_long_heavy_runs(xdg) -> None:

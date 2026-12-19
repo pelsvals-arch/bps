@@ -157,6 +157,29 @@ def test_status_tolerates_unparseable_last_snapshot_timestamp(tmp_path):
     assert payload["snapshot_age_minutes"] is None
 
 
+def test_status_recomputes_adapter_freshness_and_flags_stale(tmp_path):
+    now = datetime.now(timezone.utc)
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    repo.upsert_adapter_health(
+        AdapterHealth("pari", "ok", now - timedelta(days=8), 0, "json_family/1")
+    )
+    repo.upsert_adapter_health(
+        AdapterHealth("bettery", "ok", now - timedelta(days=8), 0, "json_family/1")
+    )
+    repo.upsert_adapter_health(
+        AdapterHealth("winline", "ok", now - timedelta(minutes=5), 0, "winline_ws/2")
+    )
+
+    payload = repo.status()
+
+    assert payload["stale_adapters"] == 2
+    assert set(payload["stale_adapter_names"]) == {"pari", "bettery"}
+    by_name = {row["bookmaker"]: row for row in payload["adapters"]}
+    assert by_name["winline"]["freshness_sec"] < 600
+    assert by_name["pari"]["freshness_sec"] > 8 * 86400
+    assert by_name["pari"]["stale"] is True
+
+
 def test_status_reports_missing_adapter_health_table(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
     with sqlite_connection(repo.path) as conn:

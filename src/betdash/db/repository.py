@@ -19,6 +19,36 @@ if TYPE_CHECKING:
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
+ADAPTER_STALE_AFTER_SEC = 6 * 60 * 60
+
+
+def _refresh_adapter_freshness(
+    adapters: list[dict[str, Any]], now: datetime | None = None
+) -> list[str]:
+    """Recompute adapter freshness from last_success and flag stale sources.
+
+    Stored ``freshness_sec`` is written at poll time and goes stale as soon as
+    the adapter is not polled, so status must recompute it on every read.
+    """
+    current = now or datetime.now(timezone.utc)
+    stale: list[str] = []
+    for adapter in adapters:
+        last_success = adapter.get("last_success")
+        if not last_success:
+            continue
+        try:
+            timestamp = datetime.fromisoformat(str(last_success).replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            age = (current - timestamp).total_seconds()
+        except ValueError:
+            continue
+        adapter["freshness_sec"] = round(max(0.0, age), 3)
+        adapter["stale"] = age > ADAPTER_STALE_AFTER_SEC
+        if adapter["stale"]:
+            stale.append(str(adapter.get("bookmaker")))
+    return stale
+
 
 def _encode_score_distribution(distribution: dict[Any, float]) -> dict[str, float]:
     """Encode ScoreAtom tuple keys as stable strings for JSON storage."""
@@ -462,6 +492,9 @@ class Repository:
                         ).fetchall()
                     ]
                     payload["adapters"] = adapters
+                    stale_names = _refresh_adapter_freshness(adapters)
+                    payload["stale_adapters"] = len(stale_names)
+                    payload["stale_adapter_names"] = stale_names
                     degraded = [
                         a for a in adapters if str(a.get("status")) not in {"ok", "healthy", "idle"}
                     ]
