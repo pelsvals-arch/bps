@@ -1,0 +1,108 @@
+name: BPS autonomous optimization
+
+on:
+  schedule:
+    - cron: '17 3 * * *' # Daily at 03:17 UTC; scheduled triggers use the default branch
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bps-autonomous-optimization
+  cancel-in-progress: false
+
+jobs:
+  generate_and_test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: copilot/auto-optimization
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify required configuration
+        env:
+          TEST_COMMAND: ${{ vars.BPS_TEST_COMMAND }}
+          API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          test -n "$API_KEY" || { echo 'Missing OPENAI_API_KEY secret'; exit 1; }
+          test -n "$TEST_COMMAND" || { echo 'Set BPS_TEST_COMMAND repository variable'; exit 1; }
+      # Configure project-specific dependencies and test prerequisites here.
+      # Install dependencies before running the agent, if tests require them.
+      - name: AI review and targeted improvement
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ':workspace'
+          prompt: |
+            Analyze this repository for real correctness, security, maintainability,
+            and performance problems. Make one small, evidence-based improvement.
+            Avoid destructive migrations, changes to secrets, deployments, or workflows.
+            Do not modify .github/, authentication policies, or dependency lockfiles.
+            Preserve public behavior unless you are fixing a confirmed bug.
+            Add or improve tests for the change. Do not commit or push.
+            If there is no safe, measurable improvement, do not change files.
+      - name: Check scope and run repository tests
+        env:
+          TEST_COMMAND: ${{ vars.BPS_TEST_COMMAND }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -N .
+          if git diff --name-only | grep -E '^(\.github/|.*(^|/)(\.env|credentials|secrets)(/|\.|$))'; then
+            echo 'Protected files were changed'; exit 1
+          fi
+          bash -euo pipefail -c "$TEST_COMMAND"
+      - name: Prepare reviewed change artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -N .
+          git diff --binary > /tmp/codex.patch
+          cp /tmp/codex.patch "$RUNNER_TEMP/codex.patch"
+          git rev-parse HEAD > "$RUNNER_TEMP/base-sha.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetted-patch
+          path: |
+            ${{ runner.temp }}/codex.patch
+            ${{ runner.temp }}/base-sha.txt
+          if-no-files-found: error
+          retention-days: 2
+
+  publish_to_agent_branch:
+    needs: generate_and_test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: copilot/auto-optimization
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: vetted-patch
+          path: ${{ runner.temp }}/candidate
+      - name: Publish tested patch only to dedicated branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PATCH="$RUNNER_TEMP/candidate/codex.patch"
+          BASE=$(cat "$RUNNER_TEMP/candidate/base-sha.txt")
+          test "$(git rev-parse HEAD)" = "$BASE" || { echo 'Branch moved; aborting'; exit 1; }
+          test -s "$PATCH" || { echo 'No changes'; exit 0; }
+          git apply --check "$PATCH"
+          git apply "$PATCH"
+          git add -A
+          git diff --cached --quiet && exit 0
+          git -c user.name='bps-codex-bot' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'chore: automated tested optimization'
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" push origin HEAD:refs/heads/copilot/auto-optimization
