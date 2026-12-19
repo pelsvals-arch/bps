@@ -55,7 +55,7 @@ betdash = ["db/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 addopts = "-q --cov=betdash --cov-report=term-missing --cov-fail-under=60"
 markers = [
   "slow: long-running tests (full training, large simulations, network); run with -m slow",
