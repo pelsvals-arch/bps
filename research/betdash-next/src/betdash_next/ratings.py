@@ -1,11 +1,14 @@
 """Prequential Elo features; same-UTC-day outcomes update only after the batch."""
 from __future__ import annotations
+
 import math
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Iterable
+
 from .types import FeatureRow, Match, validate
+
 
 @dataclass
 class Player:
@@ -15,15 +18,21 @@ class Player:
     total_n: int = 0
     history: deque[tuple[date, int, str]] = field(default_factory=deque)
     last_day: date | None = None
+
     def surface_rating(self, surface: str) -> float:
         return self.surface_elo.get(surface, self.elo)
 
+
 class PrequentialElo:
     """Online ratings with batch-safe, pre-match feature generation."""
+
     def __init__(self, k: float = 24.0, surface_prior: float = 20.0) -> None:
-        if not math.isfinite(k) or k <= 0 or not math.isfinite(surface_prior) or surface_prior <= 0:
-            raise ValueError("k and surface_prior must be positive finite values")
-        self.k, self.surface_prior = k, surface_prior
+        if not math.isfinite(k) or k <= 0:
+            raise ValueError("k must be positive and finite")
+        if not math.isfinite(surface_prior) or surface_prior <= 0:
+            raise ValueError("surface_prior must be positive and finite")
+        self.k = k
+        self.surface_prior = surface_prior
         self.players: dict[str, Player] = defaultdict(Player)
 
     @staticmethod
@@ -32,74 +41,152 @@ class PrequentialElo:
         return 1.0 / (1.0 + math.exp(z))
 
     def _features(self, match: Match) -> dict[str, float | str]:
-        a, b = self.players[match.p1], self.players[match.p2]
-        day, cutoff = match.day, match.day - timedelta(days=365)
-        while a.history and a.history[0][0] < cutoff: a.history.popleft()
-        while b.history and b.history[0][0] < cutoff: b.history.popleft()
-        def summary(player: Player):
-            rows = list(player.history)
-            last90 = [x for x in rows if x[0] >= day - timedelta(days=90)]
-            surface = [x for x in rows if x[2] == match.surface]
-            return (len(rows), sum(x[1] for x in rows), len(last90),
-                    sum(x[1] for x in last90),
-                    sum((day-x[0]).days <= 30 for x in rows),
-                    len(surface), sum(x[1] for x in surface))
-        an,aw,a90,aw90,a30,asn,asw = summary(a)
-        bn,bw,b90,bw90,b30,bsn,bsw = summary(b)
-        rest_a = min(60,(day-a.last_day).days) if a.last_day and a.last_day < day else 60
-        rest_b = min(60,(day-b.last_day).days) if b.last_day and b.last_day < day else 60
-        sa, sb = a.surface_n.get(match.surface,0), b.surface_n.get(match.surface,0)
-        wa, wb = sa/(sa+self.surface_prior), sb/(sb+self.surface_prior)
-        if match.surface == "unknown": wa = wb = 0.0
-        ra = a.elo + wa*(a.surface_rating(match.surface)-a.elo)
-        rb = b.elo + wb*(b.surface_rating(match.surface)-b.elo)
+        player_a = self.players[match.p1]
+        player_b = self.players[match.p2]
+        day = match.day
+        cutoff = day - timedelta(days=365)
+
+        for player in (player_a, player_b):
+            while player.history and player.history[0][0] < cutoff:
+                player.history.popleft()
+
+        def summary(player: Player) -> tuple[int, int, int, int, int, int, int]:
+            history = list(player.history)
+            last_90 = [row for row in history if row[0] >= day - timedelta(days=90)]
+            surface_rows = [row for row in history if row[2] == match.surface]
+            last_30 = sum((day - row[0]).days <= 30 for row in history)
+            return (
+                len(history),
+                sum(row[1] for row in history),
+                len(last_90),
+                sum(row[1] for row in last_90),
+                last_30,
+                len(surface_rows),
+                sum(row[1] for row in surface_rows),
+            )
+
+        a_n, a_wins, a90_n, a90_wins, a30, a_surface_n, a_surface_wins = summary(
+            player_a
+        )
+        b_n, b_wins, b90_n, b90_wins, b30, b_surface_n, b_surface_wins = summary(
+            player_b
+        )
+
+        rest_a = (
+            min(60, (day - player_a.last_day).days)
+            if player_a.last_day and player_a.last_day < day
+            else 60
+        )
+        rest_b = (
+            min(60, (day - player_b.last_day).days)
+            if player_b.last_day and player_b.last_day < day
+            else 60
+        )
+        surface_a_n = player_a.surface_n.get(match.surface, 0)
+        surface_b_n = player_b.surface_n.get(match.surface, 0)
+        weight_a = surface_a_n / (surface_a_n + self.surface_prior)
+        weight_b = surface_b_n / (surface_b_n + self.surface_prior)
+
+        if match.surface == "unknown":
+            weight_a = 0.0
+            weight_b = 0.0
+
+        rating_a = player_a.elo + weight_a * (
+            player_a.surface_rating(match.surface) - player_a.elo
+        )
+        rating_b = player_b.elo + weight_b * (
+            player_b.surface_rating(match.surface) - player_b.elo
+        )
+
         return {
-            "elo_diff":a.elo-b.elo, "surface_elo_diff":ra-rb,
-            "matches_a_log":math.log1p(a.total_n), "matches_b_log":math.log1p(b.total_n),
-            "form365_a":(aw+5)/(an+10), "form365_b":(bw+5)/(bn+10),
-            "form90_a":(aw90+2)/(a90+4), "form90_b":(bw90+2)/(b90+4),
-            "surface_form365_a":(asw+2)/(asn+4), "surface_form365_b":(bsw+2)/(bsn+4),
-            "matches30_diff":float(a30-b30), "rest_days_diff":float(rest_a-rest_b),
-            "surface_matches_a_log":math.log1p(sa), "surface_matches_b_log":math.log1p(sb),
-            "tour":match.tour, "surface":match.surface, "best_of_5":float(match.best_of==5),
+            "elo_diff": player_a.elo - player_b.elo,
+            "surface_elo_diff": rating_a - rating_b,
+            "matches_a_log": math.log1p(player_a.total_n),
+            "matches_b_log": math.log1p(player_b.total_n),
+            "form365_a": (a_wins + 5) / (a_n + 10),
+            "form365_b": (b_wins + 5) / (b_n + 10),
+            "form90_a": (a90_wins + 2) / (a90_n + 4),
+            "form90_b": (b90_wins + 2) / (b90_n + 4),
+            "surface_form365_a": (a_surface_wins + 2) / (a_surface_n + 4),
+            "surface_form365_b": (b_surface_wins + 2) / (b_surface_n + 4),
+            "matches30_diff": float(a30 - b30),
+            "rest_days_diff": float(rest_a - rest_b),
+            "surface_matches_a_log": math.log1p(surface_a_n),
+            "surface_matches_b_log": math.log1p(surface_b_n),
+            "tour": match.tour,
+            "surface": match.surface,
+            "best_of_5": float(match.best_of == 5),
         }
 
     def transform(self, matches: Iterable[Match]) -> list[FeatureRow]:
-        ordered, output, i = validate(matches), [], 0
-        while i < len(ordered):
-            day, j = ordered[i].day, i
-            while j < len(ordered) and ordered[j].day == day: j += 1
-            batch = ordered[i:j]
-            batch_features = [(m,self._features(m)) for m in batch]
-            output.extend(FeatureRow(m,x) for m,x in batch_features)
-            overall: dict[str,list[float]] = defaultdict(list)
-            surface: dict[tuple[str,str],list[float]] = defaultdict(list)
-            surface_base: dict[tuple[str,str],float] = {}
-            for m,_ in batch_features:
-                p1,p2 = self.players[m.p1],self.players[m.p2]
-                y=float(m.actual)
-                d=self.k*(y-self.probability(p1.elo-p2.elo))
-                overall[m.p1].append(d); overall[m.p2].append(-d)
-                if m.surface != "unknown":
-                    k1,k2=(m.p1,m.surface),(m.p2,m.surface)
-                    r1,r2=p1.surface_rating(m.surface),p2.surface_rating(m.surface)
-                    ds=self.k*(y-self.probability(r1-r2))
-                    surface[k1].append(ds); surface[k2].append(-ds)
-                    surface_base[k1],surface_base[k2]=r1,r2
-            # A player's multiple same-day matches each contribute a full K-factor update.
-            for pid,deltas in overall.items(): self.players[pid].elo += sum(deltas)
-            for (pid,surf),deltas in surface.items():
-                player=self.players[pid]
-                player.surface_elo[surf]=surface_base[(pid,surf)]+sum(deltas)
-                player.surface_n[surf]=player.surface_n.get(surf,0)+len(deltas)
-            for m,_ in batch_features:
-                a,b=self.players[m.p1],self.players[m.p2]
-                a.total_n+=1; b.total_n+=1
-                a.history.append((day,m.actual,m.surface))
-                b.history.append((day,1-m.actual,m.surface))
-                a.last_day=day; b.last_day=day
-            i=j
+        ordered = validate(matches)
+        output: list[FeatureRow] = []
+        index = 0
+
+        while index < len(ordered):
+            day = ordered[index].day
+            end = index
+            while end < len(ordered) and ordered[end].day == day:
+                end += 1
+
+            batch = ordered[index:end]
+            batch_features = [(match, self._features(match)) for match in batch]
+            output.extend(
+                FeatureRow(match, features) for match, features in batch_features
+            )
+
+            overall_deltas: dict[str, list[float]] = defaultdict(list)
+            surface_deltas: dict[tuple[str, str], list[float]] = defaultdict(list)
+            surface_base: dict[tuple[str, str], float] = {}
+
+            for match, _ in batch_features:
+                player_a = self.players[match.p1]
+                player_b = self.players[match.p2]
+                outcome = float(match.actual)
+                delta = self.k * (
+                    outcome - self.probability(player_a.elo - player_b.elo)
+                )
+                overall_deltas[match.p1].append(delta)
+                overall_deltas[match.p2].append(-delta)
+
+                if match.surface != "unknown":
+                    key_a = (match.p1, match.surface)
+                    key_b = (match.p2, match.surface)
+                    rating_a = player_a.surface_rating(match.surface)
+                    rating_b = player_b.surface_rating(match.surface)
+                    surface_delta = self.k * (
+                        outcome - self.probability(rating_a - rating_b)
+                    )
+                    surface_deltas[key_a].append(surface_delta)
+                    surface_deltas[key_b].append(-surface_delta)
+                    surface_base[key_a] = rating_a
+                    surface_base[key_b] = rating_b
+
+            # Each match contributes a full K-factor update, including multiple
+            # matches played by the same player on one UTC date.
+            for player_id, deltas in overall_deltas.items():
+                self.players[player_id].elo += sum(deltas)
+
+            for key, deltas in surface_deltas.items():
+                player_id, surface = key
+                player = self.players[player_id]
+                player.surface_elo[surface] = surface_base[key] + sum(deltas)
+                player.surface_n[surface] = player.surface_n.get(surface, 0) + len(deltas)
+
+            for match, _ in batch_features:
+                player_a = self.players[match.p1]
+                player_b = self.players[match.p2]
+                player_a.total_n += 1
+                player_b.total_n += 1
+                player_a.history.append((day, match.actual, match.surface))
+                player_b.history.append((day, 1 - match.actual, match.surface))
+                player_a.last_day = day
+                player_b.last_day = day
+
+            index = end
+
         return output
+
 
 def build_features(matches: Iterable[Match]) -> list[FeatureRow]:
     return PrequentialElo().transform(matches)

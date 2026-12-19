@@ -7,12 +7,14 @@ One row represents one completed match. IDs must be stable canonical participant
 | Column | Meaning |
 |---|---|
 | `match_id` | Stable, unique event/match ID |
-| `match_start_at` | ISO-8601 timestamp with timezone/UTC offset |
+| `match_start_at` | ISO-8601 timestamp with timezone, or YYYY-MM-DD when `time_precision=date` |
 | `tour` | ATP, WTA, Challenger, or ITF |
 | `surface` | hard, clay, grass, carpet, or unknown |
 | `best_of` | 3 or 5 |
 | `player_1_id`, `player_2_id` | Stable IDs; must differ |
 | `winner_id` | Exactly one of the two participant IDs |
+
+Optional `time_precision` is `exact` (default) or `date`. Date-only rows are represented internally at UTC midnight solely as a day key; they are not treated as exact match start times. All matches on a UTC date are one prediction batch, and that date's outcomes update player state only from the following UTC date. Date-only rows cannot include odds. Do not invent match start times.
 
 Optional `tournament_id` may be included for audit/grouping.
 
@@ -21,20 +23,16 @@ Optional `tournament_id` may be included for audit/grouping.
 All three columns must be present in the header together, and each populated row must provide all three values:
 - `odds_p1`: decimal odds for player 1, finite and greater than 1.
 - `odds_p2`: decimal odds for player 2, finite and greater than 1.
-- `odds_observed_at`: timezone-aware ISO-8601 timestamp strictly before match start.
+- `odds_observed_at`: timezone-aware ISO-8601 timestamp strictly before exact match start.
 
 Market probability for player 1 is the two-way de-vig probability:
 `(1/odds_p1) / ((1/odds_p1) + (1/odds_p2))`.
 
-A date-only historical result is not an exact match start time. Do not invent a start time or treat a tournament start date as a match start. For datasets with only date precision, use a separately declared date-batched experiment with no same-day odds; do not populate market columns unless exact pre-match timing can be demonstrated.
-
 ## Export provenance
 
-Keep the SQLite snapshot immutable/read-only. Record:
+The read-only exporter accepts an immutable BetDash SQLite snapshot and exports only unambiguous rows from the configured results source. It records:
 - SHA-256 of the database snapshot and output CSV;
-- query/source filter, export timestamp, row count and date range;
-- player-ID mapping method and exclusions (unresolved identities, incomplete outcomes, retirements/walkovers, low mapping confidence);
-- timestamp precision and odds coverage;
-- tour/surface counts.
+- export timestamp, row count, skipped-row reasons and tour counts;
+- timestamp precision, inferred best-of limitations, missing surface and lack of market odds.
 
 Never silently coerce ambiguous player names, missing results or unsupported outcomes into labels. Never commit production databases, raw data, credentials or private artifacts.
