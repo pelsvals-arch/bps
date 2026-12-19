@@ -13,3 +13,12 @@
 **Synthetic smoke:** validates execution and temporal contracts only. It is not evidence that the candidate predicts real tennis better.
 
 **Next:** export a read-only historical database snapshot; inspect identity mapping and coverage manifest; benchmark the candidate against the repository-root model and market on the same eligible observations; investigate differences by ATP/WTA/Challenger/ITF, surface and coverage.
+
+
+## Engineering checkpoint — 2026-12-19
+
+- Candidate commit before syncing the branch with `main`: `0dbe473a352271ecd1eb921d2447c053eaae60e7`.
+- Isolated GitHub Actions workflow: passed (Ruff, pytest, CLI help).
+- Coverage includes same-day leakage, multiple same-day Elo updates, chronological OOF/final holdout separation, probability metrics, date-only market prohibition, and read-only SQLite export/name mapping/non-played result exclusion.
+- This is software correctness evidence only. No real historical dataset has been evaluated and no predictive-performance improvement is claimed.
+- The research branch was then fast-forward-integrated with the latest `main` via a merge commit; `main` itself was not modified. Re-run CI on the merge head before relying on the synchronized branch.
