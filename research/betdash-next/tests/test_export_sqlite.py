@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import csv
+import sqlite3
+
+from betdash_next.export_sqlite import export_sqlite
+
+
+def test_exporter_is_read_only_and_maps_result_names_to_canonical_ids(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("event-1", "Alice A.", "Bob B.", "6-3 6-4", "", "ATP Tour", "2024-01-02", "tennis-data"),
+    )
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("event-1", "ATP Tour", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [
+            ("player-a", "Alice A", "tennis"),
+            ("player-b", "Bob B", "tennis"),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    before = database.read_bytes()
+    output = tmp_path / "matches.csv"
+    manifest = export_sqlite(database, output)
+    after = database.read_bytes()
+
+    assert before == after
+    assert manifest["rows_exported"] == 1
+    assert manifest["timestamp_precision"] == "date_only"
+    with output.open(encoding="utf-8", newline="") as handle:
+        row = next(csv.DictReader(handle))
+    assert row["match_start_at"] == "2024-01-02"
+    assert row["time_precision"] == "date"
+    assert row["player_1_id"] == "player-a"
+    assert row["winner_id"] == "player-a"
+    assert row["surface"] == "unknown"
+
+
+def test_exporter_excludes_retirements_and_unmapped_names(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("event-1", "Alice", "Bob", "4-2 RET", "Retired", "WTA", "2024-01-02", "tennis-data"),
+    )
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("event-1", "WTA", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")],
+    )
+    connection.commit()
+    connection.close()
+
+    manifest = export_sqlite(database, tmp_path / "matches.csv")
+    assert manifest["rows_exported"] == 0
+    assert manifest["rows_skipped"]["retirement_walkover_or_non_played_match"] == 1
