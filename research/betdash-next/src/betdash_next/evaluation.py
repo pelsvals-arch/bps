@@ -152,6 +152,11 @@ def evaluate(
         name: metrics(rows, name)
         for name in ("p_elo", "p_surface_elo", "p_logistic")
     }
+    if rows and all(row.p_logistic_raw is not None for row in rows):
+        result["p_logistic_raw"] = metrics(rows, "p_logistic_raw")
+    result["calibration_methods"] = dict(
+        __import__("collections").Counter(row.calibration_method for row in rows)
+    )
     matched = [row for row in rows if row.p_market is not None]
     result["market_matched_n"] = len(matched)
     result["market"] = metrics(matched, "p_market")

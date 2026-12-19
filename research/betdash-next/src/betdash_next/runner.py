@@ -57,8 +57,11 @@ def write_report(path: str | Path, report: dict) -> None:
 def write_predictions(path: str | Path, rows) -> None:
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    fields = ["match_id", "match_date", "tour", "surface", "actual", "p_elo",
-              "p_surface_elo", "p_logistic", "p_market", "fold", "split"]
+    fields = [
+        "match_id", "match_date", "tour", "surface", "actual", "p_elo",
+        "p_surface_elo", "p_logistic", "p_logistic_raw", "calibration_method",
+        "p_market", "fold", "split",
+    ]
     with out.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
