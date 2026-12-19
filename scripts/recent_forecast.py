@@ -51,7 +51,7 @@ def _numeric(features: dict[str, Any]) -> dict[str, float]:
             continue
         try:
             number = float(value)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         if math.isfinite(number):
             out[key] = number

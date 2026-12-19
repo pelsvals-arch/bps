@@ -69,7 +69,7 @@ def format_msk(value: Any) -> str:
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M MSK")
-    except (TypeError, ValueError, OverflowError):
+    except TypeError, ValueError, OverflowError:
         return "—"
 
 
@@ -168,7 +168,7 @@ class StreamlitRuntime:
         lock_path = worker_lock_path(self.settings.db_path)
         try:
             acquired = acquire_worker_lock(lock_path)
-        except (OSError, RuntimeError):
+        except OSError, RuntimeError:
             logger.warning("dashboard: failed to acquire worker lock %s", lock_path, exc_info=True)
             return False
         if not acquired:
@@ -357,14 +357,19 @@ class StreamlitRuntime:
     def _finished_event_uids(self, repo: Any) -> set[str]:
         """Event uids that already have a stored result (finished matches)."""
         finished: set[str] = set()
-        results = getattr(repo, "results", None)
-        if results is not None:
-            try:
-                rows = results()
-            except Exception:
-                logger.debug("dashboard: failed to read results for filtering", exc_info=True)
-            else:
-                finished |= {str(row.get("event_uid") or "") for row in rows}
+        try:
+            with repo.connection(read_only=True) as conn:
+                rows = conn.execute("SELECT DISTINCT event_uid FROM results").fetchall()
+            finished |= {str(row[0] or "") for row in rows}
+        except Exception:
+            results = getattr(repo, "results", None)
+            if results is not None:
+                try:
+                    rows = results()
+                except Exception:
+                    logger.debug("dashboard: failed to read results for filtering", exc_info=True)
+                else:
+                    finished |= {str(row.get("event_uid") or "") for row in rows}
         linked = getattr(repo, "linked_prediction_event_uids", None)
         if linked is not None:
             try:
@@ -373,9 +378,7 @@ class StreamlitRuntime:
                 logger.debug("dashboard: failed to read result links", exc_info=True)
         return finished - {""}
 
-    def _active_events(
-        self, events: list[Any], now: datetime | None = None
-    ) -> list[Any]:
+    def _active_events(self, events: list[Any], now: datetime | None = None) -> list[Any]:
         """Keep matches that are live or still in the future.
 
         A match is considered live for ``SCORE_MARKET_MAX_AGE_HOURS`` after its
@@ -396,6 +399,57 @@ class StreamlitRuntime:
                 active.append(event)
         return active
 
+    @staticmethod
+    def _fill_feed_movements(
+        repo: Any,
+        movement_rows: list[
+            tuple[dict[str, Any], tuple[str, str | None, str | None, float | None]]
+        ],
+        history_requests: list[tuple[str, str | None, str | None, float | None]],
+    ) -> None:
+        """Fill movement fields with one batched history read instead of N+1."""
+        if not movement_rows:
+            return
+        histories: dict[tuple[Any, ...], list[Any]] = {}
+        use_legacy = True
+        batch_loader = getattr(repo, "snapshot_history_many", None)
+        if batch_loader is not None:
+            try:
+                histories = batch_loader(history_requests, limit=120)
+                use_legacy = False
+            except Exception:
+                logger.debug("dashboard: batched history lookup failed", exc_info=True)
+        for row, key in movement_rows:
+            hist = histories.get(key, [])
+            if use_legacy:
+                try:
+                    hist = repo.snapshot_history(
+                        key[0], market=key[1], outcome=key[2], line=key[3], limit=120
+                    )
+                except Exception:
+                    logger.debug("dashboard: failed to read movement history", exc_info=True)
+                    continue
+            if len(hist) < 2:
+                continue
+            try:
+                from betdash.analytics.market_metrics import movement_delta, movement_windows
+
+                md = movement_delta(hist[0].odds_decimal, hist[-1].odds_decimal)
+                row["movement_abs"] = round(md["abs"], 4) if md["abs"] is not None else None
+                row["movement_%"] = round(md["pct"] * 100, 2) if md["pct"] is not None else None
+                mw = movement_windows(
+                    [
+                        (h.observed_at, h.odds_decimal)
+                        for h in hist
+                        if getattr(h, "observed_at", None)
+                    ],
+                    windows_min=[5, 60],
+                )
+                value = mw.get("60m_pct")
+                row["movement_60m_%"] = round(value, 2) if value is not None else None
+            except Exception:
+                logger.debug("dashboard: failed to compute movement metrics", exc_info=True)
+
     def opportunity_feed(self) -> list[dict[str, Any]]:
         repo = self.repository
         if repo is None:
@@ -406,23 +460,47 @@ class StreamlitRuntime:
             logger.debug("dashboard: failed to import consensus_prob", exc_info=True)
             consensus_prob = None  # type: ignore[assignment]
 
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=SCORE_MARKET_MAX_AGE_HOURS)
         try:
-            edge_lookup = prediction_edge_lookup(repo)
-        except Exception:
-            logger.debug("dashboard: prediction edge lookup failed", exc_info=True)
-            edge_lookup = {}
-
-        events = tennis_only(repo.events_for_resolution())
+            events = repo.events_for_resolution(sports=[TENNIS_ONLY_SPORT], start_at_after=cutoff)
+        except TypeError:
+            try:
+                events = repo.events_for_resolution(sports=[TENNIS_ONLY_SPORT])
+            except TypeError:
+                events = tennis_only(repo.events_for_resolution())
         finished = self._finished_event_uids(repo)
         events = [e for e in events if e.event_uid not in finished]
         events = self._active_events(events)
         labels = self._event_labels(events)
         feed: list[dict[str, Any]] = []
+        history_requests: list[tuple[str, str | None, str | None, float | None]] = []
+        movement_rows: list[
+            tuple[dict[str, Any], tuple[str, str | None, str | None, float | None]]
+        ] = []
         now = datetime.now(timezone.utc)
         quote_max_age_sec = 900.0
 
-        for event in events[:80]:
-            snaps = [s for s in repo.last_snapshots(event.event_uid) if getattr(s, "market", None)]
+        selected = events[:80]
+        try:
+            try:
+                edge_lookup = prediction_edge_lookup(
+                    repo, event_uids=[e.event_uid for e in selected]
+                )
+            except TypeError:
+                edge_lookup = prediction_edge_lookup(repo)
+        except Exception:
+            logger.debug("dashboard: prediction edge lookup failed", exc_info=True)
+            edge_lookup = {}
+
+        event_uids = [e.event_uid for e in selected]
+        try:
+            snaps_by_event = repo.last_snapshots_many(event_uids)
+        except Exception:
+            snaps_by_event = {uid: repo.last_snapshots(uid) for uid in event_uids}
+        for event in selected:
+            snaps = [
+                s for s in snaps_by_event.get(event.event_uid, []) if getattr(s, "market", None)
+            ]
             by_market: dict[tuple[str, float | None], list[Any]] = {}
             for snap in snaps:
                 line = getattr(snap, "line", None)
@@ -488,7 +566,7 @@ class StreamlitRuntime:
                     pick = max(with_cov, key=lambda o: (o["consensus_prob"], o["edge"] or -999))
                     pick_basis = "consensus"
                 else:
-                    pick = max(outcomes_data, key=lambda o: (o["best_odds"] or 0.0))
+                    pick = max(outcomes_data, key=lambda o: o["best_odds"] or 0.0)
                     pick_basis = "best_odds_fallback"
 
                 best_edge = pick["edge"]
@@ -513,88 +591,53 @@ class StreamlitRuntime:
                 odds_summary = " | ".join(
                     f"{o['outcome']}: {o['best_odds']:.3g}"
                     + (f" ({o['best_bookmaker']})" if o["best_bookmaker"] else "")
-                    for o in sorted(
-                        outcomes_data, key=lambda x: (x["best_odds"] or 0), reverse=True
-                    )
+                    for o in sorted(outcomes_data, key=lambda x: x["best_odds"] or 0, reverse=True)
                     if o["best_odds"] is not None
                 )
 
-                movement_abs = movement_pct = None
-                movement_60m_pct = None
-                try:
-                    hist = repo.snapshot_history(
-                        event.event_uid,
-                        market=market,
-                        outcome=pick["outcome"],
-                        line=line,
-                        limit=400,
-                    )
-                    if len(hist) >= 2:
-                        from betdash.analytics.market_metrics import (
-                            movement_delta,
-                            movement_windows,
-                        )
+                # Movement is filled in one batched pass after the loop; doing
+                # it inline opened a separate SQLite cursor for every row.
+                movement_key = (event.event_uid, str(market), str(pick["outcome"]), line)
+                history_requests.append(movement_key)
+                row: dict[str, Any] = {
+                    "event": labels.get(event.event_uid, event.event_uid),
+                    "sport": event.sport,
+                    "league": event.league,
+                    "start_at": event.start_at.isoformat() if event.start_at else None,
+                    "market": market,
+                    "line": line,
+                    "offer": self._offer_label(event, str(market), line, str(pick["outcome"])),
+                    "pick_outcome": pick["outcome"],
+                    "pick_prob_%": round(pick["consensus_prob"] * 100, 1)
+                    if pick["consensus_prob"] > 0
+                    else None,
+                    "pick_best_odds": pick["best_odds"],
+                    "pick_bookmaker": pick["best_bookmaker"],
+                    "edge_%": round(pick["edge"] * 100, 2) if pick["edge"] is not None else None,
+                    "model_prob": pick.get("model_prob"),
+                    "model_edge_%": round(pick["model_edge"] * 100, 2)
+                    if pick.get("model_edge") is not None
+                    else None,
+                    "edge_status": pick.get("edge_status", "no_model"),
+                    "model_freshness_sec": pick.get("freshness_sec"),
+                    "market_margin_%": round(market_margin * 100, 2)
+                    if market_margin is not None
+                    else None,
+                    "movement_abs": None,
+                    "movement_%": None,
+                    "movement_60m_%": None,
+                    "signal": signal,
+                    "coverage_books": pick["coverage_books"],
+                    "pick_basis": pick_basis,
+                    "probabilities": probs_summary or None,
+                    "best_odds_by_outcome": odds_summary or None,
+                    "observed_at": observed_at.isoformat() if observed_at else None,
+                    "event_uid": event.event_uid,
+                }
+                feed.append(row)
+                movement_rows.append((row, movement_key))
 
-                        md = movement_delta(hist[0].odds_decimal, hist[-1].odds_decimal)
-                        movement_abs, movement_pct = md["abs"], md["pct"]
-                        mw = movement_windows(
-                            [
-                                (h.observed_at, h.odds_decimal)
-                                for h in hist
-                                if getattr(h, "observed_at", None)
-                            ],
-                            windows_min=[5, 60],
-                        )
-                        movement_60m_pct = mw.get("60m_pct")
-                except Exception:
-                    logger.debug("dashboard: failed to compute movement metrics", exc_info=True)
-                    movement_abs = movement_pct = movement_60m_pct = None
-                feed.append(
-                    {
-                        "event": labels.get(event.event_uid, event.event_uid),
-                        "sport": event.sport,
-                        "league": event.league,
-                        "start_at": event.start_at.isoformat() if event.start_at else None,
-                        "market": market,
-                        "line": line,
-                        "offer": self._offer_label(event, str(market), line, str(pick["outcome"])),
-                        "pick_outcome": pick["outcome"],
-                        "pick_prob_%": round(pick["consensus_prob"] * 100, 1)
-                        if pick["consensus_prob"] > 0
-                        else None,
-                        "pick_best_odds": pick["best_odds"],
-                        "pick_bookmaker": pick["best_bookmaker"],
-                        "edge_%": round(pick["edge"] * 100, 2)
-                        if pick["edge"] is not None
-                        else None,
-                        "model_prob": pick.get("model_prob"),
-                        "model_edge_%": round(pick["model_edge"] * 100, 2)
-                        if pick.get("model_edge") is not None
-                        else None,
-                        "edge_status": pick.get("edge_status", "no_model"),
-                        "model_freshness_sec": pick.get("freshness_sec"),
-                        "market_margin_%": round(market_margin * 100, 2)
-                        if market_margin is not None
-                        else None,
-                        "movement_abs": round(movement_abs, 4)
-                        if movement_abs is not None
-                        else None,
-                        "movement_%": round(movement_pct * 100, 2)
-                        if movement_pct is not None
-                        else None,
-                        "movement_60m_%": round(movement_60m_pct, 2)
-                        if movement_60m_pct is not None
-                        else None,
-                        "signal": signal,
-                        "coverage_books": pick["coverage_books"],
-                        "pick_basis": pick_basis,
-                        "probabilities": probs_summary or None,
-                        "best_odds_by_outcome": odds_summary or None,
-                        "observed_at": observed_at.isoformat() if observed_at else None,
-                        "event_uid": event.event_uid,
-                    }
-                )
-
+        self._fill_feed_movements(repo, movement_rows, history_requests)
         sig_rank = {"value": 0, "small_edge": 1, "low_coverage": 2, "no_edge": 3}
         feed.sort(
             key=lambda r: (
@@ -609,17 +652,40 @@ class StreamlitRuntime:
         repo = self.repository
         if repo is None:
             return []
-        events = tennis_only(repo.events_for_resolution())
+        requested = [event_uid] if event_uid else None
+        cutoff = (
+            None
+            if event_uid
+            else datetime.now(timezone.utc) - timedelta(hours=SCORE_MARKET_MAX_AGE_HOURS)
+        )
+        try:
+            events = repo.events_for_resolution(
+                event_uids=requested, sports=[TENNIS_ONLY_SPORT], start_at_after=cutoff
+            )
+        except TypeError:
+            try:
+                events = repo.events_for_resolution(
+                    event_uids=requested, sports=[TENNIS_ONLY_SPORT]
+                )
+            except TypeError:
+                events = tennis_only(repo.events_for_resolution())
+                if event_uid:
+                    events = [e for e in events if e.event_uid == event_uid]
         finished = self._finished_event_uids(repo)
         events = [e for e in events if e.event_uid not in finished]
         events = self._active_events(events)
         labels = self._event_labels(events)
-        if event_uid:
-            events = [e for e in events if e.event_uid == event_uid]
+        if not event_uid:
+            events = events[:150]
         rows: list[dict[str, Any]] = []
+        event_uids = [e.event_uid for e in events]
+        try:
+            snaps_by_event = repo.last_snapshots_many(event_uids)
+        except Exception:
+            snaps_by_event = {uid: repo.last_snapshots(uid) for uid in event_uids}
         for event in events:
             by_key: dict[tuple[str, float | None], list[Any]] = {}
-            for snap in repo.last_snapshots(event.event_uid):
+            for snap in snaps_by_event.get(event.event_uid, []):
                 line = getattr(snap, "line", None)
                 key = (str(snap.market), float(line) if line is not None else None)
                 by_key.setdefault(key, []).append(snap)
@@ -674,9 +740,15 @@ class StreamlitRuntime:
         except Exception:
             logger.debug("dashboard: failed to read predictions", exc_info=True)
             return []
+        event_uids = [str(r.get("event_uid")) for r in rows if r.get("event_uid")]
         events = []
         try:
-            events = repo.events_for_resolution()
+            try:
+                events = repo.events_for_resolution(
+                    event_uids=event_uids, sports=[TENNIS_ONLY_SPORT]
+                )
+            except TypeError:
+                events = repo.events_for_resolution()
         except Exception:
             logger.debug("dashboard: failed to read events for predictions", exc_info=True)
             events = []
@@ -787,14 +859,31 @@ class StreamlitRuntime:
                 "n_results": 0,
                 "paper_only": True,
             }
-        events = tennis_only(repo.events_for_resolution())
-        results = repo.results()
         result = settled_prediction_report(repo)
+        # Only the row counts are displayed; materialising 36k event objects
+        # and 36k result dicts on every render is pure overhead.
+        n_events = n_results = 0
+        try:
+            with repo.connection(read_only=True) as conn:
+                n_events = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM canonical_events WHERE sport = ?",
+                        (TENNIS_ONLY_SPORT,),
+                    ).fetchone()[0]
+                )
+                n_results = int(conn.execute("SELECT COUNT(*) FROM results").fetchone()[0])
+        except Exception:
+            logger.debug("dashboard: failed to count backtest rows", exc_info=True)
+            n_results = len(repo.results())
+            try:
+                n_events = len(repo.events_for_resolution(sports=[TENNIS_ONLY_SPORT]))
+            except TypeError:
+                n_events = len(tennis_only(repo.events_for_resolution()))
         return {
             "report": result["report"],
             "summary": {k: v for k, v in result.items() if k != "report"},
-            "n_events": len(events),
-            "n_results": len(results),
+            "n_events": n_events,
+            "n_results": n_results,
             "paper_only": True,
         }
 
@@ -891,7 +980,9 @@ class StreamlitRuntime:
         # Aggregate calibration only over winner markets; line markets carry
         # different base rates and would distort the headline numbers.
         winner_df = df[df["market"] == "match_winner"] if "market" in df.columns else df
-        actual_mean = cast(pd.Series, pd.to_numeric(winner_df.get("actual"), errors="coerce")).mean()
+        actual_mean = cast(
+            pd.Series, pd.to_numeric(winner_df.get("actual"), errors="coerce")
+        ).mean()
         brier_mean = cast(pd.Series, pd.to_numeric(winner_df.get("brier"), errors="coerce")).mean()
         st.metric(
             "Paired-outcome hit rate",
@@ -1270,9 +1361,14 @@ class StreamlitRuntime:
             st.info("Score distributions are not available yet. Run the trainer first.")
             return
         provider = st.selectbox("Distribution", ["blend", "empirical", "markov"], index=0)
+        event_uids = sorted({str(row.get("event_uid")) for row in distributions})
+        try:
+            snaps_by_event = self.repository.last_snapshots_many(event_uids)
+        except Exception:
+            snaps_by_event = {uid: self.repository.last_snapshots(uid) for uid in event_uids}
         snapshots: list[Any] = []
-        for event_uid in sorted({str(row.get("event_uid")) for row in distributions}):
-            snapshots.extend(self.repository.last_snapshots(event_uid))
+        for event_uid in event_uids:
+            snapshots.extend(snaps_by_event.get(event_uid, []))
         rows = score_market_rows(distributions, snapshots, provider)
         if not rows:
             st.info("No fresh market quotes for stored score distributions.")
@@ -1851,7 +1947,12 @@ class StreamlitRuntime:
             try:
                 repo = self.repository
                 if repo is not None:
-                    labels = self._event_labels(repo.events_for_resolution())
+                    pred_uids = [str(p.event_uid) for p in preds if getattr(p, "event_uid", None)]
+                    try:
+                        events = repo.events_for_resolution(event_uids=pred_uids)
+                    except TypeError:
+                        events = repo.events_for_resolution()
+                    labels = self._event_labels(events)
             except Exception:
                 logger.debug(
                     "dashboard: failed to load event labels for report table", exc_info=True
@@ -1896,8 +1997,21 @@ class StreamlitRuntime:
         import pandas as pd
 
         c1, c2, c3 = st.columns(3)
-        n_events = len(repo.events_for_resolution()) if repo is not None else 0
-        n_results = len(repo.results()) if repo is not None else 0
+        n_events = 0
+        n_results = 0
+        if repo is not None:
+            try:
+                with repo.connection(read_only=True) as conn:
+                    n_events = int(
+                        conn.execute("SELECT COUNT(*) FROM canonical_events").fetchone()[0]
+                    )
+                    n_results = int(conn.execute("SELECT COUNT(*) FROM results").fetchone()[0])
+            except Exception:
+                try:
+                    n_events = len(repo.events_for_resolution())
+                    n_results = len(repo.results())
+                except Exception:
+                    n_events = n_results = 0
         c1.metric("Canonical events", n_events)
         c2.metric("Stored results", n_results)
         c3.metric("Adapters", len(rows))

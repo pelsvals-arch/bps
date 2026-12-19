@@ -58,7 +58,9 @@ def test_forecast_quality_report_scores_model_and_market(tmp_path):
     assert report["sample_type"] == "historical_settled_predictions_not_oof"
     assert "not out-of-sample" in report["warning"]
     assert report["model"]["n"] == 2
-    assert math.isclose(report["model"]["brier"], 0.16)
+    # Result: Djokovic (canonical p1) beat Alcaraz (p2) 2-0 => p1 actual=1.
+    # q1 predicted p1 with prob 0.4 (actual 1), q2 predicted p2 with prob 0.6 (actual 0).
+    assert math.isclose(report["model"]["brier"], 0.36)
     assert report["market"]["n"] == 2
     assert math.isclose(report["market"]["brier_market"], 0.25)
 

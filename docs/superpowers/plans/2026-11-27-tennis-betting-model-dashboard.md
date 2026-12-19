@@ -50,13 +50,14 @@ def test_welo_updates_more_for_decisive_score():
     decisive.update("A", "B", 1.0, weight=_welo_weight(score_margin("6-0 6-0")))
     assert decisive.get("A") > close.get("A")
 
+
 def test_welo_missing_score_uses_neutral_weight():
     assert _welo_weight(score_margin(None)) == 1.0
 ```
 
 - [ ] **Step 2: Run tests and verify RED**
 
-Run: `PYTHONPATH=src .venv/bin/pytest tests/models/test_baseline_welo.py -q`  
+Run: `PYTHONPATH=src .venv/bin/pytest tests/models/test_baseline_welo.py -q`
 Expected: FAIL because `score_margin` and `weight` do not exist.
 
 - [ ] **Step 3: Implement minimal code**
@@ -65,7 +66,7 @@ Add `score_margin()` parsing the two score numbers via regex and returning `abs(
 
 - [ ] **Step 4: Run tests and verify GREEN**
 
-Run: `PYTHONPATH=src .venv/bin/pytest tests/models/test_baseline_welo.py -q`  
+Run: `PYTHONPATH=src .venv/bin/pytest tests/models/test_baseline_welo.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -96,8 +97,10 @@ def test_walk_forward_oof_returns_only_test_fold_rows():
     assert len(oof) == 9  # folds after the first training row
     assert all(0.0 <= p <= 1.0 for p, _ in oof)
 
+
 def test_blend_ignores_market_when_coverage_is_below_two():
     assert apply_blend(0.60, 0.90, 0.0) == 0.60
+
 
 def test_kelly_half_cap_and_floor():
     assert kelly_fraction(0.60, 2.0) == 0.10  # f=0.2, half=0.1
@@ -107,7 +110,7 @@ def test_kelly_half_cap_and_floor():
 
 - [ ] **Step 2: Run tests and verify RED**
 
-Run: `PYTHONPATH=src .venv/bin/pytest tests/analytics/test_calibration.py tests/models/test_trainer.py -q`  
+Run: `PYTHONPATH=src .venv/bin/pytest tests/analytics/test_calibration.py tests/models/test_trainer.py -q`
 Expected: FAIL because the new helpers do not exist.
 
 - [ ] **Step 3: Implement minimal code**
@@ -116,7 +119,7 @@ In `calibration.py`, add `fit_blend_alpha()` minimizing Brier over candidate alp
 
 - [ ] **Step 4: Run tests and verify GREEN**
 
-Run: `PYTHONPATH=src .venv/bin/pytest tests/analytics/test_calibration.py tests/models/test_trainer.py -q`  
+Run: `PYTHONPATH=src .venv/bin/pytest tests/analytics/test_calibration.py tests/models/test_trainer.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -149,7 +152,7 @@ def test_market_depth_aggregates_snapshots_by_event_market_line(tmp_path):
 
 - [ ] **Step 2: Run tests and verify RED**
 
-Run: `PYTHONPATH=src .venv/bin/pytest tests/app/test_dashboard_aggregation.py -q`  
+Run: `PYTHONPATH=src .venv/bin/pytest tests/app/test_dashboard_aggregation.py -q`
 Expected: FAIL because `market_depth()` still returns per-bookmaker rows.
 
 - [ ] **Step 3: Implement minimal code**
@@ -158,7 +161,7 @@ Group `repo.last_snapshots()` by `(event_uid, market, line)`, compute best odds 
 
 - [ ] **Step 4: Run tests and verify GREEN**
 
-Run: `PYTHONPATH=src .venv/bin/pytest tests/app/test_dashboard_aggregation.py -q`  
+Run: `PYTHONPATH=src .venv/bin/pytest tests/app/test_dashboard_aggregation.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -184,7 +187,7 @@ Include the book list, WElo/Kovalchik, Bradley–Terry, de-vig/Kelly, calibratio
 
 - [ ] **Step 2: Run the full suite**
 
-Run: `PYTHONPATH=src .venv/bin/pytest -q`  
+Run: `PYTHONPATH=src .venv/bin/pytest -q`
 Expected: PASS.
 
 - [ ] **Step 3: Commit**

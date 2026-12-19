@@ -79,8 +79,10 @@ def _write_model_artifact(checkpoint_dir: str | Path, artifact: ModelArtifact) -
     directory = Path(checkpoint_dir)
     directory.mkdir(parents=True, exist_ok=True)
     path = artifact_path(directory)
-    _atomic_write_bytes(path, pickle.dumps(artifact, protocol=5))
+    payload = pickle.dumps(artifact, protocol=5)
+    _atomic_write_bytes(path, payload)
     metadata = {
+        "payload_sha256": hashlib.sha256(payload).hexdigest(),
         "format": artifact.format,
         "features_version": artifact.features_version,
         "backend_type": artifact.backend_type,
@@ -146,8 +148,10 @@ def _load_pickle_cpu_mapped(path: Path) -> Any:
     class _CPUUnpickler(pickle.Unpickler):
         def find_class(self, module: str, name: str) -> Any:
             if module == "torch.storage" and name == "_load_from_bytes":
+
                 def _load_from_bytes(b: bytes) -> Any:
                     return torch.load(io.BytesIO(b), map_location="cpu", weights_only=False)
+
                 return _load_from_bytes
             return super().find_class(module, name)
 
@@ -172,8 +176,13 @@ def load_model_artifact(
                 logger.debug("No trainer model artifact at %s", path)
                 return None
             try:
-                with path.open("rb") as handle:
-                    artifact = pickle.load(handle)
+                raw = path.read_bytes()
+                meta = _read_sidecar_meta(checkpoint_dir)
+                expected_digest = (meta or {}).get("payload_sha256")
+                if expected_digest and hashlib.sha256(raw).hexdigest() != expected_digest:
+                    logger.warning("artifact payload sha256 mismatch at %s; refusing", path)
+                    return None
+                artifact = pickle.loads(raw)
             except RuntimeError as exc:
                 if "cuda" in str(exc).lower():
                     # Artifact may contain torch tensors saved on CUDA; load on CPU.
@@ -194,6 +203,14 @@ def load_model_artifact(
     except Exception:  # noqa: BLE001 - any bad artifact must not crash the worker
         logger.warning("Could not load trainer model artifact from %s", path, exc_info=True)
         return None
+
+
+def _read_sidecar_meta(checkpoint_dir: str | Path) -> dict[str, Any] | None:
+    try:
+        meta = json.loads(_meta_path(checkpoint_dir).read_text(encoding="utf-8"))
+    except OSError, json.JSONDecodeError:
+        return None
+    return meta if isinstance(meta, dict) else None
 
 
 def read_maintenance_report(checkpoint_dir: str | Path) -> dict[str, Any] | None:

@@ -46,7 +46,7 @@ Add to `tests/markets/test_consensus.py`:
 def test_consensus_uses_median_when_one_book_is_outlier():
     snaps = [
         make_snapshot("a", "p1", 2.0),
-        make_snapshot("a", "p2", 2.0),      # fair p1 = 0.5
+        make_snapshot("a", "p2", 2.0),  # fair p1 = 0.5
         make_snapshot("b", "p1", 1.8),  # fair p1 = 0.55
         make_snapshot("b", "p2", 2.2),
         make_snapshot("c", "p1", 1.11111),  # outlier: fair p1 ~= 0.9

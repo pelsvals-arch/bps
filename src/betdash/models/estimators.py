@@ -33,6 +33,8 @@ def _tabpfn_version(name: str) -> Any:
     if attr is None:
         raise ValueError(f"unknown tabpfn version: {name}")
     return getattr(ModelVersion, attr)
+
+
 _EPS = 1e-12
 
 
@@ -42,22 +44,22 @@ def available_backends() -> list[BackendName]:
     try:
         if importlib.util.find_spec("xgboost") is not None:
             names.append("xgboost")
-    except (ImportError, ValueError):
+    except ImportError, ValueError:
         pass
     try:
         if importlib.util.find_spec("lightgbm") is not None:
             names.append("lightgbm")
-    except (ImportError, ValueError):
+    except ImportError, ValueError:
         pass
     try:
         if importlib.util.find_spec("catboost") is not None:
             names.append("catboost")
-    except (ImportError, ValueError):
+    except ImportError, ValueError:
         pass
     try:
         if importlib.util.find_spec("tabpfn") is not None:
             names.append("tabpfn")
-    except (ImportError, ValueError):
+    except ImportError, ValueError:
         pass
     return names
 
@@ -249,7 +251,7 @@ def _vector(row: dict[str, Any], feature_names: list[str] | None = None) -> list
     for value in values:
         try:
             number = float(value)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             number = 0.0
         out.append(number if math.isfinite(number) else 0.0)
     return out or [0.0]
@@ -355,6 +357,14 @@ def blend_pairs(
     return blended
 
 
+def score_has_value(value: object) -> bool:
+    try:
+        v = float(value)  # type: ignore[arg-type]
+    except TypeError, ValueError:
+        return False
+    return math.isfinite(v)
+
+
 def blend_top_two(
     oof_by_backend: dict[str, list[tuple[float, int, dict[str, Any]]]],
     min_samples: int = 1,
@@ -366,14 +376,18 @@ def blend_top_two(
         for name, pairs in oof_by_backend.items()
         if len(pairs) >= minimum
     }
+    # NaN/empty backends sort last instead of poisoning the ranking.
     ranked = sorted(
         scored,
         key=lambda name: (
-            float(scored[name]["log_loss"]),
+            float(scored[name]["log_loss"])
+            if score_has_value(scored[name]["log_loss"])
+            else math.inf,
             -int(scored[name]["n"]),
             name,
         ),
     )
+    ranked = [name for name in ranked if score_has_value(scored[name]["log_loss"])]
     if len(ranked) < 2:
         return None
     components = ranked[:2]

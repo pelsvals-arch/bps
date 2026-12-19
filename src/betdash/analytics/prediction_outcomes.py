@@ -84,11 +84,11 @@ def _outcome(
         return None
     try:
         comment = str(result["comment"] or "")
-    except (IndexError, KeyError):
+    except IndexError, KeyError:
         comment = ""
     try:
         source = str(result["source"] or "")
-    except (IndexError, KeyError):
+    except IndexError, KeyError:
         source = ""
     winner_side = winner_side_with_source_fallback(str(result["score"] or ""), comment, source)
     if winner_side not in {"left", "right"}:
@@ -110,13 +110,13 @@ def _line_actual(
         return None
     try:
         line_value = float(line)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if not math.isfinite(line_value):
         return None
     try:
         comment = str(result["comment"] or "")
-    except (IndexError, KeyError):
+    except IndexError, KeyError:
         comment = ""
     score = parse_tennis_score(str(result["score"] or ""), comment)
     if score is None or not score.totals_reliable:
@@ -130,11 +130,10 @@ def _line_actual(
     return int(value)
 
 
-
 def _safe_prob(value: Any) -> float | None:
     try:
         p = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if not math.isfinite(p):
         return None
@@ -151,13 +150,13 @@ def _line_failure_reason(
     """Name why ``_line_actual`` returned ``None`` for a line market."""
     try:
         line_value = float(line)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "invalid_line"
     if not math.isfinite(line_value):
         return "invalid_line"
     try:
         comment = str(result["comment"] or "")
-    except (IndexError, KeyError):
+    except IndexError, KeyError:
         comment = ""
     score = parse_tennis_score(str(result["score"] or ""), comment)
     if score is None or not score.totals_reliable:
@@ -255,7 +254,7 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
                                 market, row["line"], row["outcome"], row, side
                             )
                 p = _safe_prob(row["model_prob"])
-            except (TypeError, ValueError, json.JSONDecodeError):
+            except TypeError, ValueError, json.JSONDecodeError:
                 actual, p, reason = None, None, "bad_participants"
             if actual is not None and p is None:
                 reason = "invalid_probability"

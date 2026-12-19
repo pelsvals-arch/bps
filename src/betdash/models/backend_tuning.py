@@ -12,6 +12,7 @@ The grid is evaluated with the same chronological walk-forward folds as
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import math
@@ -237,18 +238,24 @@ def tune_backend(
 
 
 def save_backend_tuning(report: dict[str, Any], path: str | Path | None = None) -> Path:
-    """Persist a tuning report atomically."""
+    """Persist a tuning report atomically, serialized against concurrent writers."""
     target = tuning_path(path)
     _validate_report(report)
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    payload = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    try:
-        temporary.write_text(payload, encoding="utf-8")
-        os.replace(temporary, target)
-    finally:
-        if temporary.exists():
-            temporary.unlink(missing_ok=True)
+    lock_path = target.with_name(target.name + ".lock")
+    with lock_path.open("a+b") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            temporary = target.with_suffix(target.suffix + ".tmp")
+            payload = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+            try:
+                temporary.write_text(payload, encoding="utf-8")
+                os.replace(temporary, target)
+            finally:
+                if temporary.exists():
+                    temporary.unlink(missing_ok=True)
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
     _CACHE.pop(str(target), None)
     return target
 
@@ -258,7 +265,7 @@ def load_backend_tuning(path: str | Path | None = None) -> dict[str, Any] | None
     target = tuning_path(path)
     try:
         payload = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return None
     try:
         _validate_report(payload)

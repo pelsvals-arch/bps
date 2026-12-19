@@ -104,6 +104,9 @@ def test_tabpfn_oof_probabilities_work_with_calibration_and_blend(tmp_path, monk
     constants.ModelVersion = types.SimpleNamespace(V3_5_FAST="v3.5-fast")
     monkeypatch.setitem(sys.modules, "tabpfn", tabpfn)
     monkeypatch.setitem(sys.modules, "tabpfn.constants", constants)
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
 
     trainer = Trainer(
         Repository(str(tmp_path / "oof.db")),

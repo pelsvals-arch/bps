@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
+import types
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -20,6 +22,30 @@ from betdash.results.ingest import ResultRow
 
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
 START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
+
+
+def _install_fake_tabpfn(
+    monkeypatch: pytest.MonkeyPatch,
+    classifier_cls: type,
+    *,
+    cuda_available: bool = False,
+    model_version: object | None = None,
+) -> None:
+    """Provide fake optional tabpfn/torch modules so tests need no extra install."""
+    tabpfn = types.ModuleType("tabpfn")
+    tabpfn.__path__ = []  # type: ignore[attr-defined]
+    tabpfn.TabPFNClassifier = classifier_cls
+    constants = types.ModuleType("tabpfn.constants")
+    constants.ModelVersion = model_version or types.SimpleNamespace(
+        V3_5_FAST=object(),
+        V3_5=object(),
+    )
+    tabpfn.constants = constants
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(is_available=lambda: cuda_available)
+    monkeypatch.setitem(sys.modules, "tabpfn", tabpfn)
+    monkeypatch.setitem(sys.modules, "tabpfn.constants", constants)
+    monkeypatch.setitem(sys.modules, "torch", torch)
 
 
 def _add_future_event(
@@ -222,10 +248,6 @@ def test_trainer_fit_model_returns_tabpfn_backend(
 ):
     from types import SimpleNamespace
 
-    import tabpfn
-    import tabpfn.constants
-    import torch
-
     class FakeTabPFNClassifier:
         @classmethod
         def create_default_for_version(cls, version, device=None, **kwargs):
@@ -238,9 +260,12 @@ def test_trainer_fit_model_returns_tabpfn_backend(
             return self
 
     version = SimpleNamespace(V3_5_FAST=object())
-    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
-    monkeypatch.setattr(tabpfn.constants, "ModelVersion", version)
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda_available)
+    _install_fake_tabpfn(
+        monkeypatch,
+        FakeTabPFNClassifier,
+        cuda_available=cuda_available,
+        model_version=version,
+    )
 
     trainer = Trainer(
         _seed_repo(tmp_path),
@@ -268,8 +293,6 @@ def test_trainer_fit_model_returns_tabpfn_backend(
 
 
 def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monkeypatch, caplog):
-    import tabpfn
-
     class FailingTabPFNClassifier:
         @classmethod
         def create_default_for_version(cls, *args, **kwargs):
@@ -278,7 +301,7 @@ def test_trainer_fit_model_falls_back_to_logreg_when_tabpfn_fails(tmp_path, monk
         def fit(self, X, y):
             raise RuntimeError("tabpfn unavailable")
 
-    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FailingTabPFNClassifier)
+    _install_fake_tabpfn(monkeypatch, FailingTabPFNClassifier)
 
     trainer = Trainer(
         _seed_repo(tmp_path),
@@ -520,8 +543,6 @@ def test_build_metrics_does_not_overwrite_selected_backend(tmp_path):
 
 
 def test_build_metrics_records_tabpfn_backend_metadata(tmp_path, monkeypatch):
-    import tabpfn
-
     class FakeTabPFNModel:
         def fit(self, X, y):
             return self
@@ -534,7 +555,7 @@ def test_build_metrics_records_tabpfn_backend_metadata(tmp_path, monkeypatch):
         def create_default_for_version(cls, *args, **kwargs):
             return FakeTabPFNModel()
 
-    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+    _install_fake_tabpfn(monkeypatch, FakeTabPFNClassifier)
 
     trainer = Trainer(
         _seed_repo(tmp_path),
@@ -710,9 +731,7 @@ def test_walk_forward_oof_works_with_tabpfn_backend(tmp_path, monkeypatch):
         def create_default_for_version(cls, *args, **kwargs):
             return FakeTabPFNModel()
 
-    import tabpfn
-
-    monkeypatch.setattr(tabpfn, "TabPFNClassifier", FakeTabPFNClassifier)
+    _install_fake_tabpfn(monkeypatch, FakeTabPFNClassifier)
     rows = [
         {"event_uid": str(i), "actual": i % 2, "features": {"f": float(i % 2)}} for i in range(10)
     ]

@@ -31,7 +31,7 @@ def _clean_rows(rows: Sequence[Row]) -> list[Row]:
             model_p = float(row["model_prob"])
             market_p = float(row["market_prob"])
             actual = int(row["actual"])
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             continue
         if not math.isfinite(model_p) or not math.isfinite(market_p) or actual not in (0, 1):
             continue
@@ -84,7 +84,7 @@ def oof_performance_report(
     for row in clean:
         try:
             coverage = int(row.get("coverage") or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             coverage = 0
         if coverage < 1:
             continue
@@ -97,7 +97,7 @@ def oof_performance_report(
         if clv is not None:
             try:
                 value = float(clv)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 value = None
             if value is not None and math.isfinite(value):
                 clvs.append(value)

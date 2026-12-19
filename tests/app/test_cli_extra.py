@@ -275,8 +275,9 @@ def test_refresh_results_command(monkeypatch) -> None:
     monkeypatch.setattr(
         cli,
         "ingest_recent_results",
-        lambda repo, days=3, tours=("atp", "wta"): calls.append((repo, days, tours))
-        or {"fetched": 2, "stored": 1, "duplicates": 1},
+        lambda repo, days=3, tours=("atp", "wta"): (
+            calls.append((repo, days, tours)) or {"fetched": 2, "stored": 1, "duplicates": 1}
+        ),
     )
 
     result = _invoke(["refresh-results", "--days", "5", "--tour", "atp"])
@@ -742,10 +743,9 @@ def test_main_ingest_tennis(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         ingest_module,
         "ingest_tennis_results_report",
-        lambda source, repo, create_missing_events=False: calls.append(
-            (source, repo, create_missing_events)
-        )
-        or Report(),
+        lambda source, repo, create_missing_events=False: (
+            calls.append((source, repo, create_missing_events)) or Report()
+        ),
     )
 
     assert cli.main(["--ingest-tennis", "https://x", "--create-missing-events"]) == 0

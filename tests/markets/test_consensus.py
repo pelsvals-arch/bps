@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 from betdash.db.repository import Snapshot
 from betdash.markets.consensus import best_price, consensus_prob
 from betdash.markets.de_vig import implied_probs
@@ -201,13 +203,46 @@ def test_clv_excluded_without_closing_snapshot():
     assert clv_included(False) is False
 
 
+def test_consensus_prob_supports_power_devig_method():
+    # For a fair 2-way market, all methods should agree.
+    snaps = [
+        make_snapshot("a", "p1", 2.0),
+        make_snapshot("a", "p2", 2.0),
+        make_snapshot("b", "p1", 2.0),
+        make_snapshot("b", "p2", 2.0),
+    ]
+    p_prop, c1 = consensus_prob(snaps, "p1", method="proportional")
+    p_power, c2 = consensus_prob(snaps, "p1", method="power")
+    p_shin, c3 = consensus_prob(snaps, "p1", method="shin")
+    assert c1 == c2 == c3 == 2
+    assert p_prop == pytest.approx(0.5)
+    assert p_power == pytest.approx(0.5)
+    assert p_shin == pytest.approx(0.5)
+
+
+def test_consensus_prob_shin_differs_on_skewed_margin():
+    # Skewed 3-way market; shin should differ slightly from proportional.
+    snaps = [
+        make_snapshot("a", "p1", 1.5),
+        make_snapshot("a", "p2", 3.5),
+        make_snapshot("a", "p3", 6.0),
+        make_snapshot("b", "p1", 1.5),
+        make_snapshot("b", "p2", 3.5),
+        make_snapshot("b", "p3", 6.0),
+    ]
+    p_prop, _ = consensus_prob(snaps, "p1", method="proportional")
+    p_shin, _ = consensus_prob(snaps, "p1", method="shin")
+    assert p_shin != p_prop
+    assert p_shin > p_prop  # favorite gets more under Shin
+
+
 def test_consensus_skips_books_whose_de_vig_fails(monkeypatch):
     from betdash.markets import consensus as consensus_module
 
-    def boom(odds):
+    def boom(odds, method="proportional"):
         raise ValueError("invalid odds total")
 
-    monkeypatch.setattr(consensus_module, "implied_probs", boom)
+    monkeypatch.setattr(consensus_module, "devig_probs", boom)
     snaps = [make_snapshot("a", "p1", 2.0), make_snapshot("a", "p2", 2.0)]
 
     prob, coverage = consensus_prob(snaps, "p1")
@@ -219,7 +254,9 @@ def test_consensus_skips_books_whose_de_vig_fails(monkeypatch):
 def test_consensus_skips_out_of_range_outcome_probability(monkeypatch):
     from betdash.markets import consensus as consensus_module
 
-    monkeypatch.setattr(consensus_module, "implied_probs", lambda odds: [-0.1, 1.1])
+    monkeypatch.setattr(
+        consensus_module, "devig_probs", lambda odds, method="proportional": [-0.1, 1.1]
+    )
     snaps = [make_snapshot("a", "p1", 2.0), make_snapshot("a", "p2", 2.0)]
 
     prob, coverage = consensus_prob(snaps, "p1")

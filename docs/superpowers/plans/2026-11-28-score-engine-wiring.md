@@ -51,9 +51,11 @@ DIST = {
     ((7, 6), (6, 4)): 0.1,
 }
 
+
 def test_helper_renormalizes_requested_outcomes():
     got = market_probabilities_for_outcomes(DIST, "match_winner", None, {"p1", "p2"})
     assert got == {"p1": 0.7, "p2": 0.3}
+
 
 def test_helper_drops_push_and_renormalizes():
     got = market_probabilities_for_outcomes(
@@ -62,10 +64,14 @@ def test_helper_drops_push_and_renormalizes():
     assert set(got) == {"over", "under"}
     assert abs(sum(got.values()) - 1.0) < 1e-9
 
+
 def test_helper_returns_empty_when_no_resolvable_mass():
-    assert market_probabilities_for_outcomes(
-        {((6, 6), (7, 5)): 1.0}, "set_total", 12.0, {"over", "under"}, set_index=9
-    ) == {}
+    assert (
+        market_probabilities_for_outcomes(
+            {((6, 6), (7, 5)): 1.0}, "set_total", 12.0, {"over", "under"}, set_index=9
+        )
+        == {}
+    )
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -114,39 +120,71 @@ DIST = {
     ((7, 6), (6, 4)): 0.1,
 }
 
+
 def test_market_probs_uses_score_distribution_for_total():
     got = Trainer._market_probs(
-        None, "total_points", 21.5, {"over": (0.5, None), "under": (0.5, None)},
-        0.6, None, alpha=0.0, score_distribution=DIST,
+        None,
+        "total_points",
+        21.5,
+        {"over": (0.5, None), "under": (0.5, None)},
+        0.6,
+        None,
+        alpha=0.0,
+        score_distribution=DIST,
     )
     assert set(got) == {"over", "under"}
     assert got["under"] > got["over"]
 
+
 def test_market_probs_blends_score_with_market_when_alpha_is_positive():
     market_only = Trainer._market_probs(
-        None, "spread", 1.5, {"p1": (2.0, None), "p2": (8.0, None)},
-        0.6, None, alpha=1.0,
+        None,
+        "spread",
+        1.5,
+        {"p1": (2.0, None), "p2": (8.0, None)},
+        0.6,
+        None,
+        alpha=1.0,
     )
     blended = Trainer._market_probs(
-        None, "spread", 1.5, {"p1": (2.0, None), "p2": (8.0, None)},
-        0.6, None, alpha=0.5, score_distribution=DIST,
+        None,
+        "spread",
+        1.5,
+        {"p1": (2.0, None), "p2": (8.0, None)},
+        0.6,
+        None,
+        alpha=0.5,
+        score_distribution=DIST,
     )
     assert blended["p1"] < market_only["p1"]
 
+
 def test_market_probs_uses_score_probs_when_market_is_incomplete():
     got = Trainer._market_probs(
-        None, "game_handicap", 1.5, {"p1": (2.0, None)},
-        0.6, None, alpha=1.0, score_distribution=DIST,
+        None,
+        "game_handicap",
+        1.5,
+        {"p1": (2.0, None)},
+        0.6,
+        None,
+        alpha=1.0,
+        score_distribution=DIST,
     )
     assert set(got) == {"p1", "p2"}
 
+
 def test_market_probs_falls_back_without_score_distribution():
     got = Trainer._market_probs(
-        None, "game_handicap", 1.5, {"p1": (2.0, None), "p2": (2.0, None)},
-        0.6, None,
+        None,
+        "game_handicap",
+        1.5,
+        {"p1": (2.0, None), "p2": (2.0, None)},
+        0.6,
+        None,
     )
     assert set(got) == {"p1", "p2"}
     assert abs(sum(got.values()) - 1.0) < 1e-9
+
 
 def test_match_winner_ignores_score_distribution():
     base = Trainer._market_probs(None, "match_winner", None, {}, 0.65, None)
@@ -205,18 +243,24 @@ from betdash.normalize.models import CanonicalEvent
 
 DIST = {((6, 4), (6, 3)): 1.0}
 
+
 def test_generate_predictions_passes_blend_distribution(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "feed.db"))
     init_db(repo.path)
-    repo.upsert_canonical_event(CanonicalEvent(
-        event_uid="feed-match", sport="tennis", league="ATP",
-        participant_ids=("p1", "p2"),
-        start_at=datetime.now(timezone.utc) + timedelta(hours=1),
-        mapping_confidence=1.0,
-    ))
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="feed-match",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("p1", "p2"),
+            start_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            mapping_confidence=1.0,
+        )
+    )
     trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     monkeypatch.setattr(
-        trainer, "_score_distribution_rows",
+        trainer,
+        "_score_distribution_rows",
         lambda *args, **kwargs: [{"provider": "blend", "distribution": DIST}],
     )
     seen = {}
@@ -227,9 +271,7 @@ def test_generate_predictions_passes_blend_distribution(tmp_path, monkeypatch):
         return original(*args, **kwargs)
 
     monkeypatch.setattr(trainer, "_market_probs", capture)
-    trainer._generate_predictions(
-        "run", None, {"tennis": EloRating()}, {"tennis": GlickoRating()}
-    )
+    trainer._generate_predictions("run", None, {"tennis": EloRating()}, {"tennis": GlickoRating()})
     assert seen.get("score_distribution") == DIST
 ```
 

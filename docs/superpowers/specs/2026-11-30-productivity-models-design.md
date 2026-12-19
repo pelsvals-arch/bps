@@ -69,6 +69,7 @@ class EdgeResult:
     coverage: int
     freshness_sec: float | None
 
+
 def model_edge(
     model_prob: float,
     implied_prob: float | None,
@@ -116,10 +117,13 @@ Holdout: `split_oof_holdout(rows, holdout_frac=0.2)`, `fit_blend_alpha`/`fit_iso
 ```python
 BackendName = Literal["logreg", "hist_gb", "catboost", "xgboost"]
 
+
 def available_backends() -> list[BackendName]: ...
 def fit_backend(name: BackendName, X: list[list[float]], y: list[int]) -> Any: ...
 def predict_backend(model: Any, features: dict[str, float]) -> float: ...
-def compare_backends(rows: list[dict[str, Any]], names: list[BackendName]) -> dict[str, dict[str, float]]: ...
+def compare_backends(
+    rows: list[dict[str, Any]], names: list[BackendName]
+) -> dict[str, dict[str, float]]: ...
 ```
 
 - `logreg`: текущая `LogisticRegression(max_iter=500)`;

@@ -64,9 +64,7 @@ def test_fit_model_skips_comparison_and_uses_preferred_backend(tmp_path, monkeyp
     monkeypatch.setattr("betdash.models.trainer.collect_backend_oof", fail_comparison)
     monkeypatch.setattr("betdash.models.trainer.fit_backend", fake_fit)
 
-    model = trainer._fit_model(
-        rows, skip_comparison=True, preferred_backend="hist_gb"
-    )
+    model = trainer._fit_model(rows, skip_comparison=True, preferred_backend="hist_gb")
 
     assert model == {
         "type": "hist_gb",
@@ -165,9 +163,7 @@ def test_fit_model_falls_back_to_logreg_when_preferred_backend_fails(tmp_path, m
 
     monkeypatch.setattr("betdash.models.trainer.fit_backend", fake_fit)
 
-    model = trainer._fit_model(
-        rows, skip_comparison=True, preferred_backend="hist_gb"
-    )
+    model = trainer._fit_model(rows, skip_comparison=True, preferred_backend="hist_gb")
 
     assert model is not None
     assert model["type"] == "logreg"

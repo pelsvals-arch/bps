@@ -124,7 +124,7 @@ def normalize_odds(payload: Mapping[str, Any]) -> list[OddsQuote]:
             raw_line = selection.get("handicap")
             try:
                 line = None if raw_line is None else float(raw_line)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             side = str(selection.get("selection") or "").lower()
             by_line.setdefault(line, {})[side] = selection
@@ -146,7 +146,7 @@ def normalize_odds(payload: Mapping[str, Any]) -> list[OddsQuote]:
                 continue
             try:
                 odds1, odds2 = float(raw1), float(raw2)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             if odds1 <= 1.0 or odds2 <= 1.0:
                 continue

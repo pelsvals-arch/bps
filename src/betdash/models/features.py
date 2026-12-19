@@ -31,7 +31,7 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
     else:
         try:
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
@@ -42,7 +42,7 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     try:
         result = float(value)
         return result if math.isfinite(result) else default
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
 
 
@@ -153,11 +153,16 @@ SACKMANN_CACHE_MAX_ENTRIES = 8
 # Sackmann records only tournament start, not match time. Exclude tournaments
 # that have not conservatively finished rather than risk including later matches.
 SACKMANN_TOURNAMENT_EMBARGO_DAYS = 7
-_SACKMANN_ROWS_CACHE: dict[tuple[str, str, int], list[tuple[Any, ...]]] = {}
+_SACKMANN_ROWS_CACHE: dict[
+    tuple[str, str, int, int] | tuple[str, str, int], list[tuple[Any, ...]]
+] = {}
 
 
-def _remember_sackmann_rows(cache_key: tuple[str, str, int], rows: list[tuple[Any, ...]]) -> None:
-    db_key, cutoff, _ = cache_key
+def _remember_sackmann_rows(
+    cache_key: tuple[str, str, int, int] | tuple[str, str, int], rows: list[tuple[Any, ...]]
+) -> None:
+    # Tolerate legacy 3-element keys (db_key, cutoff, total).
+    db_key, cutoff = cache_key[0], cache_key[1]
     for stale in [key for key in _SACKMANN_ROWS_CACHE if key[0] == db_key and key[1] == cutoff]:
         del _SACKMANN_ROWS_CACHE[stale]
     while len(_SACKMANN_ROWS_CACHE) >= SACKMANN_CACHE_MAX_ENTRIES:
@@ -199,16 +204,17 @@ def _tennis_sackmann_features(
     try:
         with repo.connection() as conn:
             conn.execute("SELECT 1 FROM sackmann_matches LIMIT 1")
-            total = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM sackmann_matches WHERE tourney_date < ? AND tourney_date >= ?",
-                    (tournament_cutoff, window_start),
-                ).fetchone()[0]
-            )
+            row = conn.execute(
+                "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM sackmann_matches WHERE tourney_date < ? AND tourney_date >= ?",
+                (tournament_cutoff, window_start),
+            ).fetchone()
+            total = int(row[0])
+            row_id_max = int(row[1])
     except Exception:
         logger.debug("features: sackmann lookup failed for %s vs %s", p1, p2, exc_info=True)
         return {}
-    cache_key = (db_key, tournament_cutoff, total)
+    # Include a rowid fingerprint so edited/replaced DB contents invalidate stale rows.
+    cache_key = (db_key, tournament_cutoff, total, row_id_max)
     rows = _SACKMANN_ROWS_CACHE.get(cache_key)
     if rows is None:
         with repo.connection() as conn:

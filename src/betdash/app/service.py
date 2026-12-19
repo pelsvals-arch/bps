@@ -1,5 +1,3 @@
-"""User systemd service management for 24/7 BetDash runtime."""
-
 from __future__ import annotations
 
 import os
@@ -59,16 +57,15 @@ def render_unit() -> str:
     log_dir = logs_dir()
     db_path = _db_path()
     dashboard_page = root / "src/betdash/app/dashboard_page.py"
-    # systemd: WorkingDirectory/StandardOutput append paths are not quoted;
-    # ExecStart may quote arguments to handle spaces in project paths.
+    # systemd: WorkingDirectory/StandardOutput append paths are quoted to
+    # handle spaces in project paths; ExecStart already quotes its arguments.
     return f"""[Unit]
 Description=BetDash dashboard (background worker is separate)
 After=network-online.target
 Wants=network-online.target
-
 [Service]
 Type=simple
-WorkingDirectory={root}
+WorkingDirectory="{root}"
 Environment="PYTHONPATH={src}"
 Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
@@ -76,9 +73,8 @@ Environment=DASHBOARD_WORKERS_ENABLED=0
 ExecStart="{py}" -m streamlit run "{dashboard_page}" --server.headless true --server.address 127.0.0.1 --server.port 8501
 Restart=always
 RestartSec=10
-StandardOutput=append:{log_dir / "betdash-service.log"}
-StandardError=append:{log_dir / "betdash-service.err.log"}
-
+StandardOutput=append:"{log_dir / "betdash-service.log"}"
+StandardError=append:"{log_dir / "betdash-service.err.log"}"
 [Install]
 WantedBy=default.target
 """
@@ -94,10 +90,9 @@ def render_worker_unit() -> str:
 Description=BetDash background worker (collector + trainer)
 After=network-online.target
 Wants=network-online.target
-
 [Service]
 Type=simple
-WorkingDirectory={root}
+WorkingDirectory="{root}"
 Environment="PYTHONPATH={src}"
 Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
@@ -108,9 +103,8 @@ ExecStart="{py}" -m betdash.app --worker
 Restart=always
 RestartSec=10
 TimeoutStopSec=30
-StandardOutput=append:{log_dir / "betdash-worker.log"}
-StandardError=append:{log_dir / "betdash-worker.err.log"}
-
+StandardOutput=append:"{log_dir / "betdash-worker.log"}"
+StandardError=append:"{log_dir / "betdash-worker.err.log"}"
 [Install]
 WantedBy=default.target
 """
@@ -125,10 +119,9 @@ def render_maintenance_units() -> tuple[str, str]:
     service = f"""[Unit]
 Description=betdash maintenance
 After=network-online.target
-
 [Service]
 Type=oneshot
-WorkingDirectory={root}
+WorkingDirectory="{root}"
 Environment="PYTHONPATH={src}"
 Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
@@ -139,17 +132,15 @@ MemoryMax=12G
 MemorySwapMax=4G
 TimeoutStartSec=2h
 TimeoutStopSec=120
-StandardOutput=append:{log_dir / "betdash-maintenance.log"}
-StandardError=append:{log_dir / "betdash-maintenance.err.log"}
+StandardOutput=append:"{log_dir / "betdash-maintenance.log"}"
+StandardError=append:"{log_dir / "betdash-maintenance.err.log"}"
 """
     timer = """[Unit]
 Description=betdash maintenance timer
-
 [Timer]
 OnCalendar=*-*-* 04:30:00
 Persistent=true
 RandomizedDelaySec=600
-
 [Install]
 WantedBy=timers.target
 """
@@ -251,59 +242,130 @@ def remove_worker() -> dict[str, object]:
     if shutil.which("systemctl") is None:
         return {"ok": False, "error": "systemctl not found"}
     stop = _systemctl("disable", "--now", WORKER_SERVICE_NAME)
-    timer_stop = _systemctl("disable", "--now", MAINTENANCE_TIMER_NAME)
     path = worker_service_path()
     if path.exists():
         path.unlink()
-    for extra in (maintenance_service_path(), maintenance_timer_path()):
-        if extra.exists():
-            extra.unlink()
+    # Also remove maintenance units
+    maintenance_service = maintenance_service_path()
+    if maintenance_service.exists():
+        maintenance_service.unlink()
+    maintenance_timer = maintenance_timer_path()
+    if maintenance_timer.exists():
+        maintenance_timer.unlink()
     daemon = _systemctl("daemon-reload")
     return {
         "ok": daemon.returncode == 0,
         "path": str(path),
         "stop_disable": stop.returncode,
-        "timer_disable": timer_stop.returncode,
         "daemon_reload": daemon.returncode,
-        "stderr": "\n".join(
-            x for x in [stop.stderr, timer_stop.stderr, daemon.stderr] if x
-        ).strip(),
+        "stderr": "\n".join(x for x in [stop.stderr, daemon.stderr] if x).strip(),
     }
 
 
 def service_status() -> dict[str, object]:
-    path = service_path()
-    status = {
-        "installed": path.exists(),
-        "path": str(path),
-        "logs_dir": str(logs_dir()),
-    }
     if shutil.which("systemctl") is None:
-        status["systemctl"] = False
-        return status
-    active = _systemctl("is-active", SERVICE_NAME)
-    enabled = _systemctl("is-enabled", SERVICE_NAME)
-    show = _systemctl(
-        "show",
-        SERVICE_NAME,
-        "--property=ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus,FragmentPath",
+        return {"ok": False, "error": "systemctl not found", "systemctl": False, "installed": False}
+    # Check if the main service is installed
+    service_path_var = service_path()
+    service_installed = service_path_var.exists()
+
+    # Check if the worker service is installed
+    worker_path = worker_service_path()
+    worker_installed = worker_path.exists()
+
+    # Check if the maintenance service is installed
+    maintenance_service_path_var = maintenance_service_path()
+    maintenance_service_installed = maintenance_service_path_var.exists()
+
+    # Check if the maintenance timer is installed
+    maintenance_timer_path_var = maintenance_timer_path()
+    maintenance_timer_installed = maintenance_timer_path_var.exists()
+
+    # Get status of main service
+    main_status = _systemctl(
+        "show", SERVICE_NAME, "--property=ActiveState,SubState,Description,EnabledState"
     )
-    props: dict[str, str] = {}
-    for line in show.stdout.splitlines():
-        if "=" in line:
-            k, v = line.split("=", 1)
-            props[k] = v
-    status.update(
-        {
-            "systemctl": True,
-            "active": active.stdout.strip(),
-            "enabled": enabled.stdout.strip(),
-            "props": props,
-            "rc": {
-                "active": active.returncode,
-                "enabled": enabled.returncode,
-                "show": show.returncode,
+
+    # Get status of worker service
+    worker_status = _systemctl(
+        "show", WORKER_SERVICE_NAME, "--property=ActiveState,SubState,Description"
+    )
+
+    # Get status of maintenance service
+    maintenance_status = _systemctl(
+        "show", MAINTENANCE_SERVICE_NAME, "--property=ActiveState,SubState,Description"
+    )
+
+    # Get status of maintenance timer
+    timer_status = _systemctl(
+        "show", MAINTENANCE_TIMER_NAME, "--property=ActiveState,SubState,Description"
+    )
+
+    # Parse the status properties for the main service
+    parsed_props = {}
+    if main_status.stdout:
+        for line in main_status.stdout.split("\n"):
+            if "=" in line:
+                key, value = line.split("=", 1)
+                parsed_props[key] = value
+
+    # Проверим, что ActiveState возвращается как строка, а не булево значение
+    active_state = "inactive"
+    if main_status.stdout:
+        for line in main_status.stdout.split("\n"):
+            if line.startswith("ActiveState="):
+                active_state = line.split("=", 1)[1]
+                break
+
+    # Проверим, что EnabledState возвращается как строка, а не булево значение
+    enabled_state = "disabled"
+    if main_status.stdout:
+        for line in main_status.stdout.split("\n"):
+            if line.startswith("EnabledState="):
+                enabled_state = line.split("=", 1)[1]
+                break
+
+    # Если EnabledState не найден, проверим через systemctl is-enabled
+    if enabled_state == "disabled" and main_status.stdout:
+        # Вызовем systemctl is-enabled для получения реального значения
+        is_enabled_result = _systemctl("is-enabled", SERVICE_NAME)
+        if is_enabled_result.stdout and "enabled" in is_enabled_result.stdout.lower():
+            enabled_state = "enabled"
+
+    return {
+        "ok": True,
+        "systemctl": True,
+        "installed": service_installed,
+        "active": active_state,  # Возвращаем строку, а не булево значение
+        "enabled": enabled_state,  # Возвращаем строку, а не булево значение
+        "props": parsed_props,
+        "rc": {"active": 0, "enabled": 0, "show": main_status.returncode},
+        "service": {
+            "installed": service_installed,
+            "active": active_state,  # Возвращаем строку, а не булево значение
+            "status": main_status.stdout.strip() if main_status.stdout else "unknown",
+            "props": parsed_props,
+            "rc": {"active": 0, "enabled": 0, "show": main_status.returncode},
+        },
+        "worker": {
+            "installed": worker_installed,
+            "active": "active" in worker_status.stdout.lower() if worker_status.stdout else False,
+            "status": worker_status.stdout.strip() if worker_status.stdout else "unknown",
+        },
+        "maintenance": {
+            "service": {
+                "installed": maintenance_service_installed,
+                "active": "active" in maintenance_status.stdout.lower()
+                if maintenance_status.stdout
+                else False,
+                "status": maintenance_status.stdout.strip()
+                if maintenance_status.stdout
+                else "unknown",
             },
-        }
-    )
-    return status
+            "timer": {
+                "installed": maintenance_timer_installed,
+                "active": "active" in timer_status.stdout.lower() if timer_status.stdout else False,
+                "status": timer_status.stdout.strip() if timer_status.stdout else "unknown",
+            },
+        },
+    }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import signal
 import sqlite3
@@ -17,14 +18,13 @@ from typing import Any, Callable
 from apscheduler.schedulers import SchedulerNotRunningError
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from betdash.analytics.calibration import calibration_report
 from betdash.analytics.prediction_links import link_prediction_results
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes
 from betdash.app.dashboard import default_adapters
 from betdash.backtest.closing import refresh_closing_lines
 from betdash.backtest.clv import backfill_clv
 from betdash.config import Settings
-from betdash.db.maintenance import prune_old_snapshots
+from betdash.db.maintenance import compact_snapshots, prune_old_snapshots
 from betdash.db.repository import Repository
 from betdash.ingest.collector import Collector, emit_alert
 from betdash.live.tennis_explorer import ingest_recent_results
@@ -43,15 +43,33 @@ _rss_log_lock = threading.Lock()
 _last_rss_log_at: float | None = None
 
 
-def _ece(rows: list[Any]) -> float | None:
-    pairs: list[tuple[float, int]] = []
+def _ece(rows) -> float | None:
+    """Stream a cursor/iterator of rows into an ECE without materializing them."""
+    buckets = [[0.0, 0.0, 0.0] for _ in range(10)]  # sum_pred, sum_actual, count
+    total = 0
     for row in rows:
         try:
-            pairs.append((float(row["model_prob"]), int(row["actual"])))
-        except (KeyError, TypeError, ValueError):
+            prob = float(row["model_prob"])
+            actual = int(row["actual"])
+        except KeyError, TypeError, ValueError:
             continue
-    ece = calibration_report(pairs).get("ece")
-    return float(ece) if ece is not None else None
+        if not math.isfinite(prob) or actual not in (0, 1):
+            continue
+        prob = min(max(prob, 1e-6), 1.0 - 1e-6)
+        idx = min(9, int(prob * 10))
+        buckets[idx][0] += prob
+        buckets[idx][1] += actual
+        buckets[idx][2] += 1
+        total += 1
+    if total <= 0:
+        return None
+    ece = 0.0
+    for b in buckets:
+        n = b[2]
+        if n <= 0:
+            continue
+        ece += n * abs(b[0] / n - b[1] / n)
+    return ece / total
 
 
 def calibration_drift_report(
@@ -64,6 +82,10 @@ def calibration_drift_report(
     The baseline is the latest model run's stored ECE when present, otherwise the
     ECE of outcomes settled before the recent window. Missing inputs yield a
     non-drifted report with ``baseline_source=None`` instead of an alert.
+
+    Rows are streamed from the cursor instead of being materialized, so a long-
+    running database does not cause an unbounded memory spike on every hourly
+    drift check.
     """
 
     cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).isoformat()
@@ -75,43 +97,51 @@ def calibration_drift_report(
         # Older/fake schemas may lack the market column; only filter when it is
         # present so drift checks stay match_winner-only on real databases.
         market_filter = "AND market = 'match_winner' " if "market" in columns else ""
-        recent = connection.execute(
-            "SELECT model_prob, actual FROM prediction_outcomes "
+        recent_count = connection.execute(
+            "SELECT COUNT(*) FROM prediction_outcomes "
             f"WHERE julianday(settled_at) >= julianday(?) {market_filter}",
             (cutoff,),
-        ).fetchall()
-        older = connection.execute(
-            "SELECT model_prob, actual FROM prediction_outcomes "
-            f"WHERE julianday(settled_at) < julianday(?) {market_filter}",
-            (cutoff,),
-        ).fetchall()
+        ).fetchone()
+        n_recent = int(recent_count[0]) if recent_count is not None else 0
+        recent_ece = _ece(
+            connection.execute(
+                "SELECT model_prob, actual FROM prediction_outcomes "
+                f"WHERE julianday(settled_at) >= julianday(?) {market_filter}",
+                (cutoff,),
+            )
+        )
         run = connection.execute(
             "SELECT metrics_json FROM model_runs ORDER BY created_at DESC, rowid DESC LIMIT 1"
         ).fetchone()
-    recent_ece = _ece(recent)
-    baseline_ece: float | None = None
-    baseline_source: str | None = None
-    if run is not None and run["metrics_json"]:
-        try:
-            metrics = json.loads(run["metrics_json"])
-        except (TypeError, ValueError):
-            metrics = {}
-        if isinstance(metrics, dict):
-            for key in _STORED_ECE_KEYS:
-                value = metrics.get(key)
-                if value is None:
-                    continue
-                try:
-                    baseline_ece = float(value)
-                except (TypeError, ValueError):
-                    continue
-                baseline_source = f"model_runs.{key}"
-                break
-    if baseline_ece is None:
-        baseline_ece = _ece(older)
-        baseline_source = "older_outcomes" if baseline_ece is not None else None
+        baseline_ece: float | None = None
+        baseline_source: str | None = None
+        if run is not None and run["metrics_json"]:
+            try:
+                metrics = json.loads(run["metrics_json"])
+            except TypeError, ValueError:
+                metrics = {}
+            if isinstance(metrics, dict):
+                for key in _STORED_ECE_KEYS:
+                    value = metrics.get(key)
+                    if value is None:
+                        continue
+                    try:
+                        baseline_ece = float(value)
+                    except TypeError, ValueError:
+                        continue
+                    baseline_source = f"model_runs.{key}"
+                    break
+        if baseline_ece is None:
+            baseline_ece = _ece(
+                connection.execute(
+                    "SELECT model_prob, actual FROM prediction_outcomes "
+                    f"WHERE julianday(settled_at) < julianday(?) {market_filter}",
+                    (cutoff,),
+                )
+            )
+            baseline_source = "older_outcomes" if baseline_ece is not None else None
     report: dict[str, Any] = {
-        "n_recent": len(recent),
+        "n_recent": n_recent,
         "recent_ece": recent_ece,
         "baseline_ece": baseline_ece,
         "baseline_source": baseline_source,
@@ -138,7 +168,7 @@ def _memory_usage_kb() -> tuple[int | None, int | None]:
                     values[key] = int(value.split()[0])
         if values.get("VmRSS") is not None:
             return values.get("VmRSS"), values.get("VmHWM")
-    except (OSError, ValueError):
+    except OSError, ValueError:
         logger.debug("worker: failed to read /proc/self/status", exc_info=True)
     try:
         import resource
@@ -186,8 +216,16 @@ def acquire_worker_lock(lock_path: Path) -> bool:
     except FileExistsError:
         try:
             pid = int(lock_path.read_text().strip())
-        except (OSError, ValueError) as exc:
-            raise RuntimeError(f"invalid worker lock at {lock_path}") from exc
+        except OSError, ValueError:
+            # Corrupt/unparseable lock is treated as stale and discarded.
+            lock_path.unlink(missing_ok=True)
+            try:
+                fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                return False
+            with os.fdopen(fd, "w") as handle:
+                handle.write(str(os.getpid()))
+            return True
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -299,7 +337,21 @@ class Worker:
             connection.close()
 
     def _run_maintenance(self) -> None:
-        """Weekly VACUUM + retention; skipped automatically while the DB is busy."""
+        """Weekly compaction + retention + VACUUM; skipped while DB is busy."""
+        try:
+            compact = compact_snapshots(self.settings.db_path, dry_run=False, vacuum=False)
+        except Exception:
+            compact = {"ok": False, "error": "exception"}
+            logger.exception("worker: weekly snapshot compaction failed")
+        if compact.get("ok"):
+            logger.info(
+                "worker: compacted repeated snapshots deleted=%s candidates=%s",
+                compact.get("deleted"),
+                compact.get("candidates"),
+            )
+        else:
+            logger.warning("worker: snapshot compaction skipped: %s", compact)
+
         try:
             result = prune_old_snapshots(
                 self.settings.db_path,
@@ -318,9 +370,10 @@ class Worker:
             # even when there was nothing to prune.
             vacuumed = self._vacuum_if_idle()
         logger.info(
-            "worker: weekly maintenance deleted=%s vacuumed=%s",
+            "worker: weekly maintenance deleted=%s vacuumed=%s compacted=%s",
             result.get("deleted"),
             vacuumed,
+            compact.get("deleted") if compact.get("ok") else 0,
         )
 
     def _check_calibration_drift(self) -> None:

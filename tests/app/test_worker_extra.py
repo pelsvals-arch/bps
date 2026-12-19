@@ -236,11 +236,15 @@ def test_worker_lock_stale_race_returns_false(
     assert acquire_worker_lock(path) is False
 
 
-def test_worker_lock_with_invalid_content_raises(tmp_path: Path) -> None:
+def test_worker_lock_with_invalid_content_is_treated_as_stale(tmp_path: Path) -> None:
     path = tmp_path / "db.sqlite.worker.lock"
     path.write_text("not-a-pid")
-    with pytest.raises(RuntimeError):
-        acquire_worker_lock(path)
+    assert acquire_worker_lock(path) is True
+    try:
+        # The corrupt placeholder was replaced by a live pid.
+        assert path.read_text(encoding="utf-8").strip() != "not-a-pid"
+    finally:
+        release_worker_lock(path)
 
 
 def test_release_worker_lock_ignores_foreign_and_missing_files(tmp_path: Path) -> None:

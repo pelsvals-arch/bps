@@ -1,4 +1,4 @@
-.PHONY: setup lint format test typecheck audit doctor check run-tray run-dashboard install-service install-autostart pre-commit
+.PHONY: setup lint format format-check test typecheck audit doctor check run-tray run-dashboard install-service install-autostart pre-commit
 
 PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
@@ -16,8 +16,11 @@ lint:
 format:
 	$(VENV)/bin/ruff format src tests scripts
 
+format-check:
+	$(VENV)/bin/ruff format --check src tests scripts
+
 typecheck:
-	PYRIGHT_PYTHON_FORCE_VERSION=latest $(VENV)/bin/pyright
+	$(VENV)/bin/pyright
 
 audit:
 	$(VENV)/bin/pip-audit

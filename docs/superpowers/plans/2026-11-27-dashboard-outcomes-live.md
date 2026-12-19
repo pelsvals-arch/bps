@@ -45,6 +45,8 @@
 ```python
 def test_prediction_outcome_uses_canonical_order(db):
     assert row["brier"] == pytest.approx(0.25)
+
+
 def test_prediction_outcome_ignores_missing_results(db):
     assert backfill_prediction_outcomes(repo)["skipped"] == 1
 ```

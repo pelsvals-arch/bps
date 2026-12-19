@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import sqlite3
@@ -390,7 +389,7 @@ logger = logging.getLogger(__name__)
 class Repository:
     """Append-only access to the local SQLite database."""
 
-    _READY_PATHS: dict[str, str] = {}
+    _READY_PATHS: dict[str, int] = {}
     _READY_LOCK = threading.Lock()
 
     def _ready_key(self) -> str | None:
@@ -411,7 +410,7 @@ class Repository:
         for row in rows:
             try:
                 metrics = json.loads(row["metrics_json"] or "{}")
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 metrics = {}
             runs.append(
                 {
@@ -517,30 +516,44 @@ class Repository:
             payload["error"] = f"{type(exc).__name__}: {exc}"
         return payload
 
-    def _schema_signature(self) -> str:
-        connection = sqlite3.connect(self.path)
+    def _schema_version(self) -> int | None:
+        """Cheap schema fingerprint: SQLite bumps this on every DDL change.
+
+        Reading a single PRAGMA is far cheaper than hashing the whole
+        ``sqlite_master`` on every connection, yet still detects tables/indexes
+        changed by another process or by tests that recreate legacy schemas.
+        """
         try:
-            rows = connection.execute(
-                "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name,tbl_name"
-            ).fetchall()
+            connection = sqlite3.connect(self.path)
+        except sqlite3.Error:
+            return None
+        try:
+            row = connection.execute("PRAGMA schema_version").fetchone()
+            return int(row[0]) if row else None
+        except sqlite3.Error:
+            return None
         finally:
             connection.close()
-        return hashlib.sha256(repr(rows).encode("utf-8")).hexdigest()
 
     def _schema_ready(self) -> bool:
         key = self._ready_key()
         if key is None:
             return False
-        signature = self._schema_signature()
+        version = self._schema_version()
+        if version is None:
+            return False
         with self._READY_LOCK:
-            return self._READY_PATHS.get(key) == signature
+            return self._READY_PATHS.get(key) == version
 
     def _mark_schema_ready(self) -> None:
         key = self._ready_key()
         if key is None:
             return
+        version = self._schema_version()
+        if version is None:
+            return
         with self._READY_LOCK:
-            self._READY_PATHS[key] = self._schema_signature()
+            self._READY_PATHS[key] = version
 
     def __init__(self, path: str, *, init: bool = True):
         self.path = path
@@ -573,6 +586,7 @@ class Repository:
                 self._ensure_adapter_health_columns(connection)
                 self._ensure_bet_risk_columns(connection)
                 self._ensure_new_tables(connection)
+                self._ensure_event_indexes(connection)
                 self._mark_schema_ready()
             yield connection
             if ensure_schema and not read_only:
@@ -581,6 +595,21 @@ class Repository:
             connection.close()
 
     _connect = connection
+
+    @staticmethod
+    def _ensure_event_indexes(connection: sqlite3.Connection) -> None:
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_canonical_events_start_at ON canonical_events(start_at)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_canonical_events_sport_start_at ON canonical_events(sport, start_at)"
+        )
+        # Corrections are rare; a partial index keeps the health-count query
+        # from scanning the whole append-only snapshots table on every render.
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_odds_snapshots_correction "
+            "ON odds_snapshots(correction_type, bookmaker) WHERE correction_type IS NOT NULL"
+        )
 
     @staticmethod
     def _ensure_new_tables(connection: sqlite3.Connection) -> None:
@@ -970,6 +999,48 @@ class Repository:
             rows = connection.execute(sql, tuple(params)).fetchall()
         return [_snapshot_from_row(row) for row in rows]
 
+    def snapshot_history_many(
+        self,
+        requests: list[tuple[str, str | None, str | None, float | None]],
+        *,
+        limit: int = 120,
+    ) -> dict[tuple[str, str | None, str | None, float | None], list[Snapshot]]:
+        """Batched counterpart of :meth:`snapshot_history` for UI hot paths.
+
+        A single query loads the full history for every requested event and the
+        per-key tail is selected in Python. This removes the N+1 pattern where
+        each rendered feed row opened its own SQLite cursor.
+        """
+        result: dict[tuple[str, str | None, str | None, float | None], list[Snapshot]] = {
+            (str(uid or ""), market, outcome, line): [] for uid, market, outcome, line in requests
+        }
+        event_uids = list(dict.fromkeys(str(r[0]) for r in requests if r and r[0]))
+        if not event_uids:
+            return result
+
+        tail = max(1, min(int(limit), 2000))
+        grouped: dict[tuple[str, str | None, str | None, float | None], list[Snapshot]] = {}
+        for offset in range(0, len(event_uids), 500):
+            chunk = event_uids[offset : offset + 500]
+            placeholders = ", ".join("?" for _ in chunk)
+            sql = f"""
+                SELECT event_uid, bookmaker, market, outcome, line, odds_decimal, observed_at,
+                       source_event_id, source_url, adapter_version, is_live,
+                       payload_hash, market_version, correction_type, supersedes, run_id
+                FROM odds_snapshots
+                WHERE event_uid IN ({placeholders})
+                ORDER BY event_uid, observed_at, id
+            """
+            with self._connect() as connection:
+                rows = connection.execute(sql, chunk).fetchall()
+            for row in rows:
+                key = (str(row["event_uid"]), row["market"], row["outcome"], row["line"])
+                grouped.setdefault(key, []).append(_snapshot_from_row(row))
+
+        for key in result:
+            result[key] = grouped.get(key, [])[-tail:]
+        return result
+
     def adapter_health(
         self,
         bookmaker: str | None = None,
@@ -1175,17 +1246,51 @@ class Repository:
         if "market_close_at" not in cols:
             connection.execute("ALTER TABLE canonical_events ADD COLUMN market_close_at TEXT")
 
-    def events_for_resolution(self) -> list[CanonicalEvent]:
-        """Return all canonical events as deterministic CanonicalEvent objects."""
+    def events_for_resolution(
+        self,
+        *,
+        event_uids: list[str] | tuple[str, ...] | set[str] | None = None,
+        sports: list[str] | tuple[str, ...] | set[str] | None = None,
+        start_at_after: datetime | str | None = None,
+    ) -> list[CanonicalEvent]:
+        """Return canonical events as deterministic CanonicalEvent objects.
+
+        Optional filters avoid loading the whole event table for hot UI paths.
+        """
+
+        query = """
+            SELECT event_uid, sport, league, participant_ids, start_at, mapping_confidence
+            FROM canonical_events
+        """
+        clauses: list[str] = []
+        params: list[Any] = []
+        if event_uids is not None:
+            requested = list(dict.fromkeys(str(uid) for uid in event_uids))
+            if not requested:
+                return []
+            placeholders = ", ".join("?" for _ in requested)
+            clauses.append(f"event_uid IN ({placeholders})")
+            params.extend(requested)
+        if sports is not None:
+            wanted = [str(s) for s in sports if str(s)]
+            if not wanted:
+                return []
+            placeholders = ", ".join("?" for _ in wanted)
+            clauses.append(f"sport IN ({placeholders})")
+            params.extend(wanted)
+        if start_at_after is not None:
+            clauses.append("start_at >= ?")
+            params.append(
+                _to_iso(start_at_after)
+                if isinstance(start_at_after, datetime)
+                else str(start_at_after)
+            )
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY event_uid"
 
         with self._connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT event_uid, sport, league, participant_ids, start_at, mapping_confidence
-                FROM canonical_events
-                ORDER BY event_uid
-                """
-            ).fetchall()
+            rows = connection.execute(query, params).fetchall()
         events: list[CanonicalEvent] = []
         for row in rows:
             raw_ids = json.loads(row["participant_ids"])

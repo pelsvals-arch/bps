@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -21,7 +23,7 @@ ELO_PER_RANK_UNIT = 15.0
 def _safe_best_of(features: Mapping[str, Any]) -> int:
     try:
         value = int(features.get("best_of") or 3)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         value = 3
     return 5 if value == 5 else 3
 
@@ -42,6 +44,16 @@ def _empirical_target(row: Mapping[str, Any]) -> dict[str, Any]:
         / ELO_PER_RANK_UNIT,
         "observed_at": str(row.get("event_start_at") or row.get("observed_at") or ""),
     }
+
+
+def _row_key(row: Mapping[str, Any]) -> str:
+    """Content-based key for a row, so the cache survives object churn."""
+    try:
+        return hashlib.sha256(
+            json.dumps(row, sort_keys=True, default=str, separators=(",", ":")).encode()
+        ).hexdigest()
+    except Exception:
+        return str(id(row))
 
 
 def _base_distributions(
@@ -139,11 +151,11 @@ def _base_distributions(
 
 def _conditioned_pairs(
     oof_rows: Sequence[BackendOofRow],
-    base_by_row: Mapping[int, dict[str, dict[ScoreAtom, float]]],
+    base_by_row: Mapping[str, dict[str, dict[ScoreAtom, float]]],
 ) -> dict[str, list[dict[str, Any]]]:
     by_engine: dict[str, list[dict[str, Any]]] = {}
     for p1_prob, actual, row in oof_rows:
-        base = base_by_row.get(id(row)) or {}
+        base = base_by_row.get(_row_key(row)) or {}
         for engine, distribution in base.items():
             try:
                 conditioned = condition_distribution_on_win_prob(distribution, float(p1_prob))
@@ -171,12 +183,12 @@ def compare_backends_by_simulation(
     seed: int = 7,
 ) -> dict[str, dict[str, Any]]:
     """Return per-backend simulation metrics across score engines and markets."""
-    base_by_row: dict[int, dict[str, dict[ScoreAtom, float]]] = {}
+    base_by_row: dict[str, dict[str, dict[ScoreAtom, float]]] = {}
     dist_cache: dict[tuple[Any, ...], dict[ScoreAtom, float]] = {}
     row_index = 0
     for rows in oof_by_backend.values():
         for _, _, row in rows:
-            row_id = id(row)
+            row_id = _row_key(row)
             if row_id not in base_by_row:
                 base_by_row[row_id] = _base_distributions(
                     row,
@@ -235,7 +247,7 @@ def summarize_backend_simulation(
                     value = value.get(key)
                 try:
                     numeric = float(value)
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     continue
                 if not math.isfinite(numeric):
                     continue
@@ -245,7 +257,7 @@ def summarize_backend_simulation(
                         raw_samples = parent.get("samples")
                         try:
                             samples = int(raw_samples) if raw_samples is not None else None
-                        except (TypeError, ValueError):
+                        except TypeError, ValueError:
                             samples = None
                     best = {
                         "backend": str(backend),

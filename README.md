@@ -3,6 +3,7 @@
 Local tennis pre-match betting research dashboard (v1.0.x line).
 
 - Source of truth: append-only SQLite snapshots (`data/betdash.sqlite`)
+- Python: 3.14 (`>=3.14,<3.15`)
 - Interfaces: CLI (`python -m betdash.app`), tray, Streamlit dashboard
 - Scope: pre-match tennis research only (no automated staking, no paid APIs, no financial advice)
 
@@ -19,9 +20,11 @@ PYTHONPATH=src .venv/bin/python -m streamlit run src/betdash/app/dashboard_page.
 
 ```bash
 make lint
-make format   # or: .venv/bin/ruff format --check src tests scripts
+make format-check
 make typecheck
 make test
+make audit
+make pre-commit
 ```
 
 ## Odds utilities

@@ -47,16 +47,23 @@ def test_worker_starts_and_stops_owned_components(monkeypatch):
     calls = []
 
     class FakeCollector:
-        def start(self): calls.append("collector.start")
-        def stop(self): calls.append("collector.stop")
+        def start(self):
+            calls.append("collector.start")
+
+        def stop(self):
+            calls.append("collector.stop")
 
     class FakeTrainer:
-        def start(self): calls.append("trainer.start")
-        def stop(self): calls.append("trainer.stop")
+        def start(self):
+            calls.append("trainer.start")
+
+        def stop(self):
+            calls.append("trainer.stop")
 
     class FakeScheduler:
         def add_job(self, func, trigger, **kwargs):
             calls.append(("job", trigger, kwargs.get("seconds")))
+
         def shutdown(self, wait=False):
             calls.append(("shutdown", wait))
 
@@ -156,6 +163,7 @@ def test_worker_command_runs_worker(monkeypatch):
     assert result.exit_code == 0
     assert called == [True]
 
+
 def test_worker_argparse_flags(monkeypatch):
     called = []
     monkeypatch.setattr(cli, "run_worker", lambda: called.append("run"))
@@ -212,6 +220,7 @@ def test_worker_unit_quotes_pythonpath_and_uses_worker_mode(monkeypatch, tmp_pat
     assert f'Environment="PYTHONPATH={root / "src"}"\n' in unit
     assert f'ExecStart="/opt/py/bin/python" -m betdash.app --worker\n' in unit
     assert "Restart=always\n" in unit
+
 
 def test_dashboard_unit_disables_internal_workers(monkeypatch, tmp_path):
     root = tmp_path / "Project With Spaces"

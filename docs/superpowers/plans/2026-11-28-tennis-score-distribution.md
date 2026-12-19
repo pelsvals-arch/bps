@@ -158,9 +158,30 @@ git commit -m "feat: derive tennis market probabilities from score distribution"
 ```python
 def test_empirical_distribution_uses_similar_matches_and_sums_to_one():
     history = [
-        {"score_p1_first": "6-4 6-3", "surface": "clay", "best_of": 3, "elo_gap": 80, "tourney_level": "A", "round": "R32"},
-        {"score_p1_first": "3-6 6-7", "surface": "clay", "best_of": 3, "elo_gap": -70, "tourney_level": "A", "round": "R32"},
-        {"score_p1_first": "6-2 6-2", "surface": "grass", "best_of": 3, "elo_gap": 90, "tourney_level": "A", "round": "R32"},
+        {
+            "score_p1_first": "6-4 6-3",
+            "surface": "clay",
+            "best_of": 3,
+            "elo_gap": 80,
+            "tourney_level": "A",
+            "round": "R32",
+        },
+        {
+            "score_p1_first": "3-6 6-7",
+            "surface": "clay",
+            "best_of": 3,
+            "elo_gap": -70,
+            "tourney_level": "A",
+            "round": "R32",
+        },
+        {
+            "score_p1_first": "6-2 6-2",
+            "surface": "grass",
+            "best_of": 3,
+            "elo_gap": 90,
+            "tourney_level": "A",
+            "round": "R32",
+        },
     ]
     target = {"surface": "clay", "best_of": 3, "elo_gap": 75, "tourney_level": "A", "round": "R32"}
     dist = empirical_score_distribution(history, target, prior_strength=0.0)
@@ -236,8 +257,18 @@ def test_evaluation_report_does_not_claim_value_without_market_probability():
 ```python
 def test_evaluation_report_uses_chronological_pairs_only():
     rows = [
-        {"distribution": {((6, 4), (6, 3)): 0.6, ((4, 6), (3, 6)): 0.4}, "actual_score": "6-4 6-3", "actual": 1, "observed_at": "2026-01-02T12:00:00+00:00"},
-        {"distribution": {((6, 4), (6, 3)): 0.4, ((4, 6), (3, 6)): 0.6}, "actual_score": "4-6 3-6", "actual": 0, "observed_at": "2026-01-01T12:00:00+00:00"},
+        {
+            "distribution": {((6, 4), (6, 3)): 0.6, ((4, 6), (3, 6)): 0.4},
+            "actual_score": "6-4 6-3",
+            "actual": 1,
+            "observed_at": "2026-01-02T12:00:00+00:00",
+        },
+        {
+            "distribution": {((6, 4), (6, 3)): 0.4, ((4, 6), (3, 6)): 0.6},
+            "actual_score": "4-6 3-6",
+            "actual": 0,
+            "observed_at": "2026-01-01T12:00:00+00:00",
+        },
     ]
     report = evaluation_report(rows)
     assert report["oof_samples"] == 2
@@ -272,9 +303,3 @@ git commit -m "feat: add tennis score evaluation split"
 ## Self-review
 
 Spec coverage: parser, market resolution, empirical distribution, accuracy/value split and Russian constraints are covered. P2 Markov is explicitly deferred. Step scan: each task has one failing test, one implementation and one green run. Types are consistent across tasks. Review Focus lines are pinned by tests in Tasks 1–4. The plan is shorter than a transcript and leaves implementation bodies to the executor.
-
-
-
-
-
-

@@ -58,7 +58,20 @@ def _seed_event_with_odds(repo, uid, start_at, observed_at):
     )
     repo.save_snapshots(
         [
-            Snapshot(uid, bk, "match_winner", outcome, odds, observed_at, "s", "v1", False, None, None, None)
+            Snapshot(
+                uid,
+                bk,
+                "match_winner",
+                outcome,
+                odds,
+                observed_at,
+                "s",
+                "v1",
+                False,
+                None,
+                None,
+                None,
+            )
             for bk in ("b1", "b2")
             for outcome, odds in (("p1", 2.0), ("p2", 1.8))
         ]
@@ -74,7 +87,9 @@ def test_opportunity_feed_excludes_stale_matches(tmp_path):
     _seed_event_with_odds(repo, "stale", now - timedelta(hours=24), now - timedelta(hours=24))
     _seed_event_with_odds(repo, "future", now + timedelta(hours=1), now - timedelta(minutes=5))
 
-    feed = StreamlitRuntime(settings=Settings(db_path=str(tmp_path / "feed.sqlite"))).opportunity_feed()
+    feed = StreamlitRuntime(
+        settings=Settings(db_path=str(tmp_path / "feed.sqlite"))
+    ).opportunity_feed()
 
     assert {row["event_uid"] for row in feed} == {"future"}
 
@@ -88,6 +103,8 @@ def test_market_depth_excludes_stale_matches(tmp_path):
     _seed_event_with_odds(repo, "stale", now - timedelta(hours=24), now - timedelta(hours=24))
     _seed_event_with_odds(repo, "future", now + timedelta(hours=1), now - timedelta(minutes=5))
 
-    rows = StreamlitRuntime(settings=Settings(db_path=str(tmp_path / "depth.sqlite"))).market_depth()
+    rows = StreamlitRuntime(
+        settings=Settings(db_path=str(tmp_path / "depth.sqlite"))
+    ).market_depth()
 
     assert {row["event_uid"] for row in rows} == {"future"}

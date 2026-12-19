@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from betdash.backtest.clv import _pct, backfill_clv, clv_report, compute_clv
+from betdash.backtest.clv import _pct, backfill_clv, clv_report, clv_split, compute_clv
 from betdash.db.repository import Repository
 
 
@@ -120,3 +120,38 @@ def test_backfill_clv_is_idempotent(tmp_path):
         ).fetchone()
     assert row["closing_odds"] == pytest.approx(1.8)
     assert row["clv"] == pytest.approx(compute_clv(2.0, 1.8))
+
+
+def test_clv_split_with_fair_probs():
+    # decision odds 2.0, fair prob at decision 0.52, fair prob at close 0.50
+    # margin = 2.0*0.52 - 1 = 0.04
+    # movement = 0.50/0.52 - 1 ~= -0.03846
+    # total = 2.0*0.50 - 1 = 0.0
+    out = clv_split(2.0, fair_prob_at_decision=0.52, fair_prob_at_close=0.50)
+    assert out["margin"] == pytest.approx(0.04)
+    assert out["movement"] == pytest.approx((0.50 / 0.52) - 1.0)
+    assert out["clv"] == pytest.approx(0.0)
+    assert (1.0 + out["margin"]) * (1.0 + out["movement"]) == pytest.approx(1.0 + out["clv"])
+
+
+def test_clv_split_falls_back_to_closing_odds():
+    out = clv_split(2.0, closing_odds=1.8)
+    assert out["clv"] == pytest.approx(compute_clv(2.0, 1.8))
+    assert out["margin"] is None
+    assert out["movement"] is None
+
+
+def test_clv_split_handles_missing_inputs():
+    assert clv_split(None, closing_odds=1.8) == {"clv": None, "margin": None, "movement": None}
+    out = clv_split(2.0, fair_prob_at_decision=1.5, fair_prob_at_close=0.5)
+    # invalid fair_prob_at_decision is ignored
+    assert out["margin"] is None
+    assert out["movement"] is None
+    assert out["clv"] == pytest.approx(0.0)
+
+
+def test_clv_split_ignores_unparseable_fair_probs():
+    out = clv_split(2.0, fair_prob_at_decision="bad", fair_prob_at_close=object(), closing_odds=1.8)
+    assert out["margin"] is None
+    assert out["movement"] is None
+    assert out["clv"] == pytest.approx(compute_clv(2.0, 1.8))

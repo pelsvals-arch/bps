@@ -28,7 +28,7 @@ def _welo_weight(margin: float | None) -> float:
         return 1.0
     try:
         value = max(0.0, float(margin))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 1.0
     if not isfinite(value):
         return 1.0
@@ -54,12 +54,12 @@ class EloRating:
         # an out-of-range value by mistake. NaN is treated as a draw.
         try:
             score = float(score_a)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             score = 0.5
         score = 0.5 if not isfinite(score) else min(max(score, 0.0), 1.0)
         try:
             safe_weight = min(2.0, max(0.75, float(weight)))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             safe_weight = 1.0
         pa = self.probability(a, b)
         ra = self.get(a)

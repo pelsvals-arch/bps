@@ -10,7 +10,7 @@ import logging
 from statistics import median
 
 from betdash.db.repository import Snapshot
-from betdash.markets.de_vig import implied_probs
+from betdash.markets.de_vig import devig_probs
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,9 @@ def source_of(bookmaker: str) -> str:
     return SOURCE_GROUPS.get(key, key)
 
 
-def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]:
+def consensus_prob(
+    snapshots: list[Snapshot], outcome: str, *, method: str = "proportional"
+) -> tuple[float, int]:
     """Return (consensus probability, coverage) for an outcome.
 
     Snapshots are grouped by independent source (see ``SOURCE_GROUPS``), not by
@@ -74,7 +76,7 @@ def consensus_prob(snapshots: list[Snapshot], outcome: str) -> tuple[float, int]
             outcomes = list(latest_by_outcome.keys())
             odds = [latest_by_outcome[o].odds_decimal for o in outcomes]
             try:
-                devigged = implied_probs(odds)
+                devigged = devig_probs(odds, method=method)
             except Exception:
                 logger.debug(
                     "consensus: de-vig failed for source=%s",

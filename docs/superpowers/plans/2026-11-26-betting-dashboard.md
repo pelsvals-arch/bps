@@ -54,11 +54,20 @@ def test_init_db_creates_tables(tmp_path):
     init_db(str(tmp_path / "bet.sqlite"))
     assert (tmp_path / "bet.sqlite").exists()
 
+
 def test_save_snapshots_dedupes_same_key(tmp_path):
     repo = Repository(str(tmp_path / "bet.sqlite"))
-    s = Snapshot(event_uid="e1", bookmaker="pari", market="match_winner",
-                 outcome="p1", odds_decimal=2.0, observed_at=NOW,
-                 source_event_id="p1", adapter_version="1", is_live=False)
+    s = Snapshot(
+        event_uid="e1",
+        bookmaker="pari",
+        market="match_winner",
+        outcome="p1",
+        odds_decimal=2.0,
+        observed_at=NOW,
+        source_event_id="p1",
+        adapter_version="1",
+        is_live=False,
+    )
     assert repo.save_snapshots([s, s]) == 1
     assert len(repo.last_snapshots("e1")) == 1
 ```
@@ -355,8 +364,10 @@ git add src/betdash/ingest tests/ingest && git commit -m "feat: add resilient sn
 
 ```python
 def test_ambiguous_result_returns_none():
-    events = [make_event("e1", "Djokovic", "Alcaraz", "2026-03-01"),
-              make_event("e2", "Djokovic", "Alcaraz", "2026-03-01")]
+    events = [
+        make_event("e1", "Djokovic", "Alcaraz", "2026-03-01"),
+        make_event("e2", "Djokovic", "Alcaraz", "2026-03-01"),
+    ]
     assert resolve_result(make_result("Djokovic", "Alcaraz", "2026-03-01"), events) is None
 ```
 
@@ -398,6 +409,7 @@ git add src/betdash/results tests/results && git commit -m "feat: add result ing
 def test_de_vig_removes_margin():
     p = implied_probs([1.90, 2.10])
     assert abs(sum(p) - 1.0) < 1e-9
+
 
 def test_single_book_consensus_returns_zero_coverage():
     snaps = [make_snapshot("pari", "p1", 2.0)]
@@ -443,6 +455,7 @@ git add src/betdash/markets tests/markets && git commit -m "feat: add de-vig con
 def test_signal_uses_only_snapshots_before_decision_time():
     report = engine.run(START, END, "tennis")
     assert all(p.observed_at < p.event_start_at for p in report.predictions)
+
 
 def test_duplicate_snapshot_counted_once_in_clv():
     report = engine.run_with_duplicates(START, END, "tennis", duplicated=True)

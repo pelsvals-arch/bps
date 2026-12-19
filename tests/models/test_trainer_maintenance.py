@@ -57,12 +57,15 @@ def test_run_maintenance_saves_artifact_even_when_checkpoint_changed(tmp_path, m
     report = t.run_maintenance()
     # Artifact is for the rows maintenance actually trained on (digest-bound).
     assert report["artifact_written"] is True
+    assert report["artifact_status"] == "written_or_up_to_date"
+    assert report["backend_type"] == "logreg"
     assert artifact_path(tmp_path / "ckpt").exists()
 
 
 def test_run_maintenance_writes_report_when_artifact_save_fails(tmp_path, monkeypatch):
     t = _trainer(tmp_path)
     t._state["processed_rows"] = [{"event_uid": "e", "observed_at": "2026-01-01", "actual": 1}]
+    t._state["model_backend"] = "logreg"
     monkeypatch.setattr(t, "_walk_forward_oof_rows", lambda rows: [])
     monkeypatch.setattr(t, "_walk_forward_summary_from_oof_rows", lambda rows: {})
     monkeypatch.setattr(t, "_build_metrics", lambda *a, **k: {})
@@ -75,10 +78,49 @@ def test_run_maintenance_writes_report_when_artifact_save_fails(tmp_path, monkey
     )
     report = t.run_maintenance()
     assert report["artifact_written"] is False
+    assert report["artifact_status"] == "save_failed_or_conflict"
+    assert report["backend_type"] == "logreg"
     saved = json.loads(
         (tmp_path / "ckpt" / MAINTENANCE_REPORT_FILENAME).read_text(encoding="utf-8")
     )
     assert saved["artifact_written"] is False
+    assert saved["artifact_status"] == "save_failed_or_conflict"
+
+
+def test_run_maintenance_includes_settled_clv_summary(tmp_path, monkeypatch):
+    t = _trainer(tmp_path)
+    t._state["processed_rows"] = [{"event_uid": "e", "observed_at": "2026-01-01", "actual": 1}]
+    monkeypatch.setattr(t, "_walk_forward_oof_rows", lambda rows: [])
+    monkeypatch.setattr(t, "_walk_forward_summary_from_oof_rows", lambda rows: {})
+    monkeypatch.setattr(
+        t, "_fit_model", lambda rows, **k: {"type": "stub", "model": None, "features": []}
+    )
+    monkeypatch.setattr(t, "_build_metrics", lambda *a, **k: {})
+    with t.repo.connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO prediction_outcomes(
+                prediction_id, event_uid, market, outcome, model_prob, odds_decimal, actual, brier, log_loss, clv, settled_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                "p1",
+                "e1",
+                "match_winner",
+                "p1",
+                0.6,
+                2.0,
+                1,
+                0.16,
+                0.51,
+                0.02,
+                "2026-01-02T00:00:00+00:00",
+            ),
+        )
+        conn.commit()
+    report = t.run_maintenance()
+    assert report["settled_clv"]["match_winner"]["n"] == 1
+    assert report["settled_clv"]["match_winner"]["avg_clv"] == 0.02
 
 
 def test_run_maintenance_records_oof_errors(tmp_path, monkeypatch):
@@ -127,4 +169,5 @@ def test_run_maintenance_reports_unreadable_checkpoint(tmp_path, monkeypatch):
     checkpoint.write_text("not json", encoding="utf-8")
     report = t.run_maintenance()
     assert report["artifact_written"] is False
+    assert report["artifact_status"] == "checkpoint_unreadable"
     assert report["errors"]

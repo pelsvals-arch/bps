@@ -69,7 +69,9 @@ def test_outcome_preserves_canonical_participant_order_with_resolver(monkeypatch
         "source": "te",
     }
     # p1 is Vuglar (lost), p2 is Gaal (won)
-    outcome = prediction_outcomes_module._outcome(["name:вуглар л", "name:гаал к"], row, FakeResolver(), {})
+    outcome = prediction_outcomes_module._outcome(
+        ["name:вуглар л", "name:гаал к"], row, FakeResolver(), {}
+    )
     assert outcome == "p2"
 
 

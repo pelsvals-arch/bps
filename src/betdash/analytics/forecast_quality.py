@@ -14,7 +14,7 @@ from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes, 
 def _finite_odds(value: Any) -> float | None:
     try:
         odds = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if not math.isfinite(odds) or odds <= 1.0:
         return None
@@ -42,7 +42,7 @@ def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
             row = outcomes[side]
             try:
                 actual = int(row["actual"])
-            except (KeyError, TypeError, ValueError):
+            except KeyError, TypeError, ValueError:
                 continue
             if actual not in (0, 1):
                 continue
@@ -61,9 +61,12 @@ def _coverage(repo: Any, rows: list[dict[str, Any]]) -> dict[str, Any]:
     for row in rows:
         market = str(row.get("market") or "")
         settled_by_market[market] += 1
+        raw_clv = row.get("clv")
+        if raw_clv is None:
+            continue
         try:
-            clv = float(row.get("clv"))
-        except (TypeError, ValueError):
+            clv = float(raw_clv)
+        except TypeError, ValueError:
             continue
         if math.isfinite(clv):
             clvs_by_market[market].append(clv)
@@ -96,12 +99,15 @@ def _coverage_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
     for row in rows:
         try:
             coverage = int(row.get("market_coverage") or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             coverage = 0
         key = "coverage_ge_2" if coverage >= 2 else "coverage_lt_2"
+        raw_clv = row.get("clv")
+        if raw_clv is None:
+            continue
         try:
-            clv = float(row.get("clv"))
-        except (TypeError, ValueError):
+            clv = float(raw_clv)
+        except TypeError, ValueError:
             continue
         if math.isfinite(clv):
             buckets[key].append(clv)
@@ -116,9 +122,12 @@ def _coverage_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _is_neutral_fallback(row: dict[str, Any]) -> bool:
     """True for the old no-model fallback (constant 0.5, no market prior)."""
+    raw_model = row.get("model_prob")
+    if raw_model is None:
+        return False
     try:
-        model = float(row.get("model_prob"))
-    except (TypeError, ValueError):
+        model = float(raw_model)
+    except TypeError, ValueError:
         return False
     if abs(model - 0.5) > 1e-9:
         return False
@@ -127,7 +136,7 @@ def _is_neutral_fallback(row: dict[str, Any]) -> bool:
         try:
             if abs(float(raw) - 0.5) > 1e-9:
                 return False
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return False
     market = row.get("prediction_market_prob")
     if market is not None:
@@ -136,7 +145,7 @@ def _is_neutral_fallback(row: dict[str, Any]) -> bool:
     try:
         if coverage is not None and int(coverage) > 0:
             return False
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     return True
 

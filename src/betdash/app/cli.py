@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 import typer
 
+from betdash.analytics.edge_gate import gate_payload as edge_gate_payload
 from betdash.app.autostart import (
     autostart_status,
     install_autostart,
@@ -108,7 +109,7 @@ def benchmark_backends(limit: int = 1) -> None:
     if metrics is None:
         try:
             metrics = json.loads(run.get("metrics_json") or "{}")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             metrics = {}
     if not isinstance(metrics, dict):
         metrics = {}
@@ -257,11 +258,21 @@ def edge_status_cmd() -> None:
                 try:
                     cp = json.loads(checkpoint_path2.read_text(encoding="utf-8"))
                     processed_uids = {str(u) for u in (cp.get("processed_event_uids") or [])}
-                    processed_uids.update(str(r.get("event_uid")) for r in (cp.get("processed_rows") or []))
+                    processed_uids.update(
+                        str(r.get("event_uid")) for r in (cp.get("processed_rows") or [])
+                    )
                 except Exception:
                     processed_uids = set()
-            snap_uids = {r[0] for r in conn.execute("select distinct event_uid from odds_snapshots").fetchall()}
-            linked = {r[0] for r in conn.execute("select distinct prediction_event_uid from prediction_result_links").fetchall()}
+            snap_uids = {
+                r[0]
+                for r in conn.execute("select distinct event_uid from odds_snapshots").fetchall()
+            }
+            linked = {
+                r[0]
+                for r in conn.execute(
+                    "select distinct prediction_event_uid from prediction_result_links"
+                ).fetchall()
+            }
             eligible = [u for u in linked if u in snap_uids and u not in processed_uids]
             eligible_snapshot_candidates = {
                 "snapshot_uids": len(snap_uids),
@@ -298,8 +309,17 @@ def edge_status_cmd() -> None:
     except Exception:
         model_artifact = {"error": "unreadable"}
     bootstrap = holdout.get("bootstrap") or {}
+
+    report_settled_clv = report.get("settled_clv")
+    if (
+        not settled_clv or (isinstance(settled_clv, dict) and settled_clv.get("error"))
+    ) and isinstance(report_settled_clv, dict):
+        settled_clv = report_settled_clv
+    gate = edge_gate_payload(verdict, settled_clv, min_n=30)
     payload = {
         "artifact_written": report.get("artifact_written"),
+        "artifact_status": report.get("artifact_status"),
+        "artifact_path": report.get("artifact_path"),
         "report_backend_type": report.get("backend_type"),
         "model_artifact": model_artifact,
         "backend_selection": report.get("backend_selection"),
@@ -325,21 +345,9 @@ def edge_status_cmd() -> None:
         "odds_snapshots": snapshot_range,
         "eligible_snapshot_candidates": eligible_snapshot_candidates,
         "settled_clv": settled_clv,
-        "gate": (
-            "NO_GO (market baseline sanity suspect: inverted/perspective or outliers)"
-            if verdict.get("market_sanity_suspicious")
-            else (
-                "GO_CANDIDATE (needs CLV CI>0 + same-book/consensus split + flat ROI>=0 before money)"
-                if (
-                    verdict.get("market_baseline_available")
-                    and verdict.get("model_beats_market_log_loss")
-                    and verdict.get("bootstrap_excludes_zero_log_loss")
-                    and isinstance(settled_clv, dict)
-                    and any((v or {}).get("avg_clv") is not None and float((v or {}).get("avg_clv")) > 0 for v in settled_clv.values() if isinstance(v, dict))
-                )
-                else "NO_GO (need market_baseline_available and delta_log_loss>0 on same holdout; bootstrap CI excludes zero; CLV CI > 0)"
-            )
-        ),
+        "clv_gate": gate["clv_gate"],
+        "gate": gate["gate"],
+        "gate_reasons": gate["gate_reasons"],
     }
     typer.echo(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
 
@@ -805,11 +813,13 @@ def import_matches_cmd(
         payload = client.live_matches("tennis")
         for comp in payload.get("competitions", []) or []:
             for m in comp.get("matches") or []:
-                match_ids.append(str(m.get("id")))
+                if m.get("id") not in (None, ""):
+                    match_ids.append(str(m.get("id")))
     elif search:
         payload = client.search(search)
         for m in _flatten_matches(payload):
-            match_ids.append(str(m.get("id")))
+            if m.get("id") not in (None, ""):
+                match_ids.append(str(m.get("id")))
     else:
         typer.echo(json.dumps({"error": "pass --ids, --live or --search"}, ensure_ascii=False))
         raise typer.Exit(code=2)
@@ -882,13 +892,15 @@ def _flatten_matches(payload: object) -> list[dict]:
     """Recursively pull match dicts out of any Flashscore payload shape."""
     out: list[dict] = []
     if isinstance(payload, dict):
+        if payload.get("id"):
+            # A bare match dict (e.g. {"id": ..., "home": ...}) — keep it as a match.
+            out.append(payload)
+            return out
         for v in payload.values():
             out.extend(_flatten_matches(v))
     elif isinstance(payload, list):
         for item in payload:
             out.extend(_flatten_matches(item))
-    elif isinstance(payload, dict) and payload.get("id"):
-        out.append(payload)
     return out
 
 

@@ -78,9 +78,11 @@ Expected: PASS.
 
 ```python
 def test_migrate_checkpoint_keeps_only_tennis(tmp_path):
-    payload = {"elo": {"tennis": {}, "basketball": {}},
-               "glicko": {"tennis": {}, "basketball": {}},
-               "runs": 4}
+    payload = {
+        "elo": {"tennis": {}, "basketball": {}},
+        "glicko": {"tennis": {}, "basketball": {}},
+        "runs": 4,
+    }
     path.write_text(json.dumps(payload), encoding="utf-8")
     report = migrate_checkpoint(path)
     assert report == {"elo": 1, "glicko": 1}
@@ -127,6 +129,7 @@ git commit -m "feat: add tennis-only data migration helpers"
 @pytest.mark.parametrize("raw", ["basketball", "dota2", "cs2", "football", "NBA"])
 def test_non_tennis_sport_is_unknown(raw):
     assert canon_sport(raw) == ""
+
 
 def test_map_markets_are_not_canonical():
     assert canon_market("map_winner", "marathon") == "unknown_map_winner"
@@ -229,8 +232,10 @@ def test_tennis_total_and_spread_markets_keep_working():
     probs = trainer._market_probs("spread", 1.5, {"p1": ..., "p2": ...}, 0.6, None)
     assert set(probs) == {"p1", "p2"}
 
+
 def test_map_markets_are_ignored():
     assert trainer._market_probs("map_winner", None, {}, 0.5, None) == {}
+
 
 def test_backtest_run_has_no_sport_argument():
     report = BacktestEngine(repo, model).run(start, end)
@@ -275,8 +280,7 @@ git commit -m "feat: make trainer, backtest and CLV tennis-only"
 
 ```python
 def test_tennis_filter_drops_other_sports():
-    rows = [{"sport": "tennis", "event": "e1"},
-            {"sport": "basketball", "event": "e2"}]
+    rows = [{"sport": "tennis", "event": "e1"}, {"sport": "basketball", "event": "e2"}]
     assert tennis_only(rows) == [{"sport": "tennis", "event": "e1"}]
 ```
 
@@ -322,8 +326,19 @@ git commit -m "feat: make dashboard tennis-only"
 - [ ] **Step 1: Write failing audit test**
 
 ```python
-BANNED = ("basketball", "dota2", "cs2", "NBA", "football", "hockey", "map_winner", "total_maps", "map_handicap")
+BANNED = (
+    "basketball",
+    "dota2",
+    "cs2",
+    "NBA",
+    "football",
+    "hockey",
+    "map_winner",
+    "total_maps",
+    "map_handicap",
+)
 ALLOW = {"tests/db/test_tennis_migration.py"}
+
 
 def test_src_has_no_non_tennis_tokens():
     for path in Path("src/betdash").rglob("*.py"):

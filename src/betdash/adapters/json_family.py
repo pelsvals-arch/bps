@@ -210,7 +210,7 @@ class JsonFamilyAdapter:
             )
             response.raise_for_status()
             payload = response.json()
-        except (httpx.HTTPError, ValueError):
+        except httpx.HTTPError, ValueError:
             self._packet_versions.pop(endpoint, None)
             self._payload_cache.pop(endpoint, None)
             return None
@@ -494,7 +494,7 @@ def _parse_start(value: object) -> datetime | None:
         seconds = value / 1000 if abs(value) > 1e11 else value
         try:
             return datetime.fromtimestamp(seconds, timezone.utc)
-        except (OverflowError, OSError, ValueError):
+        except OverflowError, OSError, ValueError:
             return None
     if not isinstance(value, str):
         return None

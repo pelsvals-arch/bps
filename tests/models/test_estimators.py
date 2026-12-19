@@ -32,9 +32,21 @@ def test_available_backends_includes_lightgbm_when_installed(monkeypatch):
     assert "lightgbm" in estimators.available_backends()
 
 
-def test_lightgbm_uses_conservative_small_data_params():
+def test_lightgbm_uses_conservative_small_data_params(monkeypatch):
     from betdash.models.estimators import fit_backend
 
+    class FakeLGBM:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def fit(self, X, y):
+            return self
+
+        def get_params(self):
+            return dict(self.kwargs)
+
+    monkeypatch.setitem(sys.modules, "lightgbm", types.SimpleNamespace(LGBMClassifier=FakeLGBM))
+    monkeypatch.setattr(estimators, "available_backends", lambda: ["lightgbm"])
     model = fit_backend("lightgbm", [[0.0], [1.0]], [0, 1])
     assert model.get_params()["n_estimators"] == 50
     assert model.get_params()["num_leaves"] == 7
@@ -257,7 +269,9 @@ def test_fit_backend_tabpfn_wires_version_path_and_device(monkeypatch):
 
     fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: True))
     fake_tabpfn = types.SimpleNamespace(TabPFNClassifier=FakeTabPFN)
-    fake_constants = types.SimpleNamespace(ModelVersion=types.SimpleNamespace(V3_5_FAST="v3.5-fast"))
+    fake_constants = types.SimpleNamespace(
+        ModelVersion=types.SimpleNamespace(V3_5_FAST="v3.5-fast")
+    )
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setitem(sys.modules, "tabpfn", fake_tabpfn)
     monkeypatch.setitem(sys.modules, "tabpfn.constants", fake_constants)

@@ -80,4 +80,3 @@
 - [ ] Extract small cohesive units with import-preserving shims.
 - [ ] Keep public APIs and test import paths working.
 - [ ] Run full test suite after each extraction.
-

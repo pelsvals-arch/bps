@@ -1,7 +1,7 @@
 # Tennis Betting Model & Dashboard — Design
 
-**Status:** proposed  
-**Date:** 2026-11-27  
+**Status:** proposed
+**Date:** 2026-11-27
 **Scope:** model math adaptation + one-row-per-match dashboard view
 
 ## Intent and why

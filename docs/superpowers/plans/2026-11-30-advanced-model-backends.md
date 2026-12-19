@@ -165,7 +165,13 @@ def test_benchmark_backends_opens_repository_read_only(tmp_path, monkeypatch):
             captured["init"] = init
 
         def model_runs(self, limit=1):
-            return [{"run_id": "r1", "created_at": "now", "metrics_json": '{"backend_comparison": {"hist_gb": {"n": 30, "brier": 0.2, "log_loss": 0.5}}}'}]
+            return [
+                {
+                    "run_id": "r1",
+                    "created_at": "now",
+                    "metrics_json": '{"backend_comparison": {"hist_gb": {"n": 30, "brier": 0.2, "log_loss": 0.5}}}',
+                }
+            ]
 
     monkeypatch.setattr(cli, "Repository", FakeRepo)
     cli.benchmark_backends(limit=1)

@@ -74,7 +74,7 @@ def write_sackmann_aliases(
                     for k, values in loaded.items()
                     if isinstance(values, list)
                 }
-        except (OSError, ValueError):
+        except OSError, ValueError:
             existing = {}
     aliases = generate_sackmann_aliases(repo, limit=limit)
     for canonical, manual in existing.items():

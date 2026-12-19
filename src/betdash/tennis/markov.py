@@ -12,7 +12,7 @@ from betdash.tennis.markets import ScoreAtom
 def _number(value: Any) -> float:
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0.0
 
 

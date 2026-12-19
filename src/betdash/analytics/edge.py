@@ -38,7 +38,7 @@ def model_edge(
     if implied_prob is not None:
         try:
             value = float(implied_prob)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             value = 0.0
         if math.isfinite(value) and value > 0:
             max_odds = 1.0 / value
@@ -93,18 +93,52 @@ def _parse_dt(value: object) -> datetime | None:
 
 def prediction_edge_lookup(
     repo: Repository,
+    *,
+    event_uids: list[str] | tuple[str, ...] | None = None,
 ) -> dict[tuple[str, str, float | None, str], EdgeResult]:
-    """Build the newest trustworthy edge per prediction market key."""
+    """Build the newest trustworthy edge per prediction market key.
+
+    When ``event_uids`` is provided, only those events are scanned.
+    """
     with repo.connection() as conn:
-        rows = conn.execute(
-            """
-            SELECT event_uid, market, line, outcome, raw_model_prob, market_prob,
-                   market_coverage, market_observed_at, odds_decimal
-            FROM predictions
-            WHERE raw_model_prob IS NOT NULL
-            ORDER BY observed_at DESC, created_at DESC
-            """
-        ).fetchall()
+        if event_uids is None:
+            rows = conn.execute(
+                """
+                SELECT event_uid, market, line, outcome, raw_model_prob, market_prob,
+                       market_coverage, market_observed_at, odds_decimal
+                FROM predictions
+                WHERE raw_model_prob IS NOT NULL
+                ORDER BY observed_at DESC, created_at DESC
+                """
+            ).fetchall()
+        else:
+            requested: list[str] = []
+            seen: set[str] = set()
+            for uid in event_uids:
+                value = str(uid)
+                if value in seen:
+                    continue
+                seen.add(value)
+                requested.append(value)
+            if not requested:
+                return {}
+            rows = []
+            batch_size = 500
+            for offset in range(0, len(requested), batch_size):
+                chunk = requested[offset : offset + batch_size]
+                placeholders = ", ".join("?" for _ in chunk)
+                rows.extend(
+                    conn.execute(
+                        f"""
+                        SELECT event_uid, market, line, outcome, raw_model_prob, market_prob,
+                               market_coverage, market_observed_at, odds_decimal
+                        FROM predictions
+                        WHERE raw_model_prob IS NOT NULL AND event_uid IN ({placeholders})
+                        ORDER BY observed_at DESC, created_at DESC
+                        """,
+                        chunk,
+                    ).fetchall()
+                )
     now = datetime.now(timezone.utc)
     out: dict[tuple[str, str, float | None, str], EdgeResult] = {}
     for r in rows:
@@ -116,7 +150,7 @@ def prediction_edge_lookup(
         if odds is not None:
             try:
                 value = float(odds)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 value = 0.0
             if math.isfinite(value) and value > 0:
                 implied = 1.0 / value

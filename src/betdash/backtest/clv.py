@@ -16,7 +16,7 @@ def _safe_odds(v):
     try:
         f = float(v)
         return f if math.isfinite(f) and f > 1.0 else None
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -26,6 +26,55 @@ def compute_clv(decision_odds, closing_odds):
     if d is None or c is None:
         return None
     return (1.0 / c) / (1.0 / d) - 1.0
+
+
+def clv_split(
+    decision_odds,
+    *,
+    fair_prob_at_decision: float | None = None,
+    fair_prob_at_close: float | None = None,
+    closing_odds=None,
+):
+    """Split CLV into edge taken vs market movement.
+
+    Returns a dict with:
+    - clv: total CLV against closing fair probability/odds
+    - margin: edge captured at decision vs fair prob at decision
+    - movement: market movement from decision fair prob to close fair prob
+
+    Relationship (when all parts present):
+        1 + clv ~= (1 + margin) * (1 + movement)
+
+    This is a research/diagnostic metric; missing inputs yield None fields.
+    """
+    d = _safe_odds(decision_odds)
+    c = _safe_odds(closing_odds)
+    p_dec = None
+    p_close = None
+    try:
+        if fair_prob_at_decision is not None:
+            p_dec = float(fair_prob_at_decision)
+            if not (math.isfinite(p_dec) and 0.0 < p_dec < 1.0):
+                p_dec = None
+    except TypeError, ValueError:
+        p_dec = None
+    try:
+        if fair_prob_at_close is not None:
+            p_close = float(fair_prob_at_close)
+            if not (math.isfinite(p_close) and 0.0 < p_close < 1.0):
+                p_close = None
+    except TypeError, ValueError:
+        p_close = None
+
+    total = None
+    if d is not None and p_close is not None:
+        total = d * p_close - 1.0
+    elif d is not None and c is not None:
+        total = compute_clv(d, c)
+
+    margin = (d * p_dec - 1.0) if (d is not None and p_dec is not None) else None
+    movement = ((p_close / p_dec) - 1.0) if (p_dec is not None and p_close is not None) else None
+    return {"clv": total, "margin": margin, "movement": movement}
 
 
 def backfill_clv(repo: Repository) -> int:

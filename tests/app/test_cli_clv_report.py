@@ -13,8 +13,10 @@ def test_clv_report_passes_days_option(monkeypatch):
     monkeypatch.setattr(
         cli,
         "clv_report",
-        lambda repo, min_samples=20, days=None: calls.append((repo, min_samples, days))
-        or {"overall": {"n": 0}, "by_market": {}, "by_odds_bucket": {}},
+        lambda repo, min_samples=20, days=None: (
+            calls.append((repo, min_samples, days))
+            or {"overall": {"n": 0}, "by_market": {}, "by_odds_bucket": {}}
+        ),
     )
 
     result = CliRunner().invoke(cli.app, ["clv-report", "--days", "7"])

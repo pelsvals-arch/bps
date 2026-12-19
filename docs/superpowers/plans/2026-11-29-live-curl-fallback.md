@@ -53,7 +53,9 @@ def test_default_fetch_falls_back_to_curl(monkeypatch):
     def fake_run(args, **kwargs):
         assert args[0] == "curl"
         assert "events/live" in args[-1]
-        return subprocess.CompletedProcess(args, 0, json.dumps({"events": [_event(11, "Sinner", "Fritz")]}).encode(), b"")
+        return subprocess.CompletedProcess(
+            args, 0, json.dumps({"events": [_event(11, "Sinner", "Fritz")]}).encode(), b""
+        )
 
     monkeypatch.setattr(sofascore, "urlopen", blocked)
     monkeypatch.setattr(sofascore.subprocess, "run", fake_run)

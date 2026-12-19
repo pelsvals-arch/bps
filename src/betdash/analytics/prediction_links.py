@@ -26,7 +26,7 @@ def _alias_reverse() -> dict[str, str]:
         mapping: dict[str, str] = {}
         try:
             raw = json.loads(Path(DEFAULT_ALIAS_PATH).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             raw = {}
         for canonical, aliases in raw.items():
             if not isinstance(aliases, list):
@@ -129,7 +129,7 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
         for row in prediction_rows:
             try:
                 participants = json.loads(row["participant_ids"])
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 participants = []
             day = _day(row["start_at"])
             if not isinstance(participants, list) or len(participants) != 2 or day is None:

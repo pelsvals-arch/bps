@@ -235,9 +235,9 @@ class TrayController:
         menu = pystray.Menu(
             pystray.MenuItem(
                 lambda *_: "Stop dashboard" if self.dashboard_running() else "Start dashboard",
-                lambda *_: self.stop_dashboard()
-                if self.dashboard_running()
-                else self.start_dashboard(),
+                lambda *_: (
+                    self.stop_dashboard() if self.dashboard_running() else self.start_dashboard()
+                ),
                 default=True,
             ),
             pystray.MenuItem("Open in browser", lambda *_: self.open_browser()),

@@ -46,8 +46,10 @@ Add to `tests/app/test_dashboard_backtest_lab.py`:
 ```python
 from types import SimpleNamespace
 
+
 def _report(preds=None):
     return SimpleNamespace(predictions=preds or [], clv_sample_count=0)
+
 
 def _data(summary, preds=None):
     return {
@@ -74,6 +76,7 @@ def test_render_empty_state_uses_settled_count(monkeypatch):
     runtime._render_backtest_lab(st, px=None)
     assert any("No settled predictions" in x for x in st.infos)
 
+
 def test_render_surfaces_edge_warning(monkeypatch):
     st = _St()
     runtime = object.__new__(dashboard.StreamlitRuntime)
@@ -86,13 +89,17 @@ def test_render_surfaces_edge_warning(monkeypatch):
     runtime._render_backtest_lab(st, px=None)
     assert "Need 30 samples" in st.warnings
 
+
 def test_render_shows_metric_cards(monkeypatch):
     st = _St()
     runtime = object.__new__(dashboard.StreamlitRuntime)
     runtime.repository = _Repo()
     summary = {
-        "settled_count": 3, "roi": 0.25, "brier": 0.2,
-        "clv": 0.1, "hit_rate": 0.5,
+        "settled_count": 3,
+        "roi": 0.25,
+        "brier": 0.2,
+        "clv": 0.1,
+        "hit_rate": 0.5,
     }
     monkeypatch.setattr(runtime, "backtest_lab", lambda: _data(summary))
     runtime._render_backtest_lab(st, px=None)
@@ -101,13 +108,19 @@ def test_render_shows_metric_cards(monkeypatch):
     assert "ROI (flat stake)" in labels
     assert all(value != summary for value in st.writes)
 
+
 def test_render_keeps_prediction_table(monkeypatch):
     st = _St()
     runtime = object.__new__(dashboard.StreamlitRuntime)
     runtime.repository = _Repo()
     pred = SimpleNamespace(
-        event_uid="e1", market="match_winner", outcome="p1",
-        odds_decimal=2.0, model_prob=0.6, actual=1, clv=None,
+        event_uid="e1",
+        market="match_winner",
+        outcome="p1",
+        odds_decimal=2.0,
+        model_prob=0.6,
+        actual=1,
+        clv=None,
     )
     monkeypatch.setattr(
         runtime,

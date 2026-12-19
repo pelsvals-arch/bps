@@ -61,7 +61,7 @@ def _dedupe_sections(payload: dict[str, Any]) -> dict[str, Any]:
 def _as_int(value: Any) -> int | None:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 

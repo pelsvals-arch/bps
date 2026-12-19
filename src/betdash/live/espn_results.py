@@ -56,7 +56,7 @@ def _athlete_name(competitor: dict[str, Any]) -> str:
 def _format_set_score(value: Any) -> str:
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "0"
     return str(int(number)) if number.is_integer() else str(number)
 

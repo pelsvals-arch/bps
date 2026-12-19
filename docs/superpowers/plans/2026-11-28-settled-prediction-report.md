@@ -46,6 +46,7 @@ Create `tests/analytics/test_settled_metrics.py` with a helper that seeds one ca
 ```python
 from betdash.analytics.settled_metrics import settled_prediction_report
 
+
 def test_empty_database_returns_guarded_report(tmp_path):
     repo = Repository(str(tmp_path / "empty.db"))
     report = settled_prediction_report(repo)
@@ -55,6 +56,7 @@ def test_empty_database_returns_guarded_report(tmp_path):
     assert "edge_warning" in report
     assert report["source"] == "settled_predictions_not_oof"
     assert report["report"].predictions == []
+
 
 def test_known_metrics_come_from_settled_rows(tmp_path):
     # Three rows: (odds 2.0, p=0.5, actual=1, clv=0.1),
@@ -67,9 +69,11 @@ def test_known_metrics_come_from_settled_rows(tmp_path):
     assert report["clv_sample_count"] == 2
     assert len(report["report"].predictions) == 3
 
+
 def test_missing_odds_are_skipped(tmp_path):
     # One settled row with odds_decimal NULL in prediction_outcomes.
     assert settled_prediction_report(repo)["settled_count"] == 0
+
 
 def test_small_sample_guard_is_exposed(tmp_path):
     # One settled row.
@@ -130,12 +134,15 @@ Create `tests/app/test_dashboard_backtest_lab.py` with a fake `st` that records 
 ```python
 from betdash.app import dashboard
 
+
 def test_backtest_lab_uses_settled_report(monkeypatch):
     calls = []
     sentinel = {"report": object(), "roi": 0.25, "settled_count": 1}
+
     def fake(repo):
         calls.append(repo)
         return sentinel
+
     monkeypatch.setattr(dashboard, "settled_prediction_report", fake)
     runtime = object.__new__(dashboard.StreamlitRuntime)
     runtime.repository = object()
@@ -144,15 +151,22 @@ def test_backtest_lab_uses_settled_report(monkeypatch):
     assert got["report"] is sentinel["report"]
     assert got["summary"] == {"roi": 0.25, "settled_count": 1}
 
+
 def test_render_backtest_lab_labels_settled_predictions(monkeypatch):
     st = _St()
     runtime = object.__new__(dashboard.StreamlitRuntime)
     runtime.repository = object()
-    monkeypatch.setattr(runtime, "backtest_lab", lambda: {
-        "report": None,
-        "summary": {"settled_count": 0, "roi": 0.0, "source": "settled_predictions_not_oof"},
-        "n_events": 0, "n_results": 0, "paper_only": True,
-    })
+    monkeypatch.setattr(
+        runtime,
+        "backtest_lab",
+        lambda: {
+            "report": None,
+            "summary": {"settled_count": 0, "roi": 0.0, "source": "settled_predictions_not_oof"},
+            "n_events": 0,
+            "n_results": 0,
+            "paper_only": True,
+        },
+    )
     runtime._render_backtest_lab(st, px=None)
     assert any("settled predictions" in c.lower() for c in st.captions)
 ```

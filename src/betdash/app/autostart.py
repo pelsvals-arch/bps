@@ -47,7 +47,7 @@ def _exec_command() -> str:
 def render_desktop() -> str:
     root = _project_root()
     icon = root / "src" / "betdash" / "app" / "assets" / "betdash-tray.png"
-    icon_line = f"Icon={icon}\n" if icon.exists() else "Icon=utilities-system-monitor\n"
+    icon_line = f'Icon="{icon}"\n' if icon.exists() else "Icon=utilities-system-monitor\n"
     exec_cmd = _exec_command()
     return (
         "[Desktop Entry]\n"
@@ -56,7 +56,7 @@ def render_desktop() -> str:
         "Name=BetDash Tray\n"
         "Comment=Local BetDash dashboard/tray (collector + trainer)\n"
         f"Exec={exec_cmd}\n"
-        f"Path={root}\n"
+        f'Path="{root}"\n'
         f"{icon_line}"
         "Terminal=false\n"
         "Categories=Utility;Finance;\n"

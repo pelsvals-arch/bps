@@ -146,7 +146,7 @@ def _to_dt(value: Any) -> datetime | None:
     else:
         try:
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 

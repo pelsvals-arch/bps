@@ -114,10 +114,13 @@ def _stub_selection(monkeypatch, by_backend):
 def test_auto_backend_selects_candidate_above_margin(monkeypatch, tmp_path):
     trainer = Trainer(Repository(str(tmp_path / "margin.sqlite")), Settings(model_backend="auto"))
     rows = [dict(row) for row in _ROWS]
-    _stub_selection(monkeypatch, {
-        "hist_gb": [(0.8, 1, {})] * 100 + [(0.2, 0, {})] * 100,
-        "logreg": [(0.6, 1, {})] * 100 + [(0.4, 0, {})] * 100,
-    })
+    _stub_selection(
+        monkeypatch,
+        {
+            "hist_gb": [(0.8, 1, {})] * 100 + [(0.2, 0, {})] * 100,
+            "logreg": [(0.6, 1, {})] * 100 + [(0.4, 0, {})] * 100,
+        },
+    )
 
     fitted = trainer._fit_model(rows)
 
@@ -129,10 +132,13 @@ def test_auto_backend_selects_candidate_above_margin(monkeypatch, tmp_path):
 def test_auto_backend_keeps_logreg_below_margin(monkeypatch, tmp_path):
     trainer = Trainer(Repository(str(tmp_path / "tight.sqlite")), Settings(model_backend="auto"))
     rows = [dict(row) for row in _ROWS]
-    _stub_selection(monkeypatch, {
-        "hist_gb": [(0.55, 1, {})] * 100 + [(0.45, 0, {})] * 100,
-        "logreg": [(0.56, 1, {})] * 100 + [(0.44, 0, {})] * 100,
-    })
+    _stub_selection(
+        monkeypatch,
+        {
+            "hist_gb": [(0.55, 1, {})] * 100 + [(0.45, 0, {})] * 100,
+            "logreg": [(0.56, 1, {})] * 100 + [(0.44, 0, {})] * 100,
+        },
+    )
 
     fitted = trainer._fit_model(rows)
 
@@ -313,17 +319,33 @@ git commit -m "feat: choose calibration method per market from OOF evidence"
 
 ```python
 def test_holdout_metrics_are_reported_per_market(tmp_path):
-    trainer = Trainer(Repository(str(tmp_path / "markets.sqlite")), Settings(model_backend="logreg"))
+    trainer = Trainer(
+        Repository(str(tmp_path / "markets.sqlite")), Settings(model_backend="logreg")
+    )
     rows = [
-        {"features": {"elo_p1": 0.2}, "actual": 0, "market": "match_winner",
-         "event_start_at": "2026-01-01T10:00:00+00:00"},
-        {"features": {"elo_p1": 0.8}, "actual": 1, "market": "total_games",
-         "event_start_at": "2026-01-02T10:00:00+00:00"},
+        {
+            "features": {"elo_p1": 0.2},
+            "actual": 0,
+            "market": "match_winner",
+            "event_start_at": "2026-01-01T10:00:00+00:00",
+        },
+        {
+            "features": {"elo_p1": 0.8},
+            "actual": 1,
+            "market": "total_games",
+            "event_start_at": "2026-01-02T10:00:00+00:00",
+        },
     ]
 
-    metrics = trainer._build_metrics(rows, rows, {"folds": []}, oof_rows=[
-        (0.2, 0, rows[0]), (0.8, 1, rows[1]),
-    ])
+    metrics = trainer._build_metrics(
+        rows,
+        rows,
+        {"folds": []},
+        oof_rows=[
+            (0.2, 0, rows[0]),
+            (0.8, 1, rows[1]),
+        ],
+    )
 
     assert set(metrics["holdout_by_market"]) == {"match_winner", "total_games"}
 ```

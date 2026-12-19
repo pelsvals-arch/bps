@@ -88,10 +88,10 @@ def test_service_unit_quotes_execstart_and_keeps_unquoted_paths(monkeypatch, tmp
     monkeypatch.setattr(service, "_python_exec", lambda: "/opt/py/bin/python")
     monkeypatch.setattr(service, "logs_dir", lambda: root / "data/logs")
     unit = service.render_unit()
-    assert f"WorkingDirectory={root}\n" in unit
+    assert f'WorkingDirectory="{root}"\n' in unit
     assert f'Environment="PYTHONPATH={root / "src"}"\n' in unit
     assert (
         f'ExecStart="/opt/py/bin/python" -m streamlit run "{root / "src/betdash/app/dashboard_page.py"}"'
         in unit
     )
-    assert f"StandardOutput=append:{root / 'data/logs/betdash-service.log'}\n" in unit
+    assert f'StandardOutput=append:"{root / "data/logs/betdash-service.log"}"\n' in unit

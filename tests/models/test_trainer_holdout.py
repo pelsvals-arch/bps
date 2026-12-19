@@ -110,10 +110,7 @@ def test_holdout_quality_is_reported_per_market(tmp_path):
 
 def test_short_span_holdout_describes_its_actual_split(tmp_path):
     now = datetime.now(timezone.utc)
-    rows = [
-        _row(f"d{i}", now - timedelta(days=10) + timedelta(days=i), i % 2)
-        for i in range(11)
-    ]
+    rows = [_row(f"d{i}", now - timedelta(days=10) + timedelta(days=i), i % 2) for i in range(11)]
     trainer = _trainer(tmp_path, calibration_min_samples=1)
 
     metrics = trainer._build_metrics(rows, [], {"folds": []}, oof_rows=[])

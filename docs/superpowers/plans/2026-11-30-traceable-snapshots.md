@@ -156,9 +156,17 @@ git commit -m "feat: align collector dedup with snapshot schema"
 ```python
 def test_correction_is_appended_and_reported(tmp_path):
     repo = Repository(tmp_path / "betdash.sqlite")
-    original = Snapshot(event_uid="e", bookmaker="B", market="m", outcome="p1",
-                        odds_decimal=2.0, observed_at=T, source_event_id="s",
-                        adapter_version="v1", payload_hash="old")
+    original = Snapshot(
+        event_uid="e",
+        bookmaker="B",
+        market="m",
+        outcome="p1",
+        odds_decimal=2.0,
+        observed_at=T,
+        source_event_id="s",
+        adapter_version="v1",
+        payload_hash="old",
+    )
     repo.save_snapshots([original])
     original_id = repo.snapshot_history("e")[0]["id"]
     corrected = replace(original, odds_decimal=2.1, payload_hash="new")
@@ -313,9 +321,11 @@ git commit -m "feat: add bounded winline reconnect backoff"
 def test_snapshot_state_badges_handles_missing_metadata():
     assert snapshot_state_badges(None) == ["нет данных", "версия неизвестна"]
 
+
 def test_snapshot_state_badges_marks_stale_and_corrections():
     badges = snapshot_state_badges(1200, "v3", 2)
     assert badges == ["устарело", "версия v3", "правок: 2"]
+
 
 def test_snapshot_state_badges_shows_model_version():
     badges = snapshot_state_badges(1200, "v3", 2, "m4")
@@ -360,12 +370,24 @@ git commit -m "feat: show snapshot state badges and add runbooks"
 ```python
 def test_segment_calibration_reports_denominator_and_versions():
     pairs = [
-        {"league": "ATP", "observed_at": "2026-01-01T00:00:00Z", "actual": 1.0,
-         "distribution": {((1, 0),): 0.7, ((0, 1),): 0.3}},
-        {"league": "ATP", "observed_at": "2026-01-02T00:00:00Z", "actual": 0.0,
-         "distribution": {((1, 0),): 0.7, ((0, 1),): 0.3}},
-        {"league": "WTA", "observed_at": "2026-01-03T00:00:00Z", "actual": 1.0,
-         "distribution": {((1, 0),): 0.9, ((0, 1),): 0.1}},
+        {
+            "league": "ATP",
+            "observed_at": "2026-01-01T00:00:00Z",
+            "actual": 1.0,
+            "distribution": {((1, 0),): 0.7, ((0, 1),): 0.3},
+        },
+        {
+            "league": "ATP",
+            "observed_at": "2026-01-02T00:00:00Z",
+            "actual": 0.0,
+            "distribution": {((1, 0),): 0.7, ((0, 1),): 0.3},
+        },
+        {
+            "league": "WTA",
+            "observed_at": "2026-01-03T00:00:00Z",
+            "actual": 1.0,
+            "distribution": {((1, 0),): 0.9, ((0, 1),): 0.1},
+        },
     ]
     report = segment_calibration_report(pairs, "league", "data-v1", "model-m1")
     assert report["ATP"]["denominator"] == 2

@@ -30,9 +30,7 @@ def test_heavy_maintenance_records_clear_calibration_method(monkeypatch, tmp_pat
     )
     oof = [(0.4, 0, dict(_ROWS[0])), (0.7, 1, dict(_ROWS[1]))]
 
-    metrics = trainer._build_metrics(
-        [dict(row) for row in _ROWS], [], {"folds": []}, oof_rows=oof
-    )
+    metrics = trainer._build_metrics([dict(row) for row in _ROWS], [], {"folds": []}, oof_rows=oof)
 
     assert metrics["calibration_methods"]["match_winner"] == "platt"
     assert metrics["calibration_selection"]["match_winner"]["clear"] is True
@@ -50,9 +48,7 @@ def test_hot_trainer_skips_calibration_method_comparison(monkeypatch, tmp_path):
     )
     oof = [(0.4, 0, dict(_ROWS[0])), (0.7, 1, dict(_ROWS[1]))]
 
-    metrics = trainer._build_metrics(
-        [dict(row) for row in _ROWS], [], {"folds": []}, oof_rows=oof
-    )
+    metrics = trainer._build_metrics([dict(row) for row in _ROWS], [], {"folds": []}, oof_rows=oof)
 
     assert metrics["calibration_methods"] == {}
     assert metrics["calibration_selection"] == {}

@@ -97,13 +97,26 @@ git commit -m "feat: add honest model-vs-market edge primitive"
 ```python
 def test_prediction_provenance_roundtrip(tmp_path):
     repo = Repository(str(tmp_path / "p.sqlite"))
-    assert repo.save_predictions([{
-        "model_run_id": "r1", "event_uid": "e1", "market": "match_winner",
-        "outcome": "p1", "model_prob": 0.58, "raw_model_prob": 0.62,
-        "market_prob": 0.56, "market_coverage": 2,
-        "market_observed_at": "2026-01-01T10:00:00+00:00",
-        "odds_decimal": 2.0, "observed_at": "2026-01-01T11:00:00+00:00",
-    }]) == 1
+    assert (
+        repo.save_predictions(
+            [
+                {
+                    "model_run_id": "r1",
+                    "event_uid": "e1",
+                    "market": "match_winner",
+                    "outcome": "p1",
+                    "model_prob": 0.58,
+                    "raw_model_prob": 0.62,
+                    "market_prob": 0.56,
+                    "market_coverage": 2,
+                    "market_observed_at": "2026-01-01T10:00:00+00:00",
+                    "odds_decimal": 2.0,
+                    "observed_at": "2026-01-01T11:00:00+00:00",
+                }
+            ]
+        )
+        == 1
+    )
     with repo.connection() as conn:
         row = conn.execute(
             "SELECT raw_model_prob, market_prob, market_coverage, market_observed_at "
@@ -202,12 +215,30 @@ git commit -m "feat: surface model edge against de-vigged market"
 ```python
 def test_oof_performance_report_reports_denominators_and_model_advantage():
     rows = [
-        {"model_prob": 0.65, "market_prob": 0.55, "actual": 1, "odds": 2.0,
-         "clv": 0.02, "coverage": 2, "event_uid": "e1", "market": "match_winner",
-         "line": None, "observed_at": "2026-01-01T10:00:00+00:00"},
-        {"model_prob": 0.35, "market_prob": 0.45, "actual": 0, "odds": 2.0,
-         "clv": -0.01, "coverage": 2, "event_uid": "e2", "market": "match_winner",
-         "line": None, "observed_at": "2026-01-02T10:00:00+00:00"},
+        {
+            "model_prob": 0.65,
+            "market_prob": 0.55,
+            "actual": 1,
+            "odds": 2.0,
+            "clv": 0.02,
+            "coverage": 2,
+            "event_uid": "e1",
+            "market": "match_winner",
+            "line": None,
+            "observed_at": "2026-01-01T10:00:00+00:00",
+        },
+        {
+            "model_prob": 0.35,
+            "market_prob": 0.45,
+            "actual": 0,
+            "odds": 2.0,
+            "clv": -0.01,
+            "coverage": 2,
+            "event_uid": "e2",
+            "market": "match_winner",
+            "line": None,
+            "observed_at": "2026-01-02T10:00:00+00:00",
+        },
     ]
     report = oof_performance_report(rows, "data-1", "model-1")
     assert report["denominator"] == 2
@@ -258,8 +289,15 @@ git commit -m "feat: add OOF performance report with calibration holdout"
 def test_trainer_metrics_include_oof_performance_keys():
     trainer = _trainer_with_oof_rows()
     metrics = trainer._build_metrics([], [], {"folds": []}, oof_rows=_OOF_ROWS)
-    for key in ("oof_roi", "oof_clv", "oof_max_drawdown", "oof_delta_log_loss",
-                "oof_denominator", "holdout_log_loss", "data_version"):
+    for key in (
+        "oof_roi",
+        "oof_clv",
+        "oof_max_drawdown",
+        "oof_delta_log_loss",
+        "oof_denominator",
+        "holdout_log_loss",
+        "data_version",
+    ):
         assert key in metrics
 ```
 
@@ -354,12 +392,14 @@ git commit -m "feat: add model backend registry with builtin boosting"
 ```python
 def test_trainer_uses_configured_hist_gb_backend():
     trainer = Trainer(repo, Settings(model_backend="hist_gb"))
-    fitted = trainer._fit_model([
-        {"features": {"elo_p1": 0.1}, "actual": 0},
-        {"features": {"elo_p1": 0.9}, "actual": 1},
-        {"features": {"elo_p1": 0.2}, "actual": 0},
-        {"features": {"elo_p1": 0.8}, "actual": 1},
-    ])
+    fitted = trainer._fit_model(
+        [
+            {"features": {"elo_p1": 0.1}, "actual": 0},
+            {"features": {"elo_p1": 0.9}, "actual": 1},
+            {"features": {"elo_p1": 0.2}, "actual": 0},
+            {"features": {"elo_p1": 0.8}, "actual": 1},
+        ]
+    )
     assert fitted["type"] == "hist_gb"
 ```
 
@@ -515,10 +555,24 @@ git commit -m "feat: add bounded adapter retries without double Winline backoff"
 ```python
 def test_line_market_report_groups_by_market_and_line():
     pairs = [
-        {"market": "total_games", "line": 22.5, "distribution": {}, "actual": 1,
-         "market_probability": 0.5, "market_odds": 2.0, "observed_at": "2026-01-01T10:00:00+00:00"},
-        {"market": "game_handicap", "line": -1.5, "distribution": {}, "actual": 0,
-         "market_probability": 0.4, "market_odds": 2.5, "observed_at": "2026-01-02T10:00:00+00:00"},
+        {
+            "market": "total_games",
+            "line": 22.5,
+            "distribution": {},
+            "actual": 1,
+            "market_probability": 0.5,
+            "market_odds": 2.0,
+            "observed_at": "2026-01-01T10:00:00+00:00",
+        },
+        {
+            "market": "game_handicap",
+            "line": -1.5,
+            "distribution": {},
+            "actual": 0,
+            "market_probability": 0.4,
+            "market_odds": 2.5,
+            "observed_at": "2026-01-02T10:00:00+00:00",
+        },
     ]
     report = line_market_report(pairs, "data-1", "model-1")
     assert report["total_games:22.5"]["denominator"] == 1

@@ -9,9 +9,11 @@ from betdash.models.trainer import ModelRun, Trainer
 
 def test_write_model_run_persists_oof_holdout_calibration_metrics(tmp_path) -> None:
     repo = Repository(str(tmp_path / "t.db"))
-    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / 'ckpt')))
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
 
-    run = ModelRun(run_id="run-metrics", features_version="v-test", created_at="2026-12-12T00:00:00+00:00")
+    run = ModelRun(
+        run_id="run-metrics", features_version="v-test", created_at="2026-12-12T00:00:00+00:00"
+    )
     metrics = {
         "samples": 100,
         "oof_samples": 80,
@@ -25,7 +27,9 @@ def test_write_model_run_persists_oof_holdout_calibration_metrics(tmp_path) -> N
     trainer._write_model_run(run, metrics=metrics)
 
     with repo.connection() as conn:
-        row = conn.execute("SELECT metrics_json FROM model_runs WHERE run_id=?", (run.run_id,)).fetchone()
+        row = conn.execute(
+            "SELECT metrics_json FROM model_runs WHERE run_id=?", (run.run_id,)
+        ).fetchone()
     saved = json.loads(row["metrics_json"])
     assert saved["oof_brier"] == 0.21
     assert saved["oof_log_loss"] == 0.62
@@ -37,10 +41,17 @@ def test_write_model_run_persists_oof_holdout_calibration_metrics(tmp_path) -> N
 
 def test_light_metrics_contains_observability_keys(tmp_path) -> None:
     repo = Repository(str(tmp_path / "t.db"))
-    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / 'ckpt')))
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
 
     metrics = trainer._light_metrics([{"sport": "tennis"}], [])
-    for key in ["oof_samples", "oof_brier", "oof_log_loss", "calibration_ece", "holdout_days", "holdout"]:
+    for key in [
+        "oof_samples",
+        "oof_brier",
+        "oof_log_loss",
+        "calibration_ece",
+        "holdout_days",
+        "holdout",
+    ]:
         assert key in metrics
     assert metrics["heavy_metrics"] is False
     assert metrics["holdout"]["n"] == 0

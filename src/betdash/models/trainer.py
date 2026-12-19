@@ -36,6 +36,7 @@ from betdash.analytics.calibration import (
     market_group,
     migrate_calibration_checkpoint,
 )
+from betdash.analytics.edge_gate import gate_payload as edge_gate_payload
 from betdash.analytics.holdout import (
     bootstrap_delta_ci,
     evaluate_holdout,
@@ -209,6 +210,8 @@ MAX_NEW_ROWS_PER_STEP = 200
 MAX_SCORE_CACHE_ENTRIES = 128
 # Deferred events kept in the pending queue; farthest events are dropped first.
 MAX_PENDING_PREDICTION_UIDS = 1000
+MIN_SETTLED_CLV_SAMPLES = 30
+MIN_POSITIVE_CLV_AVG = 0.0
 
 
 def build_score_distribution_rows(
@@ -230,7 +233,7 @@ def build_score_distribution_rows(
     p1, p2 = event.participant_ids[0], event.participant_ids[1]
     try:
         best_of = int(features.get("best_of") or 3)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         best_of = 3
     if best_of not in (3, 5):
         best_of = 3
@@ -292,7 +295,7 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
     else:
         try:
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
@@ -323,7 +326,7 @@ def _calibration_exposure(calibration: Mapping[str, Any], market: str) -> tuple[
     if isinstance(entry, Mapping):
         try:
             samples = int(entry.get("n") or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             samples = 0
     return group or None, samples
 
@@ -348,6 +351,7 @@ class Trainer:
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.checkpoint_path = self.checkpoint_dir / "trainer_checkpoint.json"
         self._lock = threading.Lock()
+        self._step_run_lock = threading.Lock()
         self._scheduler: BackgroundScheduler | None = None
         self._stop_event = threading.Event()
         self._checkpoint_digest: str | None = None
@@ -506,8 +510,13 @@ class Trainer:
         if self._model is None:
             return None
         signature = self._artifact_signature_value()
+        path = artifact_path(self.checkpoint_dir)
         if signature == self._artifact_signature:
-            return None
+            # Already up to date in memory; file may still exist from this/other process.
+            if path.exists():
+                self._artifact_mtime_ns = self._artifact_mtime()
+                return path
+            # In-memory signature set but file missing: fall through and rewrite.
         rows = self._state.get("processed_rows") or []
         artifact = ModelArtifact(
             features_version=str(self._state.get("features_version") or FEATURES_VERSION),
@@ -522,7 +531,7 @@ class Trainer:
             source=source,
         )
         try:
-            path = save_model_artifact(
+            saved = save_model_artifact(
                 self.checkpoint_dir,
                 artifact,
                 require_unchanged=True,
@@ -531,11 +540,32 @@ class Trainer:
         except Exception:  # noqa: BLE001 - a failed artifact save must not kill the step
             logger.exception("Could not save trainer model artifact")
             return None
-        if path is None:
+        if saved is None:
+            # Another writer changed the file. If it already matches what we trained,
+            # treat as up-to-date instead of reporting a false failure.
+            existing = load_model_artifact(
+                self.checkpoint_dir,
+                rows_digest_value=signature[0],
+                features_version=str(self._state.get("features_version") or FEATURES_VERSION),
+            )
+            if existing is not None and self._artifact_signature_matches(existing, signature):
+                self._artifact_signature = signature
+                self._artifact_mtime_ns = self._artifact_mtime()
+                return path
             return None
         self._artifact_signature = signature
         self._artifact_mtime_ns = self._artifact_mtime()
-        return path
+        return saved
+
+    def _artifact_signature_matches(
+        self, artifact: ModelArtifact, signature: tuple[str, str, tuple[str, ...], float]
+    ) -> bool:
+        return (
+            artifact.rows_digest,
+            artifact.backend_type,
+            tuple(str(v) for v in artifact.blend_components),
+            float(artifact.blend_weight),
+        ) == signature
 
     def run_maintenance(self) -> dict[str, Any]:
         """Heavy refit for the maintenance contour: no DB or checkpoint writes."""
@@ -546,6 +576,8 @@ class Trainer:
         if callable(linked_actuals):
             try:
                 linked = linked_actuals()
+                if not isinstance(linked, dict):
+                    raise TypeError("expected dict from linked_result_actuals")
                 changed = 0
                 for row in maintenance_rows:
                     lr = linked.get(str(row.get("event_uid") or ""))
@@ -578,6 +610,8 @@ class Trainer:
         except Exception:  # noqa: BLE001
             errors.append(traceback.format_exc())
         artifact_written = False
+        artifact_status = "no_model"
+        artifact_save_path: str | None = None
         if model is not None:
             changed_on_disk = False
             checkpoint_unreadable = False
@@ -591,6 +625,7 @@ class Trainer:
                     checkpoint_unreadable = True
             if checkpoint_unreadable:
                 logger.warning("Unreadable checkpoint during maintenance; skipping artifact save")
+                artifact_status = "checkpoint_unreadable"
             else:
                 if changed_on_disk:
                     # Worker may have advanced checkpoint while maintenance trained.
@@ -598,21 +633,64 @@ class Trainer:
                     logger.warning(
                         "Checkpoint changed during maintenance; saving artifact for trained rows digest"
                     )
-                artifact_written = self._save_model_artifact("maintenance") is not None
+                saved = self._save_model_artifact("maintenance")
+                artifact_written = saved is not None
+                artifact_save_path = str(saved) if saved is not None else None
+                if artifact_written:
+                    artifact_status = "written_or_up_to_date"
+                else:
+                    artifact_status = "save_failed_or_conflict"
+        backend_type = self._state.get("model_backend")
+        blend_components = self._state.get("blend_components")
+        blend_weight = self._state.get("blend_weight")
+        if isinstance(model, dict):
+            backend_type = model.get("backend_type") or backend_type
+            if model.get("blend_components") is not None:
+                blend_components = model.get("blend_components")
+            if model.get("blend_weight") is not None:
+                blend_weight = model.get("blend_weight")
+        settled_clv_summary: dict[str, Any] | None = None
+        try:
+            with self.repo.connection() as conn:
+                rows_clv = conn.execute(
+                    """
+                    SELECT market, COUNT(*) as n, AVG(clv) as avg_clv
+                    FROM prediction_outcomes
+                    WHERE clv IS NOT NULL
+                    GROUP BY market ORDER BY market
+                    """
+                ).fetchall()
+            settled_clv_summary = {
+                str(r[0]): {"n": int(r[1]), "avg_clv": (float(r[2]) if r[2] is not None else None)}
+                for r in rows_clv
+            }
+        except Exception:
+            logger.debug("maintenance: could not read settled CLV summary", exc_info=True)
+
+        edge_verdict = metrics.get("edge_verdict") if isinstance(metrics, dict) else None
+        gate = edge_gate_payload(edge_verdict, settled_clv_summary, min_n=MIN_SETTLED_CLV_SAMPLES)
+
         report = {
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "duration_seconds": round(time.perf_counter() - started, 3),
             "peak_rss_kb": int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss),
             "artifact_written": artifact_written,
+            "artifact_status": artifact_status,
+            "artifact_path": artifact_save_path,
             "artifact_source": "maintenance" if artifact_written else None,
-            "backend_type": self._state.get("model_backend") if artifact_written else None,
-            "blend_components": self._state.get("blend_components") if artifact_written else None,
-            "blend_weight": self._state.get("blend_weight") if artifact_written else None,
+            "backend_type": backend_type,
+            "blend_components": blend_components,
+            "blend_weight": blend_weight,
             "backend_comparison": self._state.get("backend_comparison"),
             "backend_selection": self._state.get("backend_selection"),
             "backend_simulation_summary": self._state.get("backend_simulation_summary"),
             "backend_simulation_config": self._state.get("backend_simulation_config"),
+            "edge_verdict": edge_verdict,
+            "clv_gate": gate["clv_gate"],
+            "gate": gate["gate"],
+            "gate_reasons": gate["gate_reasons"],
             "metrics": metrics,
+            "settled_clv": settled_clv_summary,
             "rows": len(maintenance_rows),
             "oof_rows": len(oof),
             "errors": errors,
@@ -816,6 +894,8 @@ class Trainer:
         all_results = list(results_dict.values())
         linked_actuals = getattr(self.repo, "linked_result_actuals", None)
         linked_rows = linked_actuals() if callable(linked_actuals) else {}
+        if not isinstance(linked_rows, dict):
+            linked_rows = {}
 
         candidates: list[tuple[datetime, str, Any, dict[str, Any], int]] = []
         for event in events:
@@ -883,9 +963,7 @@ class Trainer:
             candidate for candidate in candidates if str(candidate[2].sport) == TENNIS_ONLY_SPORT
         ]
         prioritized = sorted(tennis_candidates, key=_priority)
-        relevant_candidates = (
-            prioritized if limit is None else prioritized[: max(1, int(limit))]
-        )
+        relevant_candidates = prioritized if limit is None else prioritized[: max(1, int(limit))]
         # Preserve chronological order within the selected batch so Elo/Glicko
         # updates are applied in time order.
         relevant_candidates = sorted(relevant_candidates, key=lambda x: (x[0], x[1]))
@@ -1115,7 +1193,10 @@ class Trainer:
             _holdout_days = int(getattr(self.settings, "holdout_days", 60) or 0)
             selection_rows, _holdout_rows = time_holdout(rows, days=_holdout_days)
             if len(rows) >= 5 and (
-                not _holdout_rows or not selection_rows or len(_holdout_rows) < 20 or len(selection_rows) < 20
+                not _holdout_rows
+                or not selection_rows
+                or len(_holdout_rows) < 20
+                or len(selection_rows) < 20
             ):
                 _cut = max(1, int(len(rows) * 0.8))
                 _cut = min(_cut, len(rows) - 1)
@@ -1823,6 +1904,8 @@ class Trainer:
         if callable(linked_actuals):
             try:
                 linked = linked_actuals()
+                if not isinstance(linked, dict):
+                    raise TypeError("expected dict from linked_result_actuals")
                 for row in rows:
                     lr = linked.get(str(row.get("event_uid") or ""))
                     if isinstance(lr, dict) and lr.get("actual") in (0, 1):
@@ -2037,7 +2120,7 @@ class Trainer:
                 continue
             try:
                 odds_value = float(odds)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             p_value = stake_probability(p, row.get("market_p1"))
             if p_value <= 0.0:
@@ -2102,9 +2185,14 @@ class Trainer:
                 "delta_brier": holdout_eval["delta_brier"],
                 "bootstrap": holdout_ci,
                 "segments": holdout_segments,
+                "market_sanity": holdout_eval.get("market_sanity"),
             },
             "edge_verdict": {
                 "market_baseline_available": holdout_eval["market_log_loss"] is not None,
+                "market_baseline_sane": not bool(
+                    (holdout_eval.get("market_sanity") or {}).get("suspicious")
+                    or (holdout_eval.get("market_sanity") or {}).get("inversion_suspected")
+                ),
                 "model_beats_market_log_loss": (
                     holdout_eval["delta_log_loss"] is not None
                     and holdout_eval["delta_log_loss"] > 0
@@ -2122,9 +2210,14 @@ class Trainer:
                     ((holdout_ci or {}).get("excludes_zero") or {}).get("brier")
                 ),
                 "bootstrap_delta_log_loss": ((holdout_ci or {}).get("delta_log_loss") or {}),
-                "market_sanity_suspicious": bool((holdout_eval.get("market_sanity") or {}).get("suspicious")),
-                "market_inversion_suspected": bool((holdout_eval.get("market_sanity") or {}).get("inversion_suspected")),
-                "diagnostic_thresholds": MIN_OOF_TRAIN_ROWS < 500 or MIN_BACKEND_SELECTION_SAMPLES < 200,
+                "market_sanity_suspicious": bool(
+                    (holdout_eval.get("market_sanity") or {}).get("suspicious")
+                ),
+                "market_inversion_suspected": bool(
+                    (holdout_eval.get("market_sanity") or {}).get("inversion_suspected")
+                ),
+                "diagnostic_thresholds": MIN_OOF_TRAIN_ROWS < 500
+                or MIN_BACKEND_SELECTION_SAMPLES < 200,
                 "min_oof_train_rows": MIN_OOF_TRAIN_ROWS,
                 "min_backend_selection_samples": MIN_BACKEND_SELECTION_SAMPLES,
                 "rule": "model_log_loss < market_log_loss on same holdout (delta_log_loss > 0 means model better); require bootstrap CI excludes zero and sufficient market_n before claiming edge",
@@ -2282,7 +2375,7 @@ class Trainer:
                 return None
             try:
                 num = float(val)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return None
             return num if math.isfinite(num) else None
 
@@ -2778,6 +2871,15 @@ class Trainer:
         return list(merged.values()) + list(preds)
 
     def step(self) -> ModelRun:
+        if not self._step_run_lock.acquire(blocking=False):
+            logger.info("trainer: step skipped because previous run is still active")
+            return self._stopped_run()
+        try:
+            return self._step_impl()
+        finally:
+            self._step_run_lock.release()
+
+    def _step_impl(self) -> ModelRun:
         self._reload_model_artifact_if_changed()
         if self._stop_event.is_set():
             return self._stopped_run()
@@ -3205,6 +3307,8 @@ class Trainer:
             max_instances=1,
             misfire_grace_time=60,
             coalesce=True,
+            replace_existing=True,
+            id="trainer-step",
         )
         scheduler.start()
         self._scheduler = scheduler
