@@ -30,9 +30,10 @@ class Settings(BaseSettings):
     )
 
     db_path: str = "data/betdash.sqlite"
-    poll_seconds: int = 300
-    snapshot_keep_days: int = 90
-    snapshot_prune_interval_hours: int = 24
+    # 120s balances freshness vs load for 24/7 hot worker (was 300).
+    poll_seconds: int = 120
+    snapshot_keep_days: int = 60
+    snapshot_prune_interval_hours: int = 12
     bookmaker_hosts: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_BOOKMAKER_HOSTS))
     checkpoint_dir: str = "data/checkpoints"
     enable_tabpfn: bool = False
@@ -48,9 +49,10 @@ class Settings(BaseSettings):
     simulation_comparison_simulations: int = 2000
     simulation_comparison_seed: int = 7
     max_daily_loss: float = float("inf")
-    max_predictions: int = 2000
-    prediction_keep_days: int = 30
-    prediction_refresh_budget_seconds: float = 60.0
+    max_predictions: int = 1500
+    prediction_keep_days: int = 21
+    # Tighter budget keeps hot path responsive under memory pressure.
+    prediction_refresh_budget_seconds: float = 45.0
     tennis_prediction_horizon_hours: int = 72
     dashboard_workers_enabled: bool = True
     holdout_days: int = 60
