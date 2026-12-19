@@ -41,32 +41,3 @@ _CALIBRATION_DRIFT_WINDOW_DAYS = 30
 _STORED_ECE_KEYS = ("ece", "holdout_ece", "oof_ece", "calibration_ece")
 _rss_log_lock = threading.Lock()
 _last_rss_log_at: float | None = None
-
-
-def _ece(rows) -> float | None:
-    """Stream a cursor/iterator of rows into an ECE without materializing them."""
-    buckets = [[0.0, 0.0, 0.0] for _ in range(10)]  # sum_pred, sum_actual, count
-    total = 0
-    for row in rows:
-        try:
-            prob = float(row["model_prob"])
-            actual = int(row["actual"])
-        except KeyError, TypeError, ValueError:
-            continue
-        if not math.isfinite(prob) or actual not in (0, 1):
-            continue
-        prob = min(max(prob, 1e-6), 1.0 - 1e-6)
-        idx = min(9, int(prob * 10))
-        buckets[idx][0] += prob
-        buckets[idx][1] += actual
-        buckets[idx][2] += 1
-        total += 1
-    if total <= 0:
-        return None
-    ece = 0.0
-    for b in buckets:
-        n = b[2]
-        if n <= 0:
-            continue
-        ece += n * abs(b[0] / n - b[1] / n)
-    return ece / total
