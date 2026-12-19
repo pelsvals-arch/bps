@@ -480,7 +480,7 @@ class Collector:
                 "source_event_id": str(getattr(r, "source_event_id", "") or ""),
                 "market": str(getattr(r, "market", "") or ""),
                 "outcome": str(getattr(r, "outcome", "") or ""),
-                "line": (None if getattr(r, "line", None) is None else float(getattr(r, "line"))),
+                "line": (None if getattr(r, "line", None) is None else float(r.line)),
                 "odds_decimal": float(getattr(r, "odds_decimal", 0.0)),
             }
             for r in raw_odds[:500]
