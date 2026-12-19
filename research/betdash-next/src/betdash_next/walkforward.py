@@ -75,6 +75,10 @@ def _predict(
             row for row in train if row.match.day >= calibration_start
         ]
 
+    if len({row.y for row in core_train}) < 2:
+        core_train = train
+        calibration_rows = []
+
     model = make_pipeline(
         DictVectorizer(sparse=True),
         StandardScaler(with_mean=False),

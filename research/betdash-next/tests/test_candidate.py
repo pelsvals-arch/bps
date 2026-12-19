@@ -128,6 +128,7 @@ def test_walk_forward_keeps_oof_and_final_holdout_separate() -> None:
     assert max(row.match_date for row in oof) < min(row.match_date for row in holdout)
     assert all(fold.train_end < fold.test_start for fold in folds)
     assert info["holdout"]["status"] == "predicted"
+    assert any(row.calibration_method == "platt_time_tail" for row in holdout)
 
 
 def test_evaluation_reports_metrics_and_matched_market_sample() -> None:

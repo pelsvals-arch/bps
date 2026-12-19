@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
@@ -155,7 +155,7 @@ def evaluate(
     if rows and all(row.p_logistic_raw is not None for row in rows):
         result["p_logistic_raw"] = metrics(rows, "p_logistic_raw")
     result["calibration_methods"] = dict(
-        __import__("collections").Counter(row.calibration_method for row in rows)
+        Counter(row.calibration_method for row in rows)
     )
     matched = [row for row in rows if row.p_market is not None]
     result["market_matched_n"] = len(matched)
