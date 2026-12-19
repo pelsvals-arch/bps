@@ -153,3 +153,25 @@ def test_evaluation_reports_metrics_and_matched_market_sample() -> None:
     assert result["market_matched_n"] == 10
     assert result["logistic_minus_elo"]["ci95"] is not None
     assert result["p_logistic"]["calibration"]["slope"] is not None
+
+
+def test_date_precision_is_explicit_and_cannot_use_market_odds(tmp_path) -> None:
+    path = tmp_path / "date-only.csv"
+    path.write_text(
+        "match_id,match_start_at,time_precision,tour,surface,best_of,player_1_id,player_2_id,winner_id\\n"
+        "m1,2024-01-02,date,ATP,unknown,3,a,b,a\\n",
+        encoding="utf-8",
+    )
+    rows = load_csv(path)
+    assert rows[0].time_precision == "date"
+    assert rows[0].day.isoformat() == "2024-01-02"
+
+    invalid = tmp_path / "date-with-odds.csv"
+    invalid.write_text(
+        "match_id,match_start_at,time_precision,tour,surface,best_of,player_1_id,player_2_id,winner_id,"
+        "odds_p1,odds_p2,odds_observed_at\\n"
+        "m2,2024-01-02,date,ATP,unknown,3,a,b,a,1.8,2.1,2024-01-01T10:00:00Z\\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(DataContractError, match="date-only"):
+        load_csv(invalid)
