@@ -76,7 +76,7 @@ def _body_preview(text: str, limit: int = 4000) -> str | None:
     if not text:
         return None
     stripped = text.lstrip()
-    if not (stripped.startswith("{") or stripped.startswith("[") or "json" in text[:20].lower()):
+    if not (stripped.startswith(("{", "[")) or "json" in text[:20].lower()):
         # keep small text responses only when they look useful
         if len(text) > 400:
             return None
@@ -136,13 +136,6 @@ def main() -> int:
     with sync_playwright() as p:
         browser_type = getattr(p, browser_kind)
         launch_kwargs: dict[str, Any] = {"headless": args.headless}
-        context = (
-            browser_type.launch_persistent_context(
-                user_data_dir=str(out.parent / ".browser-profile"), **launch_kwargs
-            )
-            if False
-            else None
-        )
         browser = browser_type.launch(**launch_kwargs)
         context = browser.new_context()
         page = context.new_page()
