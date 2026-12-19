@@ -100,7 +100,7 @@ def _norm_forms(text: str) -> list[str]:
         forms.add(base.replace(a, b))
     # second pass
     f2 = set()
-    for f in list(forms):
+    for f in forms:
         f2.add(f.replace("c", "k").replace("z", "s").replace("v", "f"))
         f2.add(f.replace("j", "i").replace("y", "i"))
         f2.add(f.replace("dzh", "dj").replace("kh", "h").replace("ch", "c"))
