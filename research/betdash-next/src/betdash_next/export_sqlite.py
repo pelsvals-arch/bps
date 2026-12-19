@@ -213,7 +213,8 @@ def export_sqlite(
             "The source result date has day precision, not an exact match start time.",
             "All same-day matches are treated as one batch; results update ratings from the following UTC date.",
             "Surface is unknown because the selected results/canonical event schema does not guarantee it.",
-            "Best-of is inferred from league text; ATP Grand Slam labels are treated as best-of-five, all others as best-of-three.",
+            "Best-of is inferred from league text; ATP Grand Slam labels are treated as best-of-five, "
+            "all others as best-of-three.",
             "Rows with ambiguous participant identities or retirement/walkover/non-played markers are excluded.",
             "This export does not prove complete coverage of ATP/WTA/Challenger/ITF.",
         ],
