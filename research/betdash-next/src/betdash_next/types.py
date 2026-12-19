@@ -9,14 +9,8 @@ from pathlib import Path
 from typing import Iterable
 
 REQUIRED = {
-    "match_id",
-    "match_start_at",
-    "tour",
-    "surface",
-    "best_of",
-    "player_1_id",
-    "player_2_id",
-    "winner_id",
+    "match_id", "match_start_at", "tour", "surface", "best_of",
+    "player_1_id", "player_2_id", "winner_id",
 }
 ODDS = {"odds_p1", "odds_p2", "odds_observed_at"}
 
@@ -25,9 +19,22 @@ class DataContractError(ValueError):
     """Input data cannot support a reliable evaluation."""
 
 
-def parse_time(value: str, field: str, row: int) -> datetime:
+def parse_time(value: str, field: str, row: int, precision: str = "exact") -> datetime:
+    raw = str(value).strip()
+    if precision == "date":
+        try:
+            if len(raw) != 10:
+                raise ValueError("date precision requires YYYY-MM-DD")
+            parsed_date = date.fromisoformat(raw)
+        except ValueError as exc:
+            raise DataContractError(
+                f"row {row}: {field} must be YYYY-MM-DD for date precision"
+            ) from exc
+        return datetime.combine(parsed_date, datetime.min.time(), tzinfo=UTC)
+    if precision != "exact":
+        raise DataContractError(f"row {row}: time_precision must be exact or date")
     try:
-        result = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        result = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError as exc:
         raise DataContractError(f"row {row}: {field} must be ISO-8601 with timezone") from exc
     if result.tzinfo is None or result.utcoffset() is None:
@@ -51,12 +58,8 @@ def normalise_tour(value: str) -> str:
 def normalise_surface(value: str) -> str:
     value = str(value).strip().lower()
     aliases = {
-        "hard court": "hard",
-        "indoor hard": "hard",
-        "outdoor hard": "hard",
-        "red clay": "clay",
-        "green clay": "clay",
-        "lawn": "grass",
+        "hard court": "hard", "indoor hard": "hard", "outdoor hard": "hard",
+        "red clay": "clay", "green clay": "clay", "lawn": "grass",
     }
     value = aliases.get(value, value)
     return value if value in {"hard", "clay", "grass", "carpet"} else "unknown"
@@ -76,6 +79,7 @@ class Match:
     odds_p1: float | None = None
     odds_p2: float | None = None
     odds_at: datetime | None = None
+    time_precision: str = "exact"
 
     @property
     def day(self) -> date:
@@ -116,6 +120,10 @@ def validate(matches: Iterable[Match]) -> list[Match]:
             raise DataContractError(f"{match.match_id}: winner is not a participant")
         if match.start.tzinfo is None or match.start.utcoffset() is None:
             raise DataContractError(f"{match.match_id}: match start must be timezone-aware")
+        if match.time_precision not in {"exact", "date"}:
+            raise DataContractError(f"{match.match_id}: invalid time_precision")
+        if match.time_precision == "date" and match.start.astimezone(UTC).time() != datetime.min.time():
+            raise DataContractError(f"{match.match_id}: date-only timestamp must be UTC midnight")
         if match.best_of not in {3, 5}:
             raise DataContractError(f"{match.match_id}: best_of must be 3 or 5")
         if match.tour not in {"ATP", "WTA", "CHALLENGER", "ITF", "OTHER"}:
@@ -125,6 +133,10 @@ def validate(matches: Iterable[Match]) -> list[Match]:
         have_odds = (
             match.odds_p1 is not None or match.odds_p2 is not None or match.odds_at is not None
         )
+        if match.time_precision == "date" and have_odds:
+            raise DataContractError(
+                f"{match.match_id}: date-only matches cannot carry market odds without exact timing"
+            )
         if have_odds and None in (match.odds_p1, match.odds_p2, match.odds_at):
             raise DataContractError(
                 f"{match.match_id}: odds and odds timestamp must be supplied together"
@@ -164,6 +176,7 @@ def load_csv(path: str | Path) -> list[Match]:
         result = []
         for number, row in enumerate(reader, 2):
             try:
+                precision = str(row.get("time_precision") or "exact").strip().lower()
                 odds_values = [
                     str(row.get(key) or "").strip()
                     for key in ("odds_p1", "odds_p2", "odds_observed_at")
@@ -182,7 +195,9 @@ def load_csv(path: str | Path) -> list[Match]:
                 result.append(
                     Match(
                         match_id=str(row.get("match_id") or "").strip(),
-                        start=parse_time(row.get("match_start_at", ""), "match_start_at", number),
+                        start=parse_time(
+                            row.get("match_start_at", ""), "match_start_at", number, precision
+                        ),
                         tour=normalise_tour(row.get("tour", "")),
                         surface=normalise_surface(row.get("surface", "")),
                         best_of=int(row.get("best_of", "")),
@@ -193,6 +208,7 @@ def load_csv(path: str | Path) -> list[Match]:
                         odds_p1=odds[0],
                         odds_p2=odds[1],
                         odds_at=odds[2],
+                        time_precision=precision,
                     )
                 )
             except (TypeError, ValueError) as exc:

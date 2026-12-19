@@ -1,0 +1,189 @@
+"""Read-only export of unambiguous settled tennis results from BetDash SQLite."""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import re
+import sqlite3
+import unicodedata
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .types import normalise_tour
+
+
+def _normalise_name(value: str) -> str:
+    text = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _tour_and_best_of(league: str) -> tuple[str, int]:
+    tour = normalise_tour(league)
+    text = str(league).lower()
+    grand_slams = ("australian open", "roland garros", "french open", "wimbledon", "us open")
+    best_of = 5 if tour == "ATP" and any(name in text for name in grand_slams) else 3
+    return tour, best_of
+
+
+def export_sqlite(
+    db_path: str | Path,
+    output_csv: str | Path,
+    manifest_path: str | Path | None = None,
+    source_filter: str = "tennis-data",
+) -> dict:
+    database = Path(db_path).expanduser().resolve()
+    if not database.is_file():
+        raise FileNotFoundError(f"SQLite database not found: {database}")
+    digest = hashlib.sha256(database.read_bytes()).hexdigest()
+    uri = f"file:{database.as_posix()}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA query_only = ON")
+    try:
+        rows = connection.execute(
+            """
+            SELECT r.event_uid, r.participant_a, r.participant_b, r.score,
+                   r.league AS result_league, r.event_date, r.source,
+                   c.league AS canonical_league, c.participant_ids
+            FROM results AS r
+            JOIN canonical_events AS c ON c.event_uid = r.event_uid
+            WHERE r.source LIKE ?
+              AND r.event_date IS NOT NULL
+              AND r.participant_a IS NOT NULL
+              AND r.participant_b IS NOT NULL
+            ORDER BY r.event_date, r.event_uid
+            """,
+            (f"%{source_filter}%",),
+        ).fetchall()
+        participants = {
+            str(row["participant_id"]): str(row["display_name"])
+            for row in connection.execute(
+                "SELECT participant_id, display_name FROM participants WHERE sport = 'tennis'"
+            )
+        }
+    finally:
+        connection.close()
+
+    name_to_ids: dict[str, list[str]] = {}
+    for participant_id, display_name in participants.items():
+        name_to_ids.setdefault(_normalise_name(display_name), []).append(participant_id)
+
+    output = Path(output_csv).expanduser()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fields = [
+        "match_id", "match_start_at", "time_precision", "tour", "surface", "best_of",
+        "player_1_id", "player_2_id", "winner_id", "tournament_id",
+    ]
+    accepted = []
+    skipped = Counter()
+    seen = set()
+
+    for row in rows:
+        try:
+            ids = json.loads(row["participant_ids"])
+        except (TypeError, ValueError):
+            skipped["invalid_participant_ids_json"] += 1
+            continue
+        if not isinstance(ids, list) or len(ids) != 2 or ids[0] == ids[1]:
+            skipped["participant_count_not_two"] += 1
+            continue
+
+        candidates = {}
+        for participant_id in ids:
+            pid = str(participant_id)
+            display_name = participants.get(pid)
+            if display_name:
+                candidates[pid] = _normalise_name(display_name)
+            elif pid.startswith("name:"):
+                candidates[pid] = _normalise_name(pid[5:])
+        if len(candidates) != 2 or len(set(candidates.values())) != 2:
+            skipped["participant_identity_unresolved"] += 1
+            continue
+
+        winner_name = _normalise_name(row["participant_a"])
+        loser_name = _normalise_name(row["participant_b"])
+        winner_ids = [pid for pid, name in candidates.items() if name == winner_name]
+        loser_ids = [pid for pid, name in candidates.items() if name == loser_name]
+        if len(winner_ids) != 1 or len(loser_ids) != 1 or winner_ids[0] == loser_ids[0]:
+            skipped["result_names_do_not_match_canonical_ids"] += 1
+            continue
+
+        try:
+            match_day = datetime.fromisoformat(str(row["event_date"]).replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                match_day = datetime.strptime(str(row["event_date"]), "%Y-%m-%d")
+            except ValueError:
+                skipped["invalid_event_date"] += 1
+                continue
+        day = match_day.date().isoformat()
+        match_id = str(row["event_uid"])
+        if match_id in seen:
+            skipped["duplicate_event_uid"] += 1
+            continue
+        seen.add(match_id)
+        league = row["result_league"] or row["canonical_league"] or ""
+        tour, best_of = _tour_and_best_of(league)
+        accepted.append({
+            "match_id": match_id,
+            "match_start_at": day,
+            "time_precision": "date",
+            "tour": tour,
+            "surface": "unknown",
+            "best_of": best_of,
+            "player_1_id": winner_ids[0],
+            "player_2_id": loser_ids[0],
+            "winner_id": winner_ids[0],
+            "tournament_id": match_id,
+        })
+
+    accepted.sort(key=lambda item: (item["match_start_at"], item["match_id"]))
+    with output.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(accepted)
+
+    output_hash = hashlib.sha256(output.read_bytes()).hexdigest()
+    counts = Counter(item["tour"] for item in accepted)
+    manifest = {
+        "schema_version": "1.0",
+        "created_at_utc": datetime.now(UTC).isoformat(),
+        "source_database": database.name,
+        "source_database_sha256": digest,
+        "source_filter": source_filter,
+        "output_csv": output.name,
+        "output_csv_sha256": output_hash,
+        "rows_exported": len(accepted),
+        "rows_skipped": dict(skipped),
+        "tour_counts": dict(counts),
+        "timestamp_precision": "date_only",
+        "surface": "unknown (not present in the selected results schema)",
+        "market_odds_included": False,
+        "limitations": [
+            "The source result date has day precision, not an exact match start time.",
+            "All same-day matches are treated as one batch; results update ratings from the following UTC date.",
+            "Surface is unknown because the selected results/canonical event schema does not guarantee it.",
+            "Best-of is inferred from league text; ATP Grand Slam labels are treated as best-of-five, all others as best-of-three.",
+            "Only unambiguous winner/loser name-to-participant-ID matches are exported.",
+            "This export does not prove complete coverage of ATP/WTA/Challenger/ITF.",
+        ],
+    }
+    manifest_file = Path(manifest_path).expanduser() if manifest_path else output.with_suffix(".manifest.json")
+    manifest_file.parent.mkdir(parents=True, exist_ok=True)
+    manifest_file.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return manifest
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", required=True, help="Path to a separate SQLite snapshot (read-only)")
+    parser.add_argument("--output", required=True, help="Output canonical CSV path")
+    parser.add_argument("--manifest", help="Output JSON manifest path")
+    parser.add_argument("--source", default="tennis-data", help="Result source substring filter")
+    args = parser.parse_args(argv)
+    manifest = export_sqlite(args.db, args.output, args.manifest, args.source)
+    print(json.dumps(manifest, indent=2, ensure_ascii=False))
+    return 0
