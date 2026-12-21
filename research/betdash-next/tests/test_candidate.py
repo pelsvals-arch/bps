@@ -176,3 +176,27 @@ def test_date_precision_is_explicit_and_cannot_use_market_odds(tmp_path) -> None
     )
     with pytest.raises(DataContractError, match="date-only"):
         load_csv(invalid)
+
+def test_incremental_transform_rejects_split_same_day_batches() -> None:
+    model = PrequentialElo()
+    first = make_match("first", 0, "a", "b", "a")
+    second = make_match("second", 0, "a", "c", "a")
+    model.transform([first])
+    elo_after_first = model.players["a"].elo
+
+    with pytest.raises(ValueError, match="same-day batches"):
+        model.transform([second])
+
+    assert model.players["a"].elo == elo_after_first
+    assert model.players["c"].total_n == 0
+
+
+def test_incremental_transform_rejects_out_of_order_days() -> None:
+    model = PrequentialElo()
+    model.transform([make_match("later", 3, "a", "b", "a")])
+
+    with pytest.raises(ValueError, match="advance by UTC day"):
+        model.transform([make_match("earlier", 2, "a", "c", "a")])
+
+    assert model.players["c"].total_n == 0
+
