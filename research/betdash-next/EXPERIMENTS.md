@@ -56,3 +56,7 @@
 - Any historical CSV exported before this fix must be discarded and regenerated from a separate read-only snapshot. Existing reports based on such exports must not be used.
 - This is a data-contract correction. It does not establish predictive improvement.
 
+## Validation note — prequential holdout state
+
+The final holdout is untouched for model and calibration fitting. Its frozen model is evaluated sequentially: outcomes from a completed earlier UTC-day holdout batch update Elo state for later holdout dates, while no outcome from the current UTC day is available to any match on that day. This estimates a live-updating rating system rather than a static one-shot batch forecast.
+
