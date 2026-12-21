@@ -34,6 +34,7 @@ class PrequentialElo:
         self.k = k
         self.surface_prior = surface_prior
         self.players: dict[str, Player] = defaultdict(Player)
+        self._last_processed_day: date | None = None
 
     @staticmethod
     def probability(diff: float) -> float:
@@ -116,6 +117,13 @@ class PrequentialElo:
 
     def transform(self, matches: Iterable[Match]) -> list[FeatureRow]:
         ordered = validate(matches)
+        if ordered and self._last_processed_day is not None:
+            first_day = ordered[0].day
+            if first_day <= self._last_processed_day:
+                raise ValueError(
+                    "transform calls must advance by UTC day; split same-day batches "
+                    "would leak outcomes into later features"
+                )
         output: list[FeatureRow] = []
         index = 0
         while index < len(ordered):
@@ -171,6 +179,7 @@ class PrequentialElo:
                 player_b.history.append((day, 1 - match.actual, match.surface))
                 player_a.last_day = day
                 player_b.last_day = day
+            self._last_processed_day = day
             index = end
         return output
 
