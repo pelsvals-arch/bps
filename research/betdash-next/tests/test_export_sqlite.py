@@ -243,3 +243,26 @@ def test_non_played_marker_regex_does_not_match_unrelated_ret_prefixes() -> None
     assert _NON_MATCH_RE.search("6-4 RET") is not None
     assert _NON_MATCH_RE.search("match abandoned") is not None
 
+def test_exporter_supports_sqlite_paths_with_uri_special_characters(tmp_path) -> None:
+    database = tmp_path / "snapshot?copy.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    manifest = export_sqlite(database, tmp_path / "matches.csv")
+    assert manifest["rows_exported"] == 0
+
