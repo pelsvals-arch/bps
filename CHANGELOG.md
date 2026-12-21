@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- CI release workflow (`.github/workflows/release.yml`): on `v*` tags build wheel/sdist and upload `dist/` artifacts.
+- CI coverage XML artifact from the `test` job.
 - Line-market settlement: `total_games` and `game_handicap` predictions are now scored from completed final scores (pushes/retirements/walkovers/match tiebreaks stay unsettled), so 5,700+ previously unmeasured predictions gain Brier/log-loss/CLV history. `set_handicap` stays unsettled until its bookmaker line scale is confirmed.
 - `forecast_quality_report()` reports calibration per market (`by_market`) while keeping headline model/market comparison winner-only; the dashboard shows a by-market table and no longer mixes line probabilities into the winner Brier/hit rate. It also excludes old neutral fallback predictions (0.5/no market context) from scored quality metrics and reports their count separately.
 - Unified CLI/legacy flags parity; `doctor` command; SQLite backup/maintenance commands.
@@ -19,6 +21,7 @@
 - Local odds math module and CLI (`betdash odds convert|ev|parlay|arb`) plus informational live cross-book best-price/arbitrage checks from the Flashscore sidecar.
 
 ### Changed
+- CI: path filters (skip pure-doc pushes), `uv` for install, `pip-audit` split into its own job, coverage XML upload; `docs/ops/quality-gates.md` updated.
 - Median consensus over per-book de-vig probabilities.
 - Trainer now fits the market blend alpha from linked market-bearing rows instead of leaving it at `0.0` when the checkpoint has no directly resolved market rows.
 - Calibration is fitted on pre-holdout rows and then guarded on the holdout: if it worsens holdout log-loss beyond the small tolerance (0.002, n>=50), the trainer drops the curve (identity) so production does not ship a calibration that hurts log-loss. `model_runs.metrics_json` reports `holdout_calibrated` and `calibration_guard`.
