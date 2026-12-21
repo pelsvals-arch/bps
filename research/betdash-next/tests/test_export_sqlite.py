@@ -133,4 +133,4 @@ def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
 
     assert manifest["rows_exported"] == 1
     assert manifest["source_filter"] == "all sources"
-    assert manifest["source_counts"] == {"espn": 1}
+    assert manifest["source_counts"] == {"espn": 1}\n    assert manifest["tour_counts"] == {"WTA": 1}
