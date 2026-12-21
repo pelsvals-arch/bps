@@ -43,6 +43,8 @@ Local conversion/value helpers (no paid APIs):
 ## Optional integrations
 
 - Read-only MCP server for local agents: `.venv/bin/python -m betdash.app mcp` (install with `pip install -e '.[mcp]'`).
-- Snapshot retention runs daily in the worker: `SNAPSHOT_KEEP_DAYS` (default 90) and `SNAPSHOT_PRUNE_INTERVAL_HOURS` (default 24). Manual check: `.venv/bin/python -m betdash.app prune-snapshots --keep-days 90 --dry-run`.
+- Non-project tooling (`tabpfn-client`, `browser-use`, `browser-harness`) lives in `~/.venvs/betdash-tools`; see `docs/ops/tools-venv.md`.
+- Snapshot retention runs in the worker: `SNAPSHOT_KEEP_DAYS` (default 60) and `SNAPSHOT_PRUNE_INTERVAL_HOURS` (default 12). Manual check: `.venv/bin/python -m betdash.app prune-snapshots --keep-days 60 --dry-run`.
+- DB health/repair: `python -m betdash.app db-audit`, `repair-db`, `rebuild-db`, `prune-artifacts`; see `docs/ops/db-maintenance.md` for dry-run/apply and backup steps.
 
 See `docs/RELEASE-1.0.md` for release scope/limitations and `docs/ops/` for operations.

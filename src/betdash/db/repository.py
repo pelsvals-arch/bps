@@ -19,6 +19,36 @@ if TYPE_CHECKING:
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
+ADAPTER_STALE_AFTER_SEC = 6 * 60 * 60
+
+
+def _refresh_adapter_freshness(
+    adapters: list[dict[str, Any]], now: datetime | None = None
+) -> list[str]:
+    """Recompute adapter freshness from last_success and flag stale sources.
+
+    Stored ``freshness_sec`` is written at poll time and goes stale as soon as
+    the adapter is not polled, so status must recompute it on every read.
+    """
+    current = now or datetime.now(timezone.utc)
+    stale: list[str] = []
+    for adapter in adapters:
+        last_success = adapter.get("last_success")
+        if not last_success:
+            continue
+        try:
+            timestamp = datetime.fromisoformat(str(last_success).replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            age = (current - timestamp).total_seconds()
+        except ValueError:
+            continue
+        adapter["freshness_sec"] = round(max(0.0, age), 3)
+        adapter["stale"] = age > ADAPTER_STALE_AFTER_SEC
+        if adapter["stale"]:
+            stale.append(str(adapter.get("bookmaker")))
+    return stale
+
 
 def _encode_score_distribution(distribution: dict[Any, float]) -> dict[str, float]:
     """Encode ScoreAtom tuple keys as stable strings for JSON storage."""
@@ -259,32 +289,6 @@ ON CONFLICT (event_uid) DO UPDATE SET
     market_close_at = COALESCE(excluded.market_close_at, canonical_events.market_close_at)
 """
 
-_INSERT_RESULT = """
-INSERT INTO results (
-    event_uid,
-    participant_a,
-    participant_b,
-    score,
-    league,
-    event_date,
-    source,
-    comment
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (event_uid, source) DO UPDATE SET
-    participant_a = excluded.participant_a,
-    participant_b = excluded.participant_b,
-    score = excluded.score,
-    league = excluded.league,
-    event_date = excluded.event_date,
-    comment = excluded.comment
-WHERE results.participant_a IS NOT excluded.participant_a
-   OR results.participant_b IS NOT excluded.participant_b
-   OR results.score IS NOT excluded.score
-   OR results.league IS NOT excluded.league
-   OR results.event_date IS NOT excluded.event_date
-   OR results.comment IS NOT excluded.comment
-"""
-
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
@@ -326,20 +330,57 @@ class AdapterHealth:
     parse_errors: int | None = None
 
 
+def _parse_dt(value: datetime | str | None) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+                try:
+                    dt = datetime.strptime(text, fmt)
+                    break
+                except ValueError:
+                    continue
+            else:
+                return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def _to_iso(value: datetime | str | None) -> str | None:
     if value is None:
         return None
     if isinstance(value, str):
-        return value
-    if value.tzinfo is not None:
-        value = value.astimezone(timezone.utc)
-    return value.isoformat(timespec="microseconds")
+        text = value.strip()
+        if not text:
+            return None
+        # Keep already-canonical UTC ISO strings byte-for-byte so repeated
+        # normalization is a no-op and round-trips preserve the input.
+        if "T" in text and text.endswith("+00:00"):
+            return text
+        dt = _parse_dt(text)
+        if dt is None:
+            # Preserve unparseable non-empty strings to avoid silent data loss.
+            return text
+        return dt.isoformat(timespec="microseconds")
+    dt = _parse_dt(value)
+    if dt is None:
+        return str(value)
+    return dt.isoformat(timespec="microseconds")
 
 
 def _from_iso(value: str | None) -> datetime | None:
-    if value is None:
-        return None
-    return datetime.fromisoformat(value)
+    return _parse_dt(value)
 
 
 def init_db(path: str) -> None:
@@ -462,6 +503,9 @@ class Repository:
                         ).fetchall()
                     ]
                     payload["adapters"] = adapters
+                    stale_names = _refresh_adapter_freshness(adapters)
+                    payload["stale_adapters"] = len(stale_names)
+                    payload["stale_adapter_names"] = stale_names
                     degraded = [
                         a for a in adapters if str(a.get("status")) not in {"ok", "healthy", "idle"}
                     ]
@@ -488,24 +532,25 @@ class Repository:
                         payload["db_readable"] = False
                         payload["error"] = f"{type(exc).__name__}: {exc}"
                 try:
-                    row = conn.execute("SELECT MAX(observed_at) m FROM odds_snapshots").fetchone()
+                    row = conn.execute(
+                        """
+                        SELECT observed_at
+                        FROM odds_snapshots
+                        WHERE observed_at IS NOT NULL
+                        ORDER BY julianday(observed_at) DESC, id DESC
+                        LIMIT 1
+                        """
+                    ).fetchone()
                     last = row[0] if row else None
                     payload["last_snapshot_at"] = last
                     if last:
                         from datetime import datetime, timezone
 
-                        try:
-                            dt = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
-                            if dt.tzinfo is None:
-                                dt = dt.replace(tzinfo=timezone.utc)
+                        dt = _from_iso(str(last))
+                        if dt is not None:
                             age = (datetime.now(timezone.utc) - dt).total_seconds() / 60
                             payload["snapshot_age_minutes"] = round(age, 2)
-                        except Exception:
-                            logger.debug(
-                                "repository: failed to parse last_snapshot_at %r",
-                                last,
-                                exc_info=True,
-                            )
+                        else:
                             payload["snapshot_age_minutes"] = None
                 except sqlite3.Error:
                     payload["last_snapshot_at"] = None
@@ -560,11 +605,32 @@ class Repository:
         if init:
             init_db(path)
 
+    def _apply_schema_ensures(self, connection: sqlite3.Connection) -> None:
+        """Apply idempotent schema upgrades atomically for writable connections."""
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            self._ensure_odds_snapshot_columns(connection)
+            self._ensure_prediction_columns(connection)
+            self._ensure_result_columns(connection)
+            self._ensure_canonical_close_column(connection)
+            self._ensure_adapter_health_columns(connection)
+            self._ensure_bet_risk_columns(connection)
+            self._ensure_new_tables(connection)
+            self._ensure_event_indexes(connection)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+
     @contextmanager
     def connection(
         self, *, ensure_schema: bool = True, read_only: bool = False
     ) -> Iterator[sqlite3.Connection]:
         """Public connection context manager for repository callers."""
+        # A legacy database may be missing newer columns; migrate it through a
+        # writable connection once before serving read-only callers.
+        if read_only and ensure_schema and not self._schema_ready():
+            read_only = False
         if read_only:
             uri = f"{Path(self.path).resolve().as_uri()}?mode=ro"
             connection = sqlite3.connect(uri, uri=True)
@@ -573,24 +639,26 @@ class Repository:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 30000")
-        if not read_only:
+        if read_only:
+            try:
+                connection.execute("PRAGMA query_only = ON")
+            except sqlite3.OperationalError:
+                pass
+        else:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = NORMAL")
         ready = self._schema_ready() if (ensure_schema and not read_only) else True
         try:
             if ensure_schema and not read_only and not ready:
-                self._ensure_odds_snapshot_columns(connection)
-                self._ensure_prediction_columns(connection)
-                self._ensure_result_columns(connection)
-                self._ensure_canonical_close_column(connection)
-                self._ensure_adapter_health_columns(connection)
-                self._ensure_bet_risk_columns(connection)
-                self._ensure_new_tables(connection)
-                self._ensure_event_indexes(connection)
+                self._apply_schema_ensures(connection)
                 self._mark_schema_ready()
             yield connection
-            if ensure_schema and not read_only:
+            if not read_only and connection.in_transaction:
                 connection.commit()
+        except Exception:
+            if not read_only and connection.in_transaction:
+                connection.rollback()
+            raise
         finally:
             connection.close()
 
@@ -610,97 +678,131 @@ class Repository:
             "CREATE INDEX IF NOT EXISTS idx_odds_snapshots_correction "
             "ON odds_snapshots(correction_type, bookmaker) WHERE correction_type IS NOT NULL"
         )
+        # Redundant with table PK prefixes / legacy duplicates; safe to drop.
+        for name in (
+            "idx_score_distributions_event",
+            "idx_closing_event",
+            "idx_closing_book_event",
+        ):
+            connection.execute(f"DROP INDEX IF EXISTS {name}")
+        # Hot-path read indexes missing from old DBs.
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_predictions_model_run ON predictions(model_run_id)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_results_source_date ON results(source, event_date)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_score_distributions_run ON score_distributions(model_run_id)"
+        )
 
     @staticmethod
     def _ensure_new_tables(connection: sqlite3.Connection) -> None:
-        connection.executescript("""
-        CREATE TABLE IF NOT EXISTS closing_lines (
-            event_uid TEXT NOT NULL,
-            market TEXT NOT NULL,
-            line REAL,
-            outcome TEXT NOT NULL,
-            odds_closing REAL NOT NULL,
-            bookmaker TEXT,
-            captured_at TEXT NOT NULL,
-            PRIMARY KEY (event_uid, market, line, outcome)
-        );
-        CREATE INDEX IF NOT EXISTS idx_closing_event ON closing_lines(event_uid);
-        CREATE TABLE IF NOT EXISTS closing_lines_book (
-            event_uid TEXT NOT NULL,
-            market TEXT NOT NULL,
-            line REAL,
-            outcome TEXT NOT NULL,
-            bookmaker TEXT NOT NULL,
-            odds_closing REAL NOT NULL,
-            captured_at TEXT NOT NULL,
-            PRIMARY KEY (event_uid, market, line, outcome, bookmaker)
-        );
-        CREATE INDEX IF NOT EXISTS idx_closing_book_event ON closing_lines_book(event_uid);
-        CREATE TABLE IF NOT EXISTS bets (
-            bet_id TEXT PRIMARY KEY,
-            prediction_id TEXT NOT NULL,
-            event_uid TEXT NOT NULL,
-            market TEXT NOT NULL,
-            line REAL,
-            outcome TEXT NOT NULL,
-            stake REAL NOT NULL,
-            odds_taken REAL NOT NULL,
-            bookmaker TEXT,
-            placed_at TEXT NOT NULL,
-            settled_at TEXT,
-            result INTEGER,
-            pnl REAL,
-            bankroll_before REAL,
-            bankroll_after REAL,
-            notes TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_bets_event ON bets(event_uid);
-        CREATE INDEX IF NOT EXISTS idx_bets_pending ON bets(settled_at) WHERE settled_at IS NULL;
-        CREATE TABLE IF NOT EXISTS prediction_outcomes (
-            prediction_id TEXT PRIMARY KEY,
-            event_uid TEXT NOT NULL,
-            market TEXT NOT NULL,
-            outcome TEXT NOT NULL,
-            model_prob REAL NOT NULL,
-            odds_decimal REAL,
-            actual INTEGER NOT NULL,
-            brier REAL NOT NULL,
-            log_loss REAL NOT NULL,
-            clv REAL,
-            settled_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_prediction_outcomes_event ON prediction_outcomes(event_uid);
-        CREATE TABLE IF NOT EXISTS bankroll (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            amount REAL NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-        INSERT OR IGNORE INTO bankroll(id, amount, updated_at) VALUES (1, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
-        CREATE TABLE IF NOT EXISTS tournaments (
-            tournament_key TEXT PRIMARY KEY,
-            display_name TEXT NOT NULL,
-            tour TEXT,
-            surface TEXT,
-            court_pace_index REAL,
-            altitude_m REAL,
-            ball_brand TEXT,
-            ball_speed_factor REAL,
-            ball_softness REAL,
-            notes TEXT,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS score_distributions (
-            event_uid TEXT NOT NULL,
-            model_run_id TEXT NOT NULL,
-            provider TEXT NOT NULL CHECK (provider IN ('empirical', 'markov', 'blend')),
-            observed_at TEXT NOT NULL,
-            distribution_json TEXT NOT NULL,
-            p1_prob REAL NOT NULL,
-            blend_weight REAL NOT NULL DEFAULT 0.5,
-            PRIMARY KEY (event_uid, model_run_id, provider)
-        );
-        CREATE INDEX IF NOT EXISTS idx_score_distributions_event ON score_distributions(event_uid);
-        """)
+        statements = [
+            """
+            CREATE TABLE IF NOT EXISTS closing_lines (
+                event_uid TEXT NOT NULL,
+                market TEXT NOT NULL,
+                line REAL,
+                outcome TEXT NOT NULL,
+                odds_closing REAL NOT NULL,
+                bookmaker TEXT,
+                captured_at TEXT NOT NULL,
+                PRIMARY KEY (event_uid, market, line, outcome)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS closing_lines_book (
+                event_uid TEXT NOT NULL,
+                market TEXT NOT NULL,
+                line REAL,
+                outcome TEXT NOT NULL,
+                bookmaker TEXT NOT NULL,
+                odds_closing REAL NOT NULL,
+                captured_at TEXT NOT NULL,
+                PRIMARY KEY (event_uid, market, line, outcome, bookmaker)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS bets (
+                bet_id TEXT PRIMARY KEY,
+                prediction_id TEXT NOT NULL,
+                event_uid TEXT NOT NULL,
+                market TEXT NOT NULL,
+                line REAL,
+                outcome TEXT NOT NULL,
+                stake REAL NOT NULL,
+                odds_taken REAL NOT NULL,
+                bookmaker TEXT,
+                placed_at TEXT NOT NULL,
+                settled_at TEXT,
+                result INTEGER,
+                pnl REAL,
+                bankroll_before REAL,
+                bankroll_after REAL,
+                notes TEXT,
+                risk_status TEXT,
+                risk_reasons TEXT
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_bets_event ON bets(event_uid)",
+            "CREATE INDEX IF NOT EXISTS idx_bets_pending ON bets(settled_at) WHERE settled_at IS NULL",
+            """
+            CREATE TABLE IF NOT EXISTS prediction_outcomes (
+                prediction_id TEXT PRIMARY KEY,
+                event_uid TEXT NOT NULL,
+                market TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                model_prob REAL NOT NULL,
+                odds_decimal REAL,
+                actual INTEGER NOT NULL,
+                brier REAL NOT NULL,
+                log_loss REAL NOT NULL,
+                clv REAL,
+                settled_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_prediction_outcomes_event ON prediction_outcomes(event_uid)",
+            """
+            CREATE TABLE IF NOT EXISTS bankroll (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                amount REAL NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "INSERT OR IGNORE INTO bankroll(id, amount, updated_at) VALUES (1, 0, strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))",
+            """
+            CREATE TABLE IF NOT EXISTS tournaments (
+                tournament_key TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                tour TEXT,
+                surface TEXT,
+                court_pace_index REAL,
+                altitude_m REAL,
+                ball_brand TEXT,
+                ball_speed_factor REAL,
+                ball_softness REAL,
+                notes TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS score_distributions (
+                event_uid TEXT NOT NULL,
+                model_run_id TEXT NOT NULL,
+                provider TEXT NOT NULL CHECK (provider IN ('empirical', 'markov', 'blend')),
+                observed_at TEXT NOT NULL,
+                distribution_json TEXT NOT NULL,
+                p1_prob REAL NOT NULL,
+                blend_weight REAL NOT NULL DEFAULT 0.5,
+                PRIMARY KEY (event_uid, model_run_id, provider)
+            )
+            """,
+            # redundant with PK prefix but kept for old DBs; drop handled in ensure_event_indexes cleanup.
+            "CREATE INDEX IF NOT EXISTS idx_score_distributions_event ON score_distributions(event_uid)",
+        ]
+        for stmt in statements:
+            connection.execute(stmt)
         score_cols = {
             row["name"]
             for row in connection.execute("PRAGMA table_info(score_distributions)").fetchall()
@@ -734,27 +836,46 @@ class Repository:
         ):
             if name not in cols:
                 connection.execute(f"ALTER TABLE odds_snapshots ADD COLUMN {name} {column_type}")
-        # Legacy tables may contain duplicates before the unique key existed.
-        # Keep the earliest row per upsert key before enforcing uniqueness.
-        connection.execute(
-            """
-            DELETE FROM odds_snapshots
-            WHERE id NOT IN (
-                SELECT MIN(id)
-                FROM odds_snapshots
-                GROUP BY event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version
+        # Inspect which UNIQUE indexes already exist so a large table is not
+        # rebuilt only to drop the result (fresh schemas have a table-level
+        # UNIQUE autoindex; legacy schemas may have an explicit unique index).
+        index_rows = connection.execute("PRAGMA index_list(odds_snapshots)").fetchall()
+        unique_names = {str(r[1]) for r in index_rows if len(r) > 2 and int(r[2]) == 1}
+        has_auto = any(name.startswith("sqlite_autoindex_odds_snapshots") for name in unique_names)
+        has_explicit_unique = bool(
+            unique_names & {"idx_odds_snapshots_unique_key", "idx_odds_snapshots_upsert_key"}
+        )
+        if not has_auto and not has_explicit_unique:
+            # Legacy tables may contain duplicates before the unique key existed.
+            # Keep the earliest row per upsert key before enforcing uniqueness.
+            connection.execute(
+                """
+                DELETE FROM odds_snapshots
+                WHERE id NOT IN (
+                    SELECT MIN(id)
+                    FROM odds_snapshots
+                    GROUP BY event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version
+                )
+                """
             )
-            """
-        )
-        connection.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_odds_snapshots_unique_key "
-            "ON odds_snapshots(event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)"
-        )
-        # ``idx_odds_snapshots_upsert_key`` duplicated the unique key above and
-        # ``idx_odds_snapshots_adapter_version`` had no reader; together they
-        # cost gigabytes on a large table. Drop them on any schema upgrade.
-        connection.execute("DROP INDEX IF EXISTS idx_odds_snapshots_upsert_key")
-        connection.execute("DROP INDEX IF EXISTS idx_odds_snapshots_adapter_version")
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_odds_snapshots_unique_key "
+                "ON odds_snapshots(event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)"
+            )
+        elif not has_auto and "idx_odds_snapshots_upsert_key" in unique_names:
+            # Rename the legacy unique index to the canonical name.
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_odds_snapshots_unique_key "
+                "ON odds_snapshots(event_uid, bookmaker, market, outcome, line_key, observed_at, adapter_version)"
+            )
+        # Drop legacy duplicate indexes. Keep the explicit unique index only
+        # when the table has no matching UNIQUE autoindex.
+        for name in (
+            "idx_odds_snapshots_upsert_key",
+            "idx_odds_snapshots_adapter_version",
+            *(["idx_odds_snapshots_unique_key"] if has_auto else []),
+        ):
+            connection.execute(f"DROP INDEX IF EXISTS {name}")
 
     def save_snapshots(self, rows: list[Snapshot], *, collapse_repeats: bool = False) -> int:
         """Insert snapshots, skipping keys that already exist.
@@ -907,7 +1028,7 @@ class Repository:
 
     def correction_counts_by_bookmaker(self) -> dict[str, int]:
         """Count appended correction rows per bookmaker."""
-        with self._connect() as connection:
+        with self.connection(read_only=True) as connection:
             rows = connection.execute(
                 """
                 SELECT bookmaker, COUNT(*) AS count
@@ -921,7 +1042,7 @@ class Repository:
     def last_snapshots(self, event_uid: str) -> list[Snapshot]:
         """Return the latest stored price per bookmaker, market, outcome and line."""
 
-        with self._connect() as connection:
+        with self.connection(read_only=True) as connection:
             rows = connection.execute(_LATEST_SNAPSHOTS, (event_uid,)).fetchall()
         return [_snapshot_from_row(row) for row in rows]
 
@@ -940,7 +1061,7 @@ class Repository:
             chunk = event_uids[offset : offset + batch_size]
             placeholders = ", ".join("?" for _ in chunk)
             sql = _LATEST_SNAPSHOTS_MANY.format(placeholders=placeholders)
-            with self._connect() as connection:
+            with self.connection(read_only=True) as connection:
                 rows = connection.execute(sql, chunk).fetchall()
             for row in rows:
                 event_uid = str(row["event_uid"])
@@ -949,7 +1070,7 @@ class Repository:
 
     def event_uids_with_snapshots_after(self, snapshot_id: int) -> set[str]:
         """Event uids that received at least one snapshot with id > snapshot_id."""
-        with self._connect() as connection:
+        with self.connection(read_only=True) as connection:
             rows = connection.execute(
                 "SELECT DISTINCT event_uid FROM odds_snapshots WHERE id > ?",
                 (int(snapshot_id),),
@@ -995,7 +1116,7 @@ class Repository:
         )
         ORDER BY observed_at ASC, id ASC
         """
-        with self._connect() as connection:
+        with self.connection(read_only=True) as connection:
             rows = connection.execute(sql, tuple(params)).fetchall()
         return [_snapshot_from_row(row) for row in rows]
 
@@ -1031,7 +1152,7 @@ class Repository:
                 WHERE event_uid IN ({placeholders})
                 ORDER BY event_uid, observed_at, id
             """
-            with self._connect() as connection:
+            with self.connection(read_only=True) as connection:
                 rows = connection.execute(sql, chunk).fetchall()
             for row in rows:
                 key = (str(row["event_uid"]), row["market"], row["outcome"], row["line"])
@@ -1081,7 +1202,7 @@ class Repository:
 
     def list_adapter_health(self) -> list[AdapterHealth]:
         """Return all adapter health rows."""
-        with self._connect() as connection:
+        with self.connection(read_only=True) as connection:
             rows = connection.execute(
                 """
                 SELECT bookmaker, status, last_success, error_count, adapter_version,
@@ -1233,8 +1354,8 @@ class Repository:
                     "SELECT market_close_at FROM events WHERE event_uid = ?",
                     (event_uid,),
                 ).fetchone()
-                if row is None:
-                    return None
+            if row is None or row["market_close_at"] is None:
+                return None
             return _from_iso(row["market_close_at"])
 
     @staticmethod
@@ -1289,7 +1410,7 @@ class Repository:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY event_uid"
 
-        with self._connect() as connection:
+        with self.connection(read_only=True) as connection:
             rows = connection.execute(query, params).fetchall()
         events: list[CanonicalEvent] = []
         for row in rows:
@@ -1313,8 +1434,9 @@ class Repository:
     def save_result(self, event_uid: str, result: "ResultRow") -> bool:
         """Store an accepted result row; return True only when inserted.
 
-        Also guards against the same match being stored under different event_uids
-        (double Elo count) by checking normalized participant pair+date+source.
+        Guards against the same normalized pair+date+source being stored under a
+        different event_uid (double Elo count). The final insert is atomic to
+        avoid a check-then-insert race.
         """
 
         from betdash.normalize.registry import normalize_name
@@ -1323,40 +1445,53 @@ class Repository:
         b = normalize_name(result.participant_b)
         pair = tuple(sorted((a, b)))
         with self._connect() as connection:
-            existing = connection.execute(
-                """
-                SELECT event_uid, participant_a, participant_b
-                FROM results
-                WHERE source = ? AND event_date = ?
-                """,
-                (result.source, result.date),
-            ).fetchall()
-            for row in existing:
-                other = tuple(
-                    sorted(
-                        (
-                            normalize_name(str(row["participant_a"] or "")),
-                            normalize_name(str(row["participant_b"] or "")),
+            self._ensure_result_columns(connection)
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = connection.execute(
+                    """
+                    SELECT event_uid, participant_a, participant_b
+                    FROM results
+                    WHERE source = ? AND event_date = ?
+                    """,
+                    (result.source, result.date),
+                ).fetchall()
+                for row in existing:
+                    other = tuple(
+                        sorted(
+                            (
+                                normalize_name(str(row["participant_a"] or "")),
+                                normalize_name(str(row["participant_b"] or "")),
+                            )
                         )
                     )
+                    if other == pair and str(row["event_uid"]) != str(event_uid):
+                        return False
+                cursor = connection.execute(
+                    """
+                    INSERT INTO results (
+                        event_uid, participant_a, participant_b, score, league, event_date, source, comment,
+                        created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (event_uid, source) DO NOTHING
+                    """,
+                    (
+                        event_uid,
+                        result.participant_a,
+                        result.participant_b,
+                        result.score,
+                        result.league,
+                        result.date,
+                        result.source,
+                        getattr(result, "comment", ""),
+                        _to_iso(datetime.now(timezone.utc)),
+                    ),
                 )
-                if other == pair:
-                    return False
-            before = connection.total_changes
-            connection.execute(
-                _INSERT_RESULT,
-                (
-                    event_uid,
-                    result.participant_a,
-                    result.participant_b,
-                    result.score,
-                    result.league,
-                    result.date,
-                    result.source,
-                    getattr(result, "comment", ""),
-                ),
-            )
-            return connection.total_changes - before == 1
+                connection.commit()
+                return cursor.rowcount == 1
+            except Exception:
+                connection.rollback()
+                raise
 
     def results(self, event_uid: str | None = None) -> list[dict]:
         """Return stored result rows, optionally filtered by event_uid."""
@@ -1370,7 +1505,7 @@ class Repository:
             query += " WHERE event_uid = ?"
             params = (event_uid,)
         query += " ORDER BY event_date, id"
-        with self._connect() as connection:
+        with self.connection(read_only=True) as connection:
             rows = connection.execute(query, params).fetchall()
         return [
             {
@@ -1476,8 +1611,9 @@ class Repository:
             INSERT INTO predictions (
                 prediction_id, model_run_id, event_uid, market, outcome, line, model_prob,
                 odds_decimal, bookmaker, observed_at, decision_observed_at, event_start_at,
-                raw_model_prob, market_prob, market_coverage, market_observed_at, reasons_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                raw_model_prob, market_prob, market_coverage, market_observed_at, reasons_json,
+                created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 (
@@ -1500,11 +1636,24 @@ class Repository:
                     json.dumps(r.get("reasons", []), ensure_ascii=False)
                     if not isinstance(r.get("reasons_json"), str)
                     else r.get("reasons_json"),
+                    _to_iso(r.get("created_at")) or _to_iso(datetime.now(timezone.utc)),
                 )
                 for r in rows
             ],
         )
         return conn.total_changes - before
+
+    @staticmethod
+    def _delete_prediction_rows(conn: sqlite3.Connection, run_id: str) -> None:
+        conn.execute(
+            "DELETE FROM prediction_outcomes WHERE prediction_id IN (SELECT prediction_id FROM predictions WHERE model_run_id = ?)",
+            (run_id,),
+        )
+        conn.execute(
+            "DELETE FROM prediction_result_links WHERE prediction_event_uid IN (SELECT event_uid FROM predictions WHERE model_run_id = ?)",
+            (run_id,),
+        )
+        conn.execute("DELETE FROM predictions WHERE model_run_id = ?", (run_id,))
 
     def save_predictions(self, rows: list[dict[str, Any]]) -> int:
         """Replace predictions for a model run in one transaction."""
@@ -1514,7 +1663,7 @@ class Repository:
         with self._connect() as conn:
             self._ensure_prediction_columns(conn)
             for run_id in run_ids:
-                conn.execute("DELETE FROM predictions WHERE model_run_id = ?", (run_id,))
+                self._delete_prediction_rows(conn, run_id)
             return self._insert_predictions(conn, rows)
 
     def replace_predictions(self, run_id: str, rows: list[dict[str, Any]]) -> int:
@@ -1525,21 +1674,20 @@ class Repository:
         """
         with self._connect() as conn:
             self._ensure_prediction_columns(conn)
-            conn.execute("DELETE FROM predictions WHERE model_run_id = ?", (run_id,))
+            self._delete_prediction_rows(conn, run_id)
             if not rows:
                 return 0
             return self._insert_predictions(conn, rows)
 
     def predictions_for_run(self, run_id: str) -> list[dict[str, Any]]:
         """Return stored prediction rows for one run, ready to be re-inserted."""
-        with self._connect() as conn:
-            self._ensure_prediction_columns(conn)
+        with self.connection(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT prediction_id, model_run_id, event_uid, market, outcome, line,
                        model_prob, odds_decimal, bookmaker, observed_at, decision_observed_at,
                        event_start_at, raw_model_prob, market_prob, market_coverage,
-                       market_observed_at, reasons_json
+                       market_observed_at, reasons_json, created_at
                 FROM predictions
                 WHERE model_run_id = ?
                 ORDER BY id
@@ -1550,7 +1698,7 @@ class Repository:
 
     def linked_prediction_event_uids(self) -> set[str]:
         """Return prediction-event uids that have a linked result row."""
-        with self._connect() as conn:
+        with self.connection(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT DISTINCT prediction_event_uid FROM prediction_result_links"
             ).fetchall()
@@ -1565,7 +1713,7 @@ class Repository:
         pairs; this method feeds the settled 1X2 outcome back into training
         so that market-bearing rows are not silently dropped.
         """
-        with self._connect() as conn:
+        with self.connection(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT l.prediction_event_uid AS event_uid,
@@ -1659,8 +1807,7 @@ class Repository:
         model_run_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Load stored score distributions, newest observation first."""
-        with self._connect() as conn:
-            self._ensure_new_tables(conn)
+        with self.connection(read_only=True) as conn:
             query = """
                 SELECT event_uid, model_run_id, provider, observed_at, distribution_json, p1_prob, blend_weight
                 FROM score_distributions
@@ -1686,8 +1833,7 @@ class Repository:
     def predictions(
         self, model_run_id: str | None = None, limit: int = 500
     ) -> list[dict[str, Any]]:
-        with self._connect() as conn:
-            self._ensure_prediction_columns(conn)
+        with self.connection(read_only=True) as conn:
             query = """
                 SELECT model_run_id, event_uid, market, outcome, line, model_prob, odds_decimal,
                        bookmaker, observed_at, event_start_at, created_at, reasons_json

@@ -24,7 +24,12 @@ from betdash.app.dashboard import default_adapters
 from betdash.backtest.closing import refresh_closing_lines
 from betdash.backtest.clv import backfill_clv
 from betdash.config import Settings
-from betdash.db.maintenance import compact_snapshots, prune_old_snapshots
+from betdash.db.canonical_dedup import dedup_canonical_events
+from betdash.db.maintenance import (
+    compact_snapshots,
+    prune_old_snapshots,
+    prune_prediction_artifacts,
+)
 from betdash.db.repository import Repository
 from betdash.ingest.collector import Collector, emit_alert
 from betdash.live.tennis_explorer import ingest_recent_results
@@ -321,6 +326,8 @@ class Worker:
             return False
         try:
             connection = sqlite3.connect(self.settings.db_path, timeout=5.0)
+            connection.execute("PRAGMA busy_timeout = 5000")
+            connection.execute("PRAGMA foreign_keys = ON")
         except sqlite3.Error:
             return False
         try:
@@ -337,12 +344,12 @@ class Worker:
             connection.close()
 
     def _run_maintenance(self) -> None:
-        """Weekly compaction + retention + VACUUM; skipped while DB is busy."""
+        """Daily compaction + retention + VACUUM; skipped while DB is busy."""
         try:
             compact = compact_snapshots(self.settings.db_path, dry_run=False, vacuum=False)
         except Exception:
             compact = {"ok": False, "error": "exception"}
-            logger.exception("worker: weekly snapshot compaction failed")
+            logger.exception("worker: daily snapshot compaction failed")
         if compact.get("ok"):
             logger.info(
                 "worker: compacted repeated snapshots deleted=%s candidates=%s",
@@ -353,27 +360,49 @@ class Worker:
             logger.warning("worker: snapshot compaction skipped: %s", compact)
 
         try:
+            artifacts = prune_prediction_artifacts(
+                self.settings.db_path,
+                keep_days=int(getattr(self.settings, "prediction_artifact_keep_days", 90)),
+                dry_run=False,
+                vacuum=False,
+            )
+        except Exception:
+            artifacts = {"ok": False, "error": "exception"}
+            logger.exception("worker: prediction artifact retention failed")
+
+        if getattr(self.settings, "dedup_auto_apply", True):
+            try:
+                dedup = dedup_canonical_events(self.settings.db_path, dry_run=False)
+            except Exception:
+                dedup = {"ok": False, "error": "exception"}
+                logger.exception("worker: canonical event dedup failed")
+        else:
+            dedup = {"ok": True, "skipped": "disabled"}
+
+        try:
             result = prune_old_snapshots(
                 self.settings.db_path,
                 keep_days=self.settings.snapshot_keep_days,
                 vacuum=True,
             )
         except Exception:
-            logger.exception("worker: weekly maintenance failed")
+            logger.exception("worker: daily maintenance failed")
             return
         if not result.get("ok"):
-            logger.warning("worker: weekly maintenance skipped: %s", result.get("error") or result)
+            logger.warning("worker: daily maintenance skipped: %s", result.get("error") or result)
             return
         vacuumed = bool(result.get("vacuumed"))
         if not vacuumed:
-            # Retention only compacts after deletions; keep the weekly VACUUM
+            # Retention only compacts after deletions; keep the daily VACUUM
             # even when there was nothing to prune.
             vacuumed = self._vacuum_if_idle()
         logger.info(
-            "worker: weekly maintenance deleted=%s vacuumed=%s compacted=%s",
+            "worker: daily maintenance deleted=%s vacuumed=%s compacted=%s artifacts=%s dedup=%s",
             result.get("deleted"),
             vacuumed,
             compact.get("deleted") if compact.get("ok") else 0,
+            artifacts.get("deleted") if isinstance(artifacts, dict) else artifacts,
+            dedup.get("merged_losers") if dedup.get("ok") else dedup,
         )
 
     def _check_calibration_drift(self) -> None:

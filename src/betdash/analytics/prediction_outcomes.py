@@ -284,12 +284,16 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
                     (p - actual) ** 2,
                     -(math.log(p) if actual else math.log(1.0 - p)),
                     clv,
-                    datetime.now(timezone.utc).isoformat(),
+                    datetime.now(timezone.utc).isoformat(timespec="microseconds"),
                 ),
             )
             connection.execute(
-                "UPDATE predictions SET actual_outcome = ? WHERE prediction_id = ?",
-                (actual, row["prediction_id"]),
+                "UPDATE predictions SET actual_outcome = ?, settled_at = COALESCE(settled_at, ?) WHERE prediction_id = ?",
+                (
+                    actual,
+                    datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                    row["prediction_id"],
+                ),
             )
             report["settled"] += 1
     return report

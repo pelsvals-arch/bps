@@ -24,5 +24,10 @@ def _isolate_settings_from_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         Settings,
         "model_config",
-        SettingsConfigDict(env_file=None, env_file_encoding="utf-8", extra="ignore"),
+        SettingsConfigDict(
+            env_file=None,
+            env_file_encoding="utf-8",
+            env_ignore_empty=True,
+            extra="ignore",
+        ),
     )

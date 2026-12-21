@@ -115,6 +115,8 @@ def test_doctor_warns_on_degraded_and_stale_state(monkeypatch) -> None:
     status = {
         "warnings": "not-a-list",
         "degraded_adapters": 2,
+        "stale_adapters": 2,
+        "stale_adapter_names": ["pari", "bettery"],
         "parse_errors": 3,
         "rows_dropped": 30,
         "rows_parsed": 10,
@@ -122,7 +124,11 @@ def test_doctor_warns_on_degraded_and_stale_state(monkeypatch) -> None:
     }
     monkeypatch.setattr(cli, "Repository", _repo_factory(_FakeRepo(status=status)))
     monkeypatch.setattr(cli, "autostart_status", lambda: {})
-    monkeypatch.setattr(cli, "service_status", lambda: {})
+    monkeypatch.setattr(
+        cli,
+        "service_status",
+        lambda: {"ok": True, "active": "active", "load_state": "loaded"},
+    )
 
     result = _invoke(["doctor"])
 
@@ -132,6 +138,20 @@ def test_doctor_warns_on_degraded_and_stale_state(monkeypatch) -> None:
     assert "parse_errors=3" in payload["warnings"]
     assert "rows_dropped=30" in payload["warnings"]
     assert "stale_snapshots_minutes=200" in payload["warnings"]
+    assert "stale_adapters=2 (pari, bettery)" in payload["warnings"]
+
+
+def test_doctor_fails_when_service_not_ok(monkeypatch) -> None:
+    status = {"degraded_adapters": 0, "parse_errors": 0, "rows_dropped": 0, "rows_parsed": 1}
+    monkeypatch.setattr(cli, "Repository", _repo_factory(_FakeRepo(status=status)))
+    monkeypatch.setattr(cli, "autostart_status", lambda: {})
+    monkeypatch.setattr(cli, "service_status", lambda: {"ok": False, "active": "inactive"})
+
+    result = _invoke(["doctor"])
+
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["service"]["ok"] is False
 
 
 def test_doctor_records_db_and_import_errors(monkeypatch) -> None:
@@ -240,13 +260,13 @@ def test_backup_command_calls_backup_sqlite(monkeypatch, tmp_path: Path) -> None
     monkeypatch.setattr(
         backup_module,
         "backup_sqlite",
-        lambda db, output: calls.append((db, output)) or {"ok": True},
+        lambda db, output, keep=None: calls.append((db, output, keep)) or {"ok": True},
     )
 
     result = _invoke(["backup"])
 
     assert result.exit_code == 0
-    assert calls == [(str(tmp_path / "db"), None)]
+    assert calls == [(str(tmp_path / "db"), None, None)]
     assert json.loads(result.output) == {"ok": True}
 
 
@@ -296,6 +316,90 @@ def test_closing_and_clv_commands(monkeypatch) -> None:
     assert "closing lines refreshed: 3" in _invoke(["refresh-closing"]).output
     assert "clv backfilled: 4" in _invoke(["refresh-clv"]).output
     assert json.loads(_invoke(["clv"]).output) == {"overall": {}}
+
+
+def test_repair_db_dry_run(monkeypatch, tmp_path: Path) -> None:
+    db = tmp_path / "bet.sqlite"
+    from betdash.db.repository import init_db
+
+    init_db(str(db))
+    monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(db)))
+
+    result = _invoke(["repair-db"])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["apply"] is False
+    assert payload["normalize_timestamps"]["dry_run"] is True
+    assert payload["cleanup_orphans"]["dry_run"] is True
+
+
+def test_rebuild_db_command(monkeypatch, tmp_path: Path) -> None:
+    src = tmp_path / "src.sqlite"
+    out = tmp_path / "out.sqlite"
+    from betdash.db.repository import init_db
+
+    init_db(str(src))
+    monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(src)))
+
+    result = _invoke(["rebuild-db", str(out), "--source", str(src)])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["ok"] is True
+    assert payload["integrity_check"] == "ok"
+    assert out.exists()
+
+
+def test_dedup_events_command_dry_run(monkeypatch, tmp_path: Path) -> None:
+    from betdash.db.repository import init_db
+
+    db = tmp_path / "bet.sqlite"
+    init_db(str(db))
+    monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(db)))
+
+    result = _invoke(["dedup-events", "--source", str(db)])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["mode"] == "dry_run"
+    assert payload["mergeable_groups"] == 0
+    assert payload["db"] == str(db)
+
+
+def test_prune_artifacts_command(monkeypatch, tmp_path: Path) -> None:
+    import betdash.db.maintenance as maintenance
+
+    monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(tmp_path / "db")))
+    monkeypatch.setattr(
+        maintenance,
+        "prune_prediction_artifacts",
+        lambda db, keep_days=90, dry_run=False, vacuum=False: {
+            "ok": True,
+            "keep_days": keep_days,
+            "dry_run": dry_run,
+            "vacuum": vacuum,
+        },
+    )
+    result = _invoke(["prune-artifacts", "--keep-days", "30", "--dry-run"])
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["ok"] is True
+    assert payload["keep_days"] == 30
+    assert payload["dry_run"] is True
+
+
+def test_db_audit_command(monkeypatch, tmp_path: Path) -> None:
+    db = tmp_path / "bet.sqlite"
+    from betdash.db.repository import init_db
+
+    init_db(str(db))
+    monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(db)))
+    result = _invoke(["db-audit", "--source", str(db)])
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["ok"] is True
+    assert payload["integrity_check"] == "ok"
 
 
 def test_signals_command(monkeypatch) -> None:

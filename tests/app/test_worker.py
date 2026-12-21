@@ -99,7 +99,7 @@ def test_start_registers_jobs_once():
     jobs = [c for c in scheduler.calls if c[0] == "job"]
     assert len(jobs) == 7
     assert jobs.count(("job", "interval", 300)) == 1
-    assert jobs.count(("job", "interval", 86400)) == 1
+    assert jobs.count(("job", "interval", 43200)) == 1
     assert jobs.count(("job", "interval", 3600)) == 3
     assert jobs.count(("job", "cron", None)) == 2
 
@@ -363,15 +363,91 @@ def test_hourly_jobs_never_raise(monkeypatch):
     worker._backfill_clv()
 
 
+def test_maintenance_applies_canonical_dedup(monkeypatch):
+    dedup_calls: list[tuple[str, bool]] = []
+    monkeypatch.setattr(
+        worker_module,
+        "compact_snapshots",
+        lambda *a, **k: {"ok": True, "deleted": 0, "candidates": 0},
+    )
+    monkeypatch.setattr(
+        worker_module, "prune_prediction_artifacts", lambda *a, **k: {"ok": True, "deleted": {}}
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "prune_old_snapshots",
+        lambda *a, **k: {"ok": True, "deleted": 0, "vacuumed": True},
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "dedup_canonical_events",
+        lambda db_path, dry_run=False: (
+            dedup_calls.append((db_path, dry_run)) or {"ok": True, "merged_losers": 2}
+        ),
+    )
+    settings = Settings(dedup_auto_apply=True)
+    worker = worker_module.Worker(
+        settings, object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    worker._run_maintenance()
+
+    assert dedup_calls == [(settings.db_path, False)]
+
+
+def test_maintenance_skips_canonical_dedup_when_disabled(monkeypatch):
+    dedup_calls: list[bool] = []
+    monkeypatch.setattr(
+        worker_module,
+        "compact_snapshots",
+        lambda *a, **k: {"ok": True, "deleted": 0, "candidates": 0},
+    )
+    monkeypatch.setattr(
+        worker_module, "prune_prediction_artifacts", lambda *a, **k: {"ok": True, "deleted": {}}
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "prune_old_snapshots",
+        lambda *a, **k: {"ok": True, "deleted": 0, "vacuumed": True},
+    )
+    monkeypatch.setattr(
+        worker_module, "dedup_canonical_events", lambda *a, **k: dedup_calls.append(True)
+    )
+    settings = Settings(dedup_auto_apply=False)
+    worker = worker_module.Worker(
+        settings, object(), FakeCollector(), FakeTrainer(), FakeScheduler()
+    )
+
+    worker._run_maintenance()
+
+    assert dedup_calls == []
+
+
 def test_weekly_maintenance_vacuums_with_retention_settings(monkeypatch):
     calls: list[tuple[str, int, bool]] = []
+    artifact_calls: list[tuple[str, int, bool, bool]] = []
 
     def fake_prune(db_path, keep_days, vacuum):
         calls.append((db_path, keep_days, vacuum))
         return {"ok": True, "deleted": 0, "vacuumed": True}
 
+    def fake_artifacts(db_path, keep_days, dry_run=False, vacuum=False):
+        artifact_calls.append((db_path, keep_days, dry_run, vacuum))
+        return {"ok": True, "deleted": {}}
+
     monkeypatch.setattr(worker_module, "prune_old_snapshots", fake_prune)
-    settings = Settings(snapshot_keep_days=30)
+    monkeypatch.setattr(worker_module, "prune_prediction_artifacts", fake_artifacts)
+    monkeypatch.setattr(
+        worker_module,
+        "compact_snapshots",
+        lambda *a, **k: {"ok": True, "deleted": 0, "candidates": 0},
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "dedup_canonical_events",
+        lambda *a, **k: {"ok": True, "merged_losers": 0},
+    )
+    settings = Settings(snapshot_keep_days=30, prediction_artifact_keep_days=90)
     worker = worker_module.Worker(
         settings, object(), FakeCollector(), FakeTrainer(), FakeScheduler()
     )
@@ -379,6 +455,7 @@ def test_weekly_maintenance_vacuums_with_retention_settings(monkeypatch):
     worker._run_maintenance()
 
     assert calls == [(settings.db_path, 30, True)]
+    assert artifact_calls == [(settings.db_path, 90, False, False)]
 
 
 def test_weekly_maintenance_skips_busy_database_without_raising(monkeypatch):
@@ -386,6 +463,19 @@ def test_weekly_maintenance_skips_busy_database_without_raising(monkeypatch):
         worker_module,
         "prune_old_snapshots",
         lambda *args, **kwargs: {"ok": False, "error": "database_locked"},
+    )
+    monkeypatch.setattr(
+        worker_module, "prune_prediction_artifacts", lambda *a, **k: {"ok": True, "deleted": {}}
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "compact_snapshots",
+        lambda *a, **k: {"ok": True, "deleted": 0, "candidates": 0},
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "dedup_canonical_events",
+        lambda *a, **k: {"ok": True, "merged_losers": 0},
     )
     worker = worker_module.Worker(
         Settings(), object(), FakeCollector(), FakeTrainer(), FakeScheduler()
@@ -399,6 +489,19 @@ def test_weekly_maintenance_vacuums_even_without_deletions(monkeypatch):
         worker_module,
         "prune_old_snapshots",
         lambda *args, **kwargs: {"ok": True, "deleted": 0, "vacuumed": False},
+    )
+    monkeypatch.setattr(
+        worker_module, "prune_prediction_artifacts", lambda *a, **k: {"ok": True, "deleted": {}}
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "compact_snapshots",
+        lambda *a, **k: {"ok": True, "deleted": 0, "candidates": 0},
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "dedup_canonical_events",
+        lambda *a, **k: {"ok": True, "merged_losers": 0},
     )
     calls: list[bool] = []
     monkeypatch.setattr(
@@ -431,6 +534,8 @@ def test_vacuum_if_idle_skips_while_checkpoint_is_busy(tmp_path, monkeypatch):
     class BusyConnection:
         def execute(self, sql, params=()):
             executed.append(sql)
+            if sql.startswith("PRAGMA busy_timeout") or sql.startswith("PRAGMA foreign_keys"):
+                return _Cursor(None)
             if sql.startswith("PRAGMA wal_checkpoint"):
                 return _Cursor((1, 0, 0))
             raise AssertionError("VACUUM must not run while the DB is busy")
@@ -458,6 +563,8 @@ def test_vacuum_if_idle_runs_vacuum_when_idle(tmp_path, monkeypatch):
     class IdleConnection:
         def execute(self, sql, params=()):
             executed.append(sql)
+            if sql.startswith("PRAGMA busy_timeout") or sql.startswith("PRAGMA foreign_keys"):
+                return _Cursor(None)
             return _Cursor((0, 0, 0))
 
         def commit(self):

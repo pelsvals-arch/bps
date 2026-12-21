@@ -482,6 +482,21 @@ def test_collector_persists_parse_telemetry(tmp_path):
     assert int(h.parse_errors or 0) == 0
 
 
+def test_collector_reuses_executor_across_polls(tmp_path):
+    repo = Repository(str(tmp_path / "reuse.sqlite"))
+    adapters = [FakeAdapter(rows=[make_raw()])]
+    collector = Collector(Settings(), repo, adapters, EntityRegistry({}))
+    try:
+        first = collector._fetch_all_adapters()
+        first_executor = collector._executor
+        assert first_executor is not None
+        second = collector._fetch_all_adapters()
+        assert collector._executor is first_executor
+        assert len(first) == len(second) == 1
+    finally:
+        collector.stop()
+
+
 def test_poll_once_never_raises_when_health_persistence_fails(tmp_path):
     repo = _UnwritableHealthRepository(str(tmp_path / "health.sqlite"))
     registry = EntityRegistry({"Djokovic N.": "djokovic", "Sinner J.": "sinner"})

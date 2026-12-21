@@ -176,9 +176,7 @@ def parse_matches_page(html: str, *, day: date, tour: str) -> list[RecentResult]
             second_sets = int(_cell_text(second, "result") or 0)
         except ValueError:
             continue
-        if main_sets == second_sets:
-            winner, loser = main, second
-        elif main_sets > second_sets:
+        if main_sets >= second_sets:
             winner, loser = main, second
         else:
             winner, loser = second, main

@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- SQLite audit/repair tooling: read-only `db-audit`, `rebuild-db` (FK-enforced snapshot from a read-only source, `schema_rebuild.sql`; production now runs this FK schema with `predictions -> model_runs`, `prediction_outcomes -> predictions`, `score_distributions -> model_runs`), `prune-artifacts`, and `--source` on maintenance commands for safe snapshot work. `PREDICTION_ARTIFACT_KEEP_DAYS` (default 90) separates settled outcome/score-distribution retention from `PREDICTION_KEEP_DAYS` (21). `backup --keep N` prunes older timestamped backups. Canonical-event dedup is now a reusable `betdash.db.canonical_dedup` module with a `dedup-events` CLI command and runs in the worker's daily maintenance (`DEDUP_AUTO_APPLY`, default true).
 - Line-market settlement: `total_games` and `game_handicap` predictions are now scored from completed final scores (pushes/retirements/walkovers/match tiebreaks stay unsettled), so 5,700+ previously unmeasured predictions gain Brier/log-loss/CLV history. `set_handicap` stays unsettled until its bookmaker line scale is confirmed.
 - `forecast_quality_report()` reports calibration per market (`by_market`) while keeping headline model/market comparison winner-only; the dashboard shows a by-market table and no longer mixes line probabilities into the winner Brier/hit rate. It also excludes old neutral fallback predictions (0.5/no market context) from scored quality metrics and reports their count separately.
 - Unified CLI/legacy flags parity; `doctor` command; SQLite backup/maintenance commands.
@@ -15,7 +16,7 @@
 - Read-only MCP server (`betdash mcp`) exposing status/health/signals/predictions/snapshots/events, plus local bookmaker API-discovery tooling (`scripts/browser_capture.py`, `scripts/har_summary.py`, `docs/ops/bookmaker-api-discovery.md`).
 - Shared worker pid lock so the dashboard/tray and the worker service cannot run collectors/trainers twice.
 - Scheduled snapshot retention in the worker (`SNAPSHOT_KEEP_DAYS`, default 90; `SNAPSHOT_PRUNE_INTERVAL_HOURS`, default 24) with `vacuum=False`.
-- Worker RSS logging and systemd memory limits (`MemoryHigh=4G`, `MemoryMax=6G`, `MemorySwapMax=1G`).
+- Worker RSS logging and systemd memory limits (`MemoryHigh=3700M`, `MemoryMax=4G`, `MemorySwapMax=1G`).
 - Local odds math module and CLI (`betdash odds convert|ev|parlay|arb`) plus informational live cross-book best-price/arbitrage checks from the Flashscore sidecar.
 
 ### Changed
@@ -36,6 +37,13 @@
 - Sackmann feature extraction memoizes name/date parsing and indexes surface records in a single pass (about 2x faster per event).
 
 ### Fixed
+- SQLite schema-ensure no longer builds and immediately drops the ~223 MB explicit unique snapshot index on every process start; it only creates it when the table lacks a `UNIQUE` autoindex.
+- `Trainer._write_model_run` uses an upsert instead of `INSERT OR REPLACE`, so re-writing a run no longer cascade-deletes its score distributions under FK enforcement.
+- New `predictions`/`results` rows write explicit `created_at` with `+00:00`, so timestamp drift no longer returns after the worker's trainer/results steps.
+- `cleanup_orphans`/`rebuild_db` now clear settled predictions that have no outcome row, backfill `settled_at` from outcomes, and drop orphan `event_observations`; the canonical-event dedup remaps `event_aliases` and resolves PK/UNIQUE collisions for duplicate `events`, `results`, `score_distributions`, `feature_values`, `event_observations` and `prediction_result_links` instead of skipping the whole group.
+- MCP server supports both SDK 1.x (`FastMCP`) and 2.x (`MCPServer`), so `pip install -e '.[mcp]'` is no longer silently broken on mcp 2.x.
+- Test SQLite connections in maintenance tests use the closing helper, removing `ResourceWarning: unclosed database` on GC.
+- Non-project tools that pinned older transitive dependencies (`tabpfn-client`, `browser-use`, `browser-harness`) were moved to `~/.venvs/betdash-tools`, so `uv run pip check` reports no broken requirements for the project venv.
 - Tray deadlock (non-reentrant lock re-entry) on Start/Stop/Quit.
 - Missing market prior stored as `None` instead of `0.0`, so it is no longer scored as a real 0% market.
 - `snapshot_history(limit)` returns the newest rows instead of the oldest.

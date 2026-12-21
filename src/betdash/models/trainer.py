@@ -1776,8 +1776,12 @@ class Trainer:
         with self.repo.connection() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO model_runs(run_id, features_version, created_at, metrics_json)
+                INSERT INTO model_runs(run_id, features_version, created_at, metrics_json)
                 VALUES (?, ?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    features_version = excluded.features_version,
+                    created_at = excluded.created_at,
+                    metrics_json = excluded.metrics_json
                 """,
                 (run.run_id, run.features_version, run.created_at, metrics_json),
             )

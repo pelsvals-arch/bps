@@ -1,4 +1,4 @@
-.PHONY: setup lint format format-check test typecheck audit doctor check run-tray run-dashboard install-service install-autostart pre-commit
+.PHONY: setup lint format format-check test typecheck audit doctor check db-audit db-backup repair-db-dry run-tray run-dashboard install-service install-autostart pre-commit
 
 PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
@@ -33,6 +33,15 @@ doctor:
 
 check:
 	PYTHONPATH=src $(PYTHON) -m betdash.app --check
+
+db-audit:
+	PYTHONPATH=src $(PYTHON) -m betdash.app db-audit --source data/betdash.sqlite
+
+db-backup:
+	PYTHONPATH=src $(PYTHON) -m betdash.app backup --keep 7
+
+repair-db-dry:
+	PYTHONPATH=src $(PYTHON) -m betdash.app repair-db --source data/betdash.sqlite
 
 run-tray:
 	PYTHONPATH=src $(PYTHON) -m betdash.app --tray

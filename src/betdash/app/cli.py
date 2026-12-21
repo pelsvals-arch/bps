@@ -62,6 +62,14 @@ from betdash.tennis.live import live_state_from_flashscore
 from betdash.tennis.live_markets import find_match, forecast_from_flashscore
 from betdash.tennis.match_stats import serve_coverage, statistics_summary
 
+
+def _opt(value: Any) -> Any:
+    # Typer passes OptionInfo objects when command functions are called directly in tests.
+    if value.__class__.__name__ == "OptionInfo":
+        return None
+    return value
+
+
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(help="betdash personal betting/research system")
@@ -378,9 +386,15 @@ def doctor_cmd() -> None:
         checks["db"] = status
         checks["autostart"] = autostart_status()
         checks["service"] = service_status()
+        if not checks["service"].get("ok"):
+            checks["ok"] = False
         warnings: list[str] = []
         if int(status.get("degraded_adapters") or 0) > 0:
             warnings.append(f"degraded_adapters={status['degraded_adapters']}")
+        stale_adapters = int(status.get("stale_adapters") or 0)
+        if stale_adapters:
+            names = ", ".join(str(name) for name in (status.get("stale_adapter_names") or []))
+            warnings.append(f"stale_adapters={stale_adapters}" + (f" ({names})" if names else ""))
         parse_errors = int(status.get("parse_errors") or 0)
         if parse_errors > 0:
             warnings.append(f"parse_errors={parse_errors}")
@@ -442,7 +456,7 @@ def install_autostart_cmd(
         )
     except Exception as e:
         typer.echo(json.dumps({"installed": False, "error": str(e)}, default=str))
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e
 
 
 @app.command("remove-autostart")
@@ -452,7 +466,7 @@ def remove_autostart_cmd() -> None:
         typer.echo(json.dumps({"installed": False, "path": str(path)}, default=str))
     except Exception as e:
         typer.echo(json.dumps({"error": str(e)}, default=str))
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e
 
 
 @app.command("autostart-status")
@@ -464,7 +478,7 @@ def autostart_status_cmd() -> None:
 def install_service_cmd(
     enable_now: bool = typer.Option(True, "--enable-now/--no-enable-now"),
 ) -> None:
-    """Install user systemd service for 24/7 dashboard+collector+trainer."""
+    """Install the user systemd service for the dashboard only (use `install-worker` for collector+trainer+maintenance)."""
     result = install_service(enable_now=enable_now)
     typer.echo(json.dumps(result, default=str))
     if isinstance(result, dict) and not result.get("ok", True):
@@ -489,12 +503,18 @@ def backup_cmd(
     output: Optional[str] = typer.Argument(
         None, help="Backup file path. Defaults to data/backups/<db>-<ts>.sqlite"
     ),
+    keep: Optional[int] = typer.Option(
+        None,
+        "--keep",
+        min=1,
+        help="Keep only N newest timestamped backups (default: keep all).",
+    ),
 ) -> None:
     """Create a consistent SQLite backup (non-destructive)."""
     from betdash.db.backup import backup_sqlite
 
     settings = Settings()
-    res = backup_sqlite(settings.db_path, output)
+    res = backup_sqlite(settings.db_path, output, keep=_opt(keep))
     typer.echo(json.dumps(res, default=str, indent=2))
 
 
@@ -506,12 +526,15 @@ def prune_snapshots_cmd(
     dry_run: bool = typer.Option(
         False, "--dry-run/--no-dry-run", help="Only report what would be deleted."
     ),
+    source: Path | None = typer.Option(None, "--source", help="DB path (default: configured DB)"),
 ) -> None:
     """Prune old odds snapshots (destructive unless --dry-run)."""
     from betdash.db.maintenance import prune_old_snapshots
 
     settings = Settings()
-    res = prune_old_snapshots(settings.db_path, keep_days=keep_days, dry_run=dry_run)
+    source = _opt(source)
+    db_path = Path(source) if source is not None else Path(settings.db_path)
+    res = prune_old_snapshots(db_path, keep_days=keep_days, dry_run=dry_run)
     typer.echo(json.dumps(res, default=str, indent=2))
     if not res.get("ok"):
         raise typer.Exit(1)
@@ -529,17 +552,112 @@ def prune_players_cmd(
     vacuum: bool = typer.Option(
         False, "--vacuum/--no-vacuum", help="Compact the DB after deleting rows."
     ),
+    source: Path | None = typer.Option(None, "--source", help="DB path (default: configured DB)"),
 ) -> None:
     """Prune Sackmann history for players who no longer compete."""
     from betdash.db.maintenance import prune_inactive_players
 
     settings = Settings()
+    source = _opt(source)
+    db_path = Path(source) if source is not None else Path(settings.db_path)
     res = prune_inactive_players(
-        settings.db_path, inactive_days=inactive_days, dry_run=dry_run, vacuum=vacuum
+        db_path, inactive_days=inactive_days, dry_run=dry_run, vacuum=vacuum
     )
     typer.echo(json.dumps(res, default=str, indent=2))
     if not res.get("ok"):
         raise typer.Exit(1)
+
+
+@app.command("repair-db")
+def repair_db_cmd(
+    apply: bool = typer.Option(
+        False, "--apply/--dry-run", help="Apply changes; default is dry-run."
+    ),
+    keep_snapshots_days: int = typer.Option(60, "--keep-snapshots-days", min=1),
+    keep_artifacts_days: int = typer.Option(90, "--keep-artifacts-days", min=1),
+    source: Path | None = typer.Option(None, "--source", help="DB path (default: configured DB)"),
+) -> None:
+    """Normalize timestamps and prune old artifacts/orphan-safe maintenance."""
+    from betdash.db.maintenance import (
+        cleanup_orphans,
+        normalize_timestamps,
+        prune_old_snapshots,
+        prune_prediction_artifacts,
+    )
+
+    settings = Settings()
+    source = _opt(source)
+    db_path = Path(source) if source is not None else Path(settings.db_path)
+    report = {
+        "db_path": str(db_path),
+        "normalize_timestamps": normalize_timestamps(db_path, dry_run=not apply),
+        "cleanup_orphans": cleanup_orphans(db_path, dry_run=not apply),
+        "prune_snapshots": prune_old_snapshots(
+            db_path, keep_days=keep_snapshots_days, dry_run=not apply, vacuum=False
+        ),
+        "prune_prediction_artifacts": prune_prediction_artifacts(
+            db_path, keep_days=keep_artifacts_days, dry_run=not apply, vacuum=False
+        ),
+        "apply": apply,
+    }
+    typer.echo(json.dumps(report, default=str, indent=2))
+
+
+@app.command("dedup-events")
+def dedup_events_cmd(
+    apply: bool = typer.Option(
+        False, "--apply/--dry-run", help="Apply merges; default is a read-only report."
+    ),
+    source: Path | None = typer.Option(None, "--source", help="DB path (default: configured DB)"),
+) -> None:
+    """Merge duplicate canonical events (same participants and start hour)."""
+    from betdash.db.canonical_dedup import dedup_canonical_events
+
+    settings = Settings()
+    source = _opt(source)
+    db_path = Path(source) if source is not None else Path(settings.db_path)
+    report = dedup_canonical_events(db_path, dry_run=not apply)
+    typer.echo(json.dumps(report, default=str, indent=2))
+    if not report.get("ok"):
+        raise typer.Exit(1)
+
+
+@app.command("rebuild-db")
+def rebuild_db_cmd(
+    output: Path = typer.Argument(..., help="Output path for rebuilt DB snapshot"),
+    source: Path | None = typer.Option(
+        None, "--source", help="Source DB path (default: configured DB)"
+    ),
+    overwrite: bool = typer.Option(False, "--overwrite", help="Overwrite output if it exists"),
+) -> None:
+    """Rebuild DB into a fresh FK-enforced snapshot (source is never modified)."""
+    from betdash.db.maintenance import rebuild_db
+
+    settings = Settings()
+    source = _opt(source)
+    src = Path(source) if source is not None else Path(settings.db_path)
+    report = rebuild_db(src, output, overwrite=overwrite)
+    typer.echo(json.dumps(report, default=str, indent=2))
+    if not report.get("ok"):
+        raise typer.Exit(code=1)
+
+
+@app.command("db-audit")
+def db_audit_cmd(
+    source: Path | None = typer.Option(
+        None, "--source", help="DB path to audit (default: configured DB)"
+    ),
+) -> None:
+    """Read-only DB health audit (no mutations)."""
+    from betdash.db.maintenance import audit_db
+
+    settings = Settings()
+    source = _opt(source)
+    db = Path(source) if source is not None else Path(settings.db_path)
+    report = audit_db(db)
+    typer.echo(json.dumps(report, default=str, indent=2))
+    if not report.get("ok"):
+        raise typer.Exit(code=1)
 
 
 @app.command("compact-snapshots")
@@ -551,11 +669,38 @@ def compact_snapshots_command(
         help="VACUUM afterwards. Needs an idle DB; the worker must be stopped.",
     ),
     batch: int = typer.Option(50, "--batch", min=1, help="Events per write transaction."),
+    source: Path | None = typer.Option(None, "--source", help="DB path (default: configured DB)"),
 ) -> None:
     """Drop odds snapshots that only repeat the previous price of the same line."""
     from betdash.db.maintenance import compact_snapshots as compact
 
-    res = compact(Settings().db_path, dry_run=dry_run, vacuum=vacuum, batch=batch)
+    settings = Settings()
+    source = _opt(source)
+    db_path = Path(source) if source is not None else Path(settings.db_path)
+    res = compact(db_path, dry_run=dry_run, vacuum=vacuum, batch=batch)
+    typer.echo(json.dumps(res, default=str, indent=2))
+    if not res.get("ok"):
+        raise typer.Exit(1)
+
+
+@app.command("prune-artifacts")
+def prune_artifacts_cmd(
+    keep_days: int = typer.Option(
+        90, "--keep-days", min=1, help="Keep prediction artifacts newer than N days."
+    ),
+    dry_run: bool = typer.Option(True, "--dry-run/--apply", help="Default is a read-only report."),
+    vacuum: bool = typer.Option(
+        False, "--vacuum/--no-vacuum", help="VACUUM afterwards (only when idle)."
+    ),
+    source: Path | None = typer.Option(None, "--source", help="DB path (default: configured DB)"),
+) -> None:
+    """Prune old prediction_outcomes/score_distributions rows."""
+    from betdash.db.maintenance import prune_prediction_artifacts
+
+    settings = Settings()
+    source = _opt(source)
+    db_path = Path(source) if source is not None else Path(settings.db_path)
+    res = prune_prediction_artifacts(db_path, keep_days=keep_days, dry_run=dry_run, vacuum=vacuum)
     typer.echo(json.dumps(res, default=str, indent=2))
     if not res.get("ok"):
         raise typer.Exit(1)
@@ -812,14 +957,14 @@ def import_matches_cmd(
     if live:
         payload = client.live_matches("tennis")
         for comp in payload.get("competitions", []) or []:
-            for m in comp.get("matches") or []:
-                if m.get("id") not in (None, ""):
-                    match_ids.append(str(m.get("id")))
+            match_ids.extend(
+                str(m.get("id")) for m in comp.get("matches") or [] if m.get("id") not in (None, "")
+            )
     elif search:
         payload = client.search(search)
-        for m in _flatten_matches(payload):
-            if m.get("id") not in (None, ""):
-                match_ids.append(str(m.get("id")))
+        match_ids.extend(
+            str(m.get("id")) for m in _flatten_matches(payload) if m.get("id") not in (None, "")
+        )
     else:
         typer.echo(json.dumps({"error": "pass --ids, --live or --search"}, ensure_ascii=False))
         raise typer.Exit(code=2)
@@ -1011,13 +1156,13 @@ def mcp_cmd() -> None:
     """Run read-only MCP server (stdio) for local agents.
 
     Exposes status/health/signals/predictions/snapshots/events as tools.
-    Requires optional dependency: pip install -e '.[mcp]'
+    Requires the optional `mcp` extra: `pip install -e . --extra mcp`
     """
     try:
         from betdash.mcp_server import main as mcp_main
     except Exception as exc:
         typer.echo(json.dumps({"ok": False, "error": str(exc)}, default=str))
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from exc
     mcp_main()
 
 

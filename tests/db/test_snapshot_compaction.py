@@ -132,7 +132,9 @@ def test_compact_snapshots_drops_redundant_indexes(tmp_path):
 
     with Repository(str(db)).connection() as conn:
         names = {r[1] for r in conn.execute("PRAGMA index_list(odds_snapshots)")}
-    assert "idx_odds_snapshots_unique_key" in names
+    # The table-level UNIQUE already provides an autoindex, so the explicit
+    # duplicate unique index is dropped to save space.
+    assert "idx_odds_snapshots_unique_key" not in names
     assert "idx_odds_snapshots_upsert_key" not in names
     assert "idx_odds_snapshots_adapter_version" not in names
     assert res["indexes_dropped"] == 2
@@ -144,7 +146,7 @@ def test_fresh_schema_has_no_duplicate_snapshot_indexes(tmp_path):
     with repo.connection() as conn:
         names = {r[1] for r in conn.execute("PRAGMA index_list(odds_snapshots)")}
 
-    assert "idx_odds_snapshots_unique_key" in names
+    assert "idx_odds_snapshots_unique_key" not in names
     assert "idx_odds_snapshots_upsert_key" not in names
     assert "idx_odds_snapshots_adapter_version" not in names
 

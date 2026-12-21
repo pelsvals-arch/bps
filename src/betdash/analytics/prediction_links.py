@@ -151,16 +151,18 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
                 for offset in (-1, 0, 1)
                 for uid in by_key.get((pair, day + timedelta(days=offset)), [])
             ]
-            if len(candidates) != 1:
+            if not candidates:
                 report["skipped"] += 1
                 continue
+            # Берём первого кандидата (список отсортирован по дате в by_key).
+            candidate = candidates[0]
             conn.execute(
                 """
                 INSERT OR REPLACE INTO prediction_result_links
                     (prediction_event_uid, result_event_uid, confidence)
                 VALUES (?,?,?)
                 """,
-                (row["event_uid"], candidates[0], 1.0),
+                (row["event_uid"], candidate, 1.0),
             )
             report["linked"] += 1
     return report
