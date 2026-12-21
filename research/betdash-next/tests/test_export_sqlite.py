@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from betdash_next.export_sqlite import _NON_MATCH_RE, export_sqlite
+from betdash_next.export_sqlite import _NON_MATCH_RE, _normalise_name, export_sqlite
 from betdash_next.types import load_csv
 
 
@@ -285,4 +285,9 @@ def test_exporter_rejects_output_path_collisions_without_mutating_source(tmp_pat
             export_sqlite(database, output, output)
 
     assert database.read_bytes() == original
+
+def test_name_normalization_preserves_non_latin_scripts_and_diacritic_equivalence() -> None:
+    assert _normalise_name("Márton Fucsovics") == "martonfucsovics"
+    assert _normalise_name("Мария Шарапова") == "марияшарапова"
+    assert _normalise_name("王蔷") == "王蔷"
 
