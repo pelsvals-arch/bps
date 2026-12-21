@@ -64,7 +64,7 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 
 - Target-orientation leakage in the SQLite exporter is fixed: canonical player slots are outcome-independent and target-class counts are included in both export and experiment manifests.
 - Additional safeguards: incremental Elo calls reject same-day splits and out-of-order days; offset-aware event dates normalize to UTC; non-played marker matching uses word boundaries; SQLite reads use one read-only transaction and verify the source hash after reading; output/manifest collisions with the database or each other are rejected.
-- Isolated CI passed on commit `ab3a4a3`: Ruff, 29 pytest tests, and CLI help. The later commits through `c2aa80f` are documentation-only.
+- Isolated CI passed on commit `564e680`: Ruff, 30 pytest tests, and CLI help (Python 3.13).
 - The regular repository-root CI workflow was repeatedly cancelled by newer pushes while this branch was being updated; it is not claimed as passed. The isolated research workflow is green for the latest code-bearing commit.
 - No real BetDash snapshot has been evaluated. The exporter/ratings/model are not yet evidence of predictive improvement.
 
