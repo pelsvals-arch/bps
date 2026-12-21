@@ -2,7 +2,24 @@ name: ci
 
 on:
   push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "scripts/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/**"
+      - ".pre-commit-config.yaml"
   pull_request:
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "scripts/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/**"
+      - ".pre-commit-config.yaml"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,43 +34,78 @@ jobs:
         python-version: ["3.14"]
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: "pip"
-          cache-dependency-path: pyproject.toml
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e '.[dev]'
+
+      - name: Install dependencies
+        run: uv pip install --system -e ".[dev]"
+
       - name: Ruff check
         run: ruff check src tests scripts
+
       - name: Ruff format
         run: ruff format --check src tests scripts
+
       - name: Pyright (basic)
         run: pyright
+
       - name: Pytest + coverage
-        run: pytest -q -m "not slow"
+        run: pytest -q -m "not slow" --cov=betdash --cov-report=term-missing --cov-report=xml --cov-fail-under=60
+
+      - name: Upload coverage XML
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: uv pip install --system -e ".[dev]"
+
       - name: Pip audit
-        run: pip-audit
+        run: pip-audit --progress-spinner=off
 
   slow:
-    # Optional job for tests marked @pytest.mark.slow. The suite may contain none:
-    # pytest exits with code 5 when no tests are collected, which we treat as a
-    # successful, explicitly reported no-op instead of a CI failure.
+    # Optional job for @pytest.mark.slow. Exit code 5 (no tests collected) is OK.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-          cache: "pip"
-          cache-dependency-path: pyproject.toml
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e '.[dev]'
+
+      - name: Install dependencies
+        run: uv pip install --system -e ".[dev]"
+
       - name: Pytest (slow)
         run: |
           set +e
