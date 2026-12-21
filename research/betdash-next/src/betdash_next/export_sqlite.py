@@ -31,8 +31,8 @@ def _sha256_file(path: Path) -> str:
 
 
 def _normalise_name(value: str) -> str:
-    text = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-z0-9]", "", text.lower())
+    text = unicodedata.normalize("NFKD", str(value)).casefold()
+    return "".join(character for character in text if character.isalnum())
 
 
 def _tour_and_best_of(league: str) -> tuple[str, int]:
