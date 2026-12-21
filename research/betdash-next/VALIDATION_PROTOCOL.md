@@ -2,7 +2,7 @@
 
 1. Freeze the root production commit, candidate commit, input dataset SHA-256, extraction query, date range, feature definitions and target orientation.
 2. Build all features point-in-time. Every match on one UTC calendar day must use a shared pre-day state unless exact chronological start times and event availability are both trusted.
-3. Use rolling/expanding chronological validation; keep the final holdout untouched during model/feature selection. Fit all preprocessing and calibration within training folds.
+3. Use rolling/expanding chronological validation; keep the final holdout untouched during model/feature selection. Fit all preprocessing and calibration within training folds. In the final holdout, model parameters and calibration stay frozen; prequential Elo state may update from completed earlier UTC-day holdout batches only, matching a live sequential deployment. No same-day holdout outcome may affect another match on that day.
 4. Compare Elo, surface Elo, regularised logistic regression, the root BetDash model and market probability only on identical eligible rows and timestamps. Report full cohort and matched-market cohort separately.
 5. Primary metrics: log loss and Brier. Diagnostics: calibration intercept/slope, reliability/ECE, AUC and accuracy. Always report n, coverage, date range, fold boundaries and uncertainty.
 6. Segment by ATP/WTA/Challenger/ITF, surface and material data-coverage bands; do not make strong claims from tiny samples or multiple uncorrected segment searches.
