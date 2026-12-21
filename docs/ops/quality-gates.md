@@ -22,6 +22,21 @@ Doc-only changes skip CI.
 
 Release tags (`v*`): `.github/workflows/release.yml` builds wheel/sdist and uploads `dist/` artifacts (no deploy yet).
 
+## Cache invalidation (uv)
+
+CI uses `astral-sh/setup-uv` with `enable-cache: true`.
+
+| Trigger | What happens |
+|---------|----------------|
+| Change `uv.lock` or `pyproject.toml` | Automatic miss — new cache key from `cache-dependency-glob` |
+| Bump `env.CACHE_VERSION` in the workflow (`v1` → `v2`) | Manual full invalidation for all jobs using that suffix |
+| Change Python version in the matrix / suffix | Separate cache namespace (`cache-suffix` includes `py3.14`) |
+| Unused for ~7 days | GitHub evicts the entry |
+
+Jobs `test`, `audit`, and `slow` share the same suffix pattern so a warm cache from one job can serve the others on the same lockfile.
+
+To force a clean install after a bad cache or poisoned wheel: bump `CACHE_VERSION` in `.github/workflows/ci.yml` (and `release.yml` if needed) and push.
+
 ## Local commands (match CI)
 
 ```bash

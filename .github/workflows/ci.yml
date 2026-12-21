@@ -1,5 +1,10 @@
 name: ci
 
+# Cache invalidation:
+# - Automatic: change uv.lock or pyproject.toml (cache-dependency-glob).
+# - Manual: bump env.CACHE_VERSION below (e.g. v1 → v2) and push.
+# Cache is shared across jobs with the same key (OS + Python + suffix + lock hash).
+
 on:
   push:
     branches: [main]
@@ -21,6 +26,11 @@ on:
       - ".github/workflows/**"
       - ".pre-commit-config.yaml"
 
+env:
+  # Bump to force-drop all uv caches for this workflow (manual invalidation).
+  CACHE_VERSION: v1
+  UV_CACHE_DEPENDENCY_GLOB: "uv.lock\npyproject.toml"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -39,6 +49,8 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          cache-dependency-glob: ${{ env.UV_CACHE_DEPENDENCY_GLOB }}
+          cache-suffix: ${{ env.CACHE_VERSION }}-py${{ matrix.python-version }}
 
       - uses: actions/setup-python@v5
         with:
@@ -76,6 +88,8 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          cache-dependency-glob: ${{ env.UV_CACHE_DEPENDENCY_GLOB }}
+          cache-suffix: ${{ env.CACHE_VERSION }}-py3.14
 
       - uses: actions/setup-python@v5
         with:
@@ -98,6 +112,8 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          cache-dependency-glob: ${{ env.UV_CACHE_DEPENDENCY_GLOB }}
+          cache-suffix: ${{ env.CACHE_VERSION }}-py3.14
 
       - uses: actions/setup-python@v5
         with:

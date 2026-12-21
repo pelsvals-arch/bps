@@ -2,6 +2,8 @@ name: release
 
 # Build a wheel on version tags. No deploy target yet — artifact only.
 # Tag example: git tag v1.0.1 && git push origin v1.0.1
+#
+# Cache: same invalidation model as ci.yml (lockfile glob + CACHE_VERSION).
 
 on:
   push:
@@ -11,6 +13,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  CACHE_VERSION: v1
+  UV_CACHE_DEPENDENCY_GLOB: "uv.lock\npyproject.toml"
 
 jobs:
   build:
@@ -22,6 +28,8 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          cache-dependency-glob: ${{ env.UV_CACHE_DEPENDENCY_GLOB }}
+          cache-suffix: ${{ env.CACHE_VERSION }}-release-py3.14
 
       - uses: actions/setup-python@v5
         with:
