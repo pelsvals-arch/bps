@@ -121,7 +121,8 @@ def export_sqlite(
     ]
     accepted = []
     skipped = Counter()
-    seen = set()\n    source_counts = Counter(str(row["source"] or "unknown") for row in rows)
+    seen = set()
+    source_counts = Counter(str(row["source"] or "unknown") for row in rows)
 
     for row in rows:
         comment_and_score = f"{row['comment'] or ''} {row['score'] or ''}"
@@ -214,7 +215,8 @@ def export_sqlite(
         "created_at_utc": datetime.now(UTC).isoformat(),
         "source_database": database.name,
         "source_database_sha256": database_hash,
-        "source_filter": source_filter or "all sources",\n        "source_counts": dict(source_counts),
+        "source_filter": source_filter or "all sources",
+        "source_counts": dict(source_counts),
         "output_csv": output.name,
         "output_csv_sha256": _sha256_file(output),
         "rows_exported": len(accepted),
