@@ -41,13 +41,13 @@ def _tour_and_best_of(league: str) -> tuple[str, int]:
     # ESPN league labels commonly put the tour after the tournament name
     # (for example, "Doha · WTA"), unlike tennis-data labels.
     if tour == "OTHER":
-        if re.search(r"\\bCHALLENGER\\b", upper):
+        if re.search(r"\bCHALLENGER\\b", upper):
             tour = "CHALLENGER"
-        elif re.search(r"\\bATP\\b", upper):
+        elif re.search(r"\bATP\\b", upper):
             tour = "ATP"
-        elif re.search(r"\\bWTA\\b", upper):
+        elif re.search(r"\bWTA\\b", upper):
             tour = "WTA"
-        elif re.search(r"\\bITF\\b", upper):
+        elif re.search(r"\bITF\\b", upper):
             tour = "ITF"
     text = raw.lower()
     grand_slams = (
