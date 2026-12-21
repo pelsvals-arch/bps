@@ -493,8 +493,7 @@ class BetJournal:
         roi = total_pnl / total_stake if total_stake > 0 else None
 
         equity = [float(rows[0]["bankroll_before"])]
-        for r in rows:
-            equity.append(float(r["bankroll_after"]))
+        equity.extend(float(r["bankroll_after"]) for r in rows)
         peak = equity[0]
         max_dd = 0.0
         max_dd_amount = 0.0

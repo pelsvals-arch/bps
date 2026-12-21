@@ -215,19 +215,17 @@ def events_payload(
     like = f"%{q}%"
     with repo.connection(ensure_schema=False, read_only=True) as conn:
         rows = conn.execute(sql, (q, like, like, like, limit)).fetchall()
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        out.append(
-            {
-                "event_uid": row["event_uid"],
-                "sport": row["sport"],
-                "league": row["league"],
-                "participant_ids": json.loads(row["participant_ids"]),
-                "start_at": row["start_at"],
-                "mapping_confidence": row["mapping_confidence"],
-            }
-        )
-    return out
+    return [
+        {
+            "event_uid": row["event_uid"],
+            "sport": row["sport"],
+            "league": row["league"],
+            "participant_ids": json.loads(row["participant_ids"]),
+            "start_at": row["start_at"],
+            "mapping_confidence": row["mapping_confidence"],
+        }
+        for row in rows
+    ]
 
 
 def open_positions_payload(settings: Settings | None = None) -> list[dict[str, Any]]:
