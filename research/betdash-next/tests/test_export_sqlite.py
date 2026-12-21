@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import sqlite3
 
-from betdash_next.export_sqlite import export_sqlite
+from betdash_next.export_sqlite import _NON_MATCH_RE, export_sqlite
 from betdash_next.types import load_csv
 
 
@@ -237,4 +237,9 @@ def test_exporter_player_orientation_is_independent_of_winner(tmp_path) -> None:
     assert matches[0].winner == "player-b"
     assert matches[0].actual == 0
     assert manifest["target_counts"] == {"player_1_wins": 0, "player_2_wins": 1}
+
+def test_non_played_marker_regex_does_not_match_unrelated_ret_prefixes() -> None:
+    assert _NON_MATCH_RE.search("player returned after a medical timeout") is None
+    assert _NON_MATCH_RE.search("6-4 RET") is not None
+    assert _NON_MATCH_RE.search("match abandoned") is not None
 
