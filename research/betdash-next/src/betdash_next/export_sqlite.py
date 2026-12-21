@@ -73,8 +73,18 @@ def export_sqlite(
     source_filter: str | None = None,
 ) -> dict:
     database = Path(db_path).expanduser().resolve()
+    output = Path(output_csv).expanduser().resolve()
+    manifest_file = (
+        Path(manifest_path).expanduser().resolve()
+        if manifest_path
+        else output.with_suffix(".manifest.json")
+    )
     if not database.is_file():
         raise FileNotFoundError(f"SQLite database not found: {database}")
+    if output == database or manifest_file == database:
+        raise ValueError("export output paths must not overwrite the source SQLite database")
+    if manifest_file == output:
+        raise ValueError("CSV output and manifest paths must be different")
     database_hash = _sha256_file(database)
     uri = f"file:{quote(database.as_posix(), safe='/')}?mode=ro"
     connection = sqlite3.connect(uri, uri=True)
@@ -110,7 +120,6 @@ def export_sqlite(
     if _sha256_file(database) != database_hash:
         raise RuntimeError("source SQLite snapshot changed during export")
 
-    output = Path(output_csv).expanduser()
     output.parent.mkdir(parents=True, exist_ok=True)
     fields = [
         "match_id",
@@ -258,11 +267,6 @@ def export_sqlite(
             "This export does not prove complete coverage of ATP/WTA/Challenger/ITF.",
         ],
     }
-    manifest_file = (
-        Path(manifest_path).expanduser()
-        if manifest_path
-        else output.with_suffix(".manifest.json")
-    )
     manifest_file.parent.mkdir(parents=True, exist_ok=True)
     manifest_file.write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
