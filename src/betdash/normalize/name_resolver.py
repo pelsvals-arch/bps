@@ -57,10 +57,7 @@ _LAT_TO_CYR = {
 
 
 def translit_cyrillic(text: str) -> str:
-    out = []
-    for ch in str(text).lower():
-        out.append(_CYR_TO_LAT.get(ch, ch))
-    return "".join(out)
+    return "".join(_CYR_TO_LAT.get(ch, ch) for ch in str(text).lower())
 
 
 def _clean_name(value: str) -> str:
