@@ -15,7 +15,7 @@ from pathlib import Path
 from .types import normalise_tour
 
 _NON_MATCH_RE = re.compile(
-    r"ret(?:ired|irement)?|walk\s?over|\bw/o\b|\bdef\b|default|"
+    r"\bret(?:ired|irement)?\b|walk\s?over|\bw/o\b|\bdef\b|default|"
     r"abandoned|cancelled|postponed|suspended|unfinished|not played",
     re.IGNORECASE,
 )
