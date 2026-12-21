@@ -45,3 +45,14 @@
 - Batch processing remains unchanged: all matches on a UTC day receive features from the same pre-day state, then their updates are applied together.
 - This is a defensive API contract, not evidence of improved forecast quality.
 
+## EXP-004 — Outcome-independent player orientation in SQLite export
+
+**Status:** fix and regression test committed; CI pending.
+
+- Root cause: the exporter previously assigned the winner to player slot 1 and the loser to slot 2, while the target was defined as whether player 1 won.
+- Consequence: every exported row had target 1. This invalidated all model training and evaluation on exports produced by that implementation.
+- Fix: player slots are now assigned by lexicographically sorting canonical participant IDs; winner_id remains the independent outcome field.
+- Regression coverage checks a player-2 win and verifies that the parsed target is 0. Existing coverage checks a player-1 win (target 1).
+- Any historical CSV exported before this fix must be discarded and regenerated from a separate read-only snapshot. Existing reports based on such exports must not be used.
+- This is a data-contract correction. It does not establish predictive improvement.
+
