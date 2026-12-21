@@ -994,10 +994,7 @@ def odds_arb_cmd(
     """Cross-book best prices and arbitrage checks from Flashscore odds."""
     try:
         client = _flashscore_client()
-        if match:
-            payload = client.match_odds(match)
-        else:
-            payload = client.live_matches("tennis")
+        payload = client.match_odds(match) if match else client.live_matches("tennis")
         report = quote_report(normalize_odds(payload), live_only=live_only)
         report = {"quote_count": len(normalize_odds(payload)), **report}
     except (FlashscoreError, ValueError) as exc:
