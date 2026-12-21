@@ -200,3 +200,8 @@ def test_incremental_transform_rejects_out_of_order_days() -> None:
 
     assert model.players["c"].total_n == 0
 
+@pytest.mark.parametrize("invalid_c", [float("nan"), float("inf"), float("-inf"), 0.0, -0.1])
+def test_walk_forward_rejects_non_positive_or_non_finite_regularization(invalid_c) -> None:
+    with pytest.raises(ValueError, match="invalid walk-forward settings"):
+        walk_forward([], c=invalid_c)
+
