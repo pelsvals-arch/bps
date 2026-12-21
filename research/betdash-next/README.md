@@ -6,11 +6,11 @@ This independent candidate lives under `research/betdash-next/`. The repository-
 
 - Strict canonical match CSV contract and explicit odds timestamp validation.
 - Prequential overall Elo and shrinkage-based surface Elo.
-- All matches on a UTC calendar day receive the same pre-day rating state; outcomes update only after the whole date batch.
+- All matches on a UTC calendar day receive the same pre-day rating state; outcomes update only after the whole date batch. Stateful incremental transforms reject repeated or out-of-order UTC days.
 - Expanding chronological out-of-fold windows with a final chronological holdout.
 - L2-regularised logistic regression; feature vectorisation and scaling fit inside each training fold. A Platt calibrator is fitted on a later chronological slice of the training period only; raw and calibrated probabilities are both retained.
 - Log loss, Brier, AUC, accuracy, calibration intercept/slope, reliability bins/ECE, matched-market scores and paired UTC-date-cluster bootstrap intervals.
-- Read-only exporter from an immutable BetDash SQLite snapshot to a date-precision canonical CSV.
+- Read-only exporter from an immutable BetDash SQLite snapshot to a date-precision canonical CSV. Player slots are sorted by canonical ID independently of the winner; the winner target and both class counts are reported separately.
 
 The logistic model is an experiment, not presumed to be better than Elo. No real-data performance claim is made until the owner's historical snapshot is exported and evaluated.
 
