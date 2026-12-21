@@ -217,6 +217,10 @@ def export_sqlite(
         writer.writerows(accepted)
 
     tour_counts = Counter(item["tour"] for item in accepted)
+    target_counts = Counter(
+        "player_1_wins" if item["winner_id"] == item["player_1_id"] else "player_2_wins"
+        for item in accepted
+    )
     manifest = {
         "schema_version": "1.0",
         "created_at_utc": datetime.now(UTC).isoformat(),
@@ -229,6 +233,10 @@ def export_sqlite(
         "rows_exported": len(accepted),
         "rows_skipped": dict(skipped),
         "tour_counts": dict(tour_counts),
+        "target_counts": {
+            "player_1_wins": target_counts["player_1_wins"],
+            "player_2_wins": target_counts["player_2_wins"],
+        },
         "timestamp_precision": "date_only",
         "surface": "unknown (not present in the selected results schema)",
         "market_odds_included": False,
