@@ -136,6 +136,7 @@ def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
     assert manifest["rows_exported"] == 1
     assert manifest["source_filter"] == "all sources"
     assert manifest["source_counts"] == {"espn": 1}
+    assert manifest["exported_source_counts"] == {"espn": 1}
     assert manifest["tour_counts"] == {"WTA": 1}
 
 def test_exporter_normalizes_offset_aware_dates_to_utc_day(tmp_path) -> None:
