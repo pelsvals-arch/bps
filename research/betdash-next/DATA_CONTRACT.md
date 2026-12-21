@@ -30,7 +30,7 @@ Market probability for player 1 is the two-way de-vig probability:
 
 ## Export provenance
 
-The read-only exporter accepts an immutable BetDash SQLite snapshot and exports only unambiguous rows from the configured results source. It records:
+The read-only exporter accepts an immutable BetDash SQLite snapshot and exports unambiguous rows from all result sources by default. An optional `--source` substring filter can restrict the export; the manifest records the effective filter and source counts. Duplicate `event_uid` rows are not emitted twice. In the current BetDash ingestion contract, `participant_a` is the winner and `participant_b` is the loser (confirmed in both tennis-data ingestion and ESPN result storage). It records:
 - SHA-256 of the database snapshot and output CSV;
 - export timestamp, row count, skipped-row reasons and tour counts;
 - timestamp precision, inferred best-of limitations, missing surface and lack of market odds.
