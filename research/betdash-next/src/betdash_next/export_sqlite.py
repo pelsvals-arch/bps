@@ -123,6 +123,7 @@ def export_sqlite(
     skipped = Counter()
     seen = set()
     source_counts = Counter(str(row["source"] or "unknown") for row in rows)
+    exported_source_counts: Counter[str] = Counter()
 
     for row in rows:
         comment_and_score = f"{row['comment'] or ''} {row['score'] or ''}"
@@ -209,6 +210,7 @@ def export_sqlite(
                 "tournament_id": match_id,
             }
         )
+        exported_source_counts[str(row["source"] or "unknown")] += 1
 
     accepted.sort(key=lambda item: (item["match_start_at"], item["match_id"]))
     with output.open("w", encoding="utf-8", newline="") as handle:
@@ -228,6 +230,7 @@ def export_sqlite(
         "source_database_sha256": database_hash,
         "source_filter": source_filter or "all sources",
         "source_counts": dict(source_counts),
+        "exported_source_counts": dict(exported_source_counts),
         "output_csv": output.name,
         "output_csv_sha256": _sha256_file(output),
         "rows_exported": len(accepted),
