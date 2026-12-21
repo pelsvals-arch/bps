@@ -16,6 +16,14 @@ DEFAULT_BOOKMAKER_HOSTS: dict[str, str] = {
 }
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def default_env_file() -> Path:
+    """Return the project-local .env path, independent of the current directory."""
+    return PROJECT_ROOT / ".env"
+
+
 class Settings(BaseSettings):
     """Application settings.
 
@@ -24,8 +32,9 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=default_env_file(),
         env_file_encoding="utf-8",
+        env_ignore_empty=True,
         extra="ignore",
     )
 
@@ -67,7 +76,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _resolve_paths(self) -> "Settings":
-        root = Path(__file__).resolve().parents[2]
+        root = PROJECT_ROOT
         for name in ("db_path", "checkpoint_dir"):
             value = Path(getattr(self, name)).expanduser()
             if not value.is_absolute():

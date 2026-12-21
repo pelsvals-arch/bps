@@ -1,4 +1,20 @@
-from betdash.config import Settings
+from betdash.config import PROJECT_ROOT, Settings, default_env_file
+
+
+def test_env_file_is_absolute_project_path():
+    path = default_env_file()
+
+    assert path.is_absolute()
+    assert path == PROJECT_ROOT / ".env"
+
+
+def test_max_daily_loss_empty_uses_default(tmp_path):
+    env_file = tmp_path / "empty.env"
+    env_file.write_text("MAX_DAILY_LOSS=\n")
+
+    settings = Settings(_env_file=env_file)
+
+    assert settings.max_daily_loss == float("inf")
 
 
 def test_settings_defaults():

@@ -115,6 +115,8 @@ def test_doctor_warns_on_degraded_and_stale_state(monkeypatch) -> None:
     status = {
         "warnings": "not-a-list",
         "degraded_adapters": 2,
+        "stale_adapters": 2,
+        "stale_adapter_names": ["pari", "bettery"],
         "parse_errors": 3,
         "rows_dropped": 30,
         "rows_parsed": 10,
@@ -122,7 +124,11 @@ def test_doctor_warns_on_degraded_and_stale_state(monkeypatch) -> None:
     }
     monkeypatch.setattr(cli, "Repository", _repo_factory(_FakeRepo(status=status)))
     monkeypatch.setattr(cli, "autostart_status", lambda: {})
-    monkeypatch.setattr(cli, "service_status", lambda: {})
+    monkeypatch.setattr(
+        cli,
+        "service_status",
+        lambda: {"ok": True, "active": "active", "load_state": "loaded"},
+    )
 
     result = _invoke(["doctor"])
 
@@ -132,6 +138,20 @@ def test_doctor_warns_on_degraded_and_stale_state(monkeypatch) -> None:
     assert "parse_errors=3" in payload["warnings"]
     assert "rows_dropped=30" in payload["warnings"]
     assert "stale_snapshots_minutes=200" in payload["warnings"]
+    assert "stale_adapters=2 (pari, bettery)" in payload["warnings"]
+
+
+def test_doctor_fails_when_service_not_ok(monkeypatch) -> None:
+    status = {"degraded_adapters": 0, "parse_errors": 0, "rows_dropped": 0, "rows_parsed": 1}
+    monkeypatch.setattr(cli, "Repository", _repo_factory(_FakeRepo(status=status)))
+    monkeypatch.setattr(cli, "autostart_status", lambda: {})
+    monkeypatch.setattr(cli, "service_status", lambda: {"ok": False, "active": "inactive"})
+
+    result = _invoke(["doctor"])
+
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["service"]["ok"] is False
 
 
 def test_doctor_records_db_and_import_errors(monkeypatch) -> None:
