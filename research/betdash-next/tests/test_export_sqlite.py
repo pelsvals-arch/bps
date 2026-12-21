@@ -3,6 +3,8 @@ from __future__ import annotations
 import csv
 import sqlite3
 
+import pytest
+
 from betdash_next.export_sqlite import _NON_MATCH_RE, export_sqlite
 from betdash_next.types import load_csv
 
@@ -265,4 +267,23 @@ def test_exporter_supports_sqlite_paths_with_uri_special_characters(tmp_path) ->
 
     manifest = export_sqlite(database, tmp_path / "matches.csv")
     assert manifest["rows_exported"] == 0
+
+@pytest.mark.parametrize("collision", ["csv_database", "manifest_database", "csv_manifest"])
+def test_exporter_rejects_output_path_collisions_without_mutating_source(tmp_path, collision) -> None:
+    database = tmp_path / "source.sqlite"
+    connection = sqlite3.connect(database)
+    connection.close()
+    original = database.read_bytes()
+    output = tmp_path / "matches.csv"
+    manifest = tmp_path / "manifest.json"
+
+    with pytest.raises(ValueError, match="paths"):
+        if collision == "csv_database":
+            export_sqlite(database, database)
+        elif collision == "manifest_database":
+            export_sqlite(database, output, database)
+        else:
+            export_sqlite(database, output, output)
+
+    assert database.read_bytes() == original
 
