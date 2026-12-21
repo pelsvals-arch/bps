@@ -49,6 +49,7 @@ def test_exporter_is_read_only_and_maps_result_names_to_canonical_ids(tmp_path) 
 
     assert before == after
     assert manifest["rows_exported"] == 1
+    assert manifest["target_counts"] == {"player_1_wins": 1, "player_2_wins": 0}
     assert manifest["timestamp_precision"] == "date_only"
     with output.open(encoding="utf-8", newline="") as handle:
         row = next(csv.DictReader(handle))
@@ -234,4 +235,5 @@ def test_exporter_player_orientation_is_independent_of_winner(tmp_path) -> None:
     assert matches[0].p2 == "player-b"
     assert matches[0].winner == "player-b"
     assert matches[0].actual == 0
+    assert manifest["target_counts"] == {"player_1_wins": 0, "player_2_wins": 1}
 
