@@ -379,7 +379,7 @@ def compare_calibration_methods(
     start = max(int(min_samples), 2)
     folds: list[dict[str, Any]] = []
     predictions: dict[str, list[Pair]] = {method: [] for method in CALIBRATION_METHODS}
-    fold_wins: dict[str, int] = {method: 0 for method in CALIBRATION_METHODS}
+    fold_wins: dict[str, int] = dict.fromkeys(CALIBRATION_METHODS, 0)
     while start + 1 <= len(data):
         end = min(start + block, len(data))
         fit_pairs = data[:start]

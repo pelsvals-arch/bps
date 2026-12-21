@@ -73,8 +73,12 @@ def consensus_prob(
             if outcome not in latest_by_outcome:
                 continue
 
-            outcomes = list(latest_by_outcome.keys())
-            odds = [latest_by_outcome[o].odds_decimal for o in outcomes]
+            odds: list[float] = []
+            target_index = -1
+            for position, (o, snap) in enumerate(latest_by_outcome.items()):
+                odds.append(snap.odds_decimal)
+                if o == outcome:
+                    target_index = position
             try:
                 devigged = devig_probs(odds, method=method)
             except Exception:
@@ -84,7 +88,7 @@ def consensus_prob(
                     exc_info=True,
                 )
                 continue
-            outcome_prob = devigged[outcomes.index(outcome)]
+            outcome_prob = devigged[target_index]
             if not (0.0 <= outcome_prob <= 1.0):
                 continue
             group_probs.append(float(outcome_prob))

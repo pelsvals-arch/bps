@@ -219,9 +219,9 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
                 participants = json.loads(row["participant_ids"])
                 if not isinstance(participants, list):
                     raise ValueError("participant_ids must be a list")
-                if market == "match_winner" and row["outcome"] not in {"p1", "p2"}:
-                    reason = "unsupported_market"
-                elif market != "match_winner" and market not in _LINE_MARKETS:
+                if (
+                    market == "match_winner" and row["outcome"] not in {"p1", "p2"}
+                ) or (market != "match_winner" and market not in _LINE_MARKETS):
                     reason = "unsupported_market"
                 elif row["participant_a"] is None:
                     reason = "no_result"
