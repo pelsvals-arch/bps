@@ -56,7 +56,7 @@ def export_sqlite(
     db_path: str | Path,
     output_csv: str | Path,
     manifest_path: str | Path | None = None,
-    source_filter: str = "tennis-data",
+    source_filter: str | None = None,
 ) -> dict:
     database = Path(db_path).expanduser().resolve()
     if not database.is_file():
@@ -67,21 +67,22 @@ def export_sqlite(
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA query_only = ON")
     try:
-        rows = connection.execute(
-            """
+        query = """
             SELECT r.event_uid, r.participant_a, r.participant_b, r.score,
                    r.comment, r.league AS result_league, r.event_date, r.source,
                    c.league AS canonical_league, c.participant_ids
             FROM results AS r
             JOIN canonical_events AS c ON c.event_uid = r.event_uid
-            WHERE r.source LIKE ?
-              AND r.event_date IS NOT NULL
+            WHERE r.event_date IS NOT NULL
               AND r.participant_a IS NOT NULL
               AND r.participant_b IS NOT NULL
-            ORDER BY r.event_date, r.event_uid
-            """,
-            (f"%{source_filter}%",),
-        ).fetchall()
+        """
+        parameters: tuple[str, ...] = ()
+        if source_filter:
+            query += " AND COALESCE(r.source, '') LIKE ?"
+            parameters = (f"%{source_filter}%",)
+        query += " ORDER BY r.event_date, r.event_uid, COALESCE(r.source, '')"
+        rows = connection.execute(query, parameters).fetchall()
         participants = {
             str(row["participant_id"]): str(row["display_name"])
             for row in connection.execute(
@@ -107,7 +108,7 @@ def export_sqlite(
     ]
     accepted = []
     skipped = Counter()
-    seen = set()
+    seen = set()\n    source_counts = Counter(str(row["source"] or "unknown") for row in rows)
 
     for row in rows:
         comment_and_score = f"{row['comment'] or ''} {row['score'] or ''}"
@@ -200,7 +201,7 @@ def export_sqlite(
         "created_at_utc": datetime.now(UTC).isoformat(),
         "source_database": database.name,
         "source_database_sha256": database_hash,
-        "source_filter": source_filter,
+        "source_filter": source_filter or "all sources",\n        "source_counts": dict(source_counts),
         "output_csv": output.name,
         "output_csv_sha256": _sha256_file(output),
         "rows_exported": len(accepted),
@@ -237,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db", required=True, help="Path to a separate SQLite snapshot (read-only)")
     parser.add_argument("--output", required=True, help="Output canonical CSV path")
     parser.add_argument("--manifest", help="Output JSON manifest path")
-    parser.add_argument("--source", default="tennis-data", help="Result source substring filter")
+    parser.add_argument("--source", help="Optional result source substring filter; default exports all sources")
     args = parser.parse_args(argv)
     manifest = export_sqlite(args.db, args.output, args.manifest, args.source)
     print(json.dumps(manifest, indent=2, ensure_ascii=False))
