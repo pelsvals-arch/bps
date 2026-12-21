@@ -180,6 +180,10 @@ def export_sqlite(
                 skipped["invalid_event_date"] += 1
                 continue
 
+        # Offset-aware timestamps must be bucketed by UTC day. Naive/date-only
+        # values retain their calendar day because the source has no timezone.
+        if match_day.tzinfo is not None:
+            match_day = match_day.astimezone(UTC)
         day = match_day.date().isoformat()
         match_id = str(row["event_uid"])
         if match_id in seen:
