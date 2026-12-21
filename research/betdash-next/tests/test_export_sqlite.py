@@ -275,7 +275,6 @@ def test_exporter_rejects_output_path_collisions_without_mutating_source(tmp_pat
     connection.close()
     original = database.read_bytes()
     output = tmp_path / "matches.csv"
-    manifest = tmp_path / "manifest.json"
 
     with pytest.raises(ValueError, match="paths"):
         if collision == "csv_database":
