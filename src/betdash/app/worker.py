@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -242,7 +243,7 @@ def acquire_worker_lock(lock_path: Path) -> bool:
 
 
 def release_worker_lock(lock_path: Path) -> None:
-    """Remove ``lock_path`` when this process owns it."""
+    """Remove ``lock_path`` when this process process owns it."""
     try:
         if lock_path.read_text().strip() == str(os.getpid()):
             lock_path.unlink(missing_ok=True)
@@ -506,10 +507,8 @@ class Worker:
         self._started = True
 
     def _shutdown_scheduler(self) -> None:
-        try:
+        with contextlib.suppress(SchedulerNotRunningError):
             self.scheduler.shutdown(wait=False)
-        except SchedulerNotRunningError:
-            pass
 
     def _stop_bounded(self, name: str, stop: Callable[[], None]) -> None:
         """Run a component shutdown without letting it block the worker."""

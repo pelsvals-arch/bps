@@ -6,6 +6,7 @@ The caller is responsible for avoiding training leakage before calling them.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -84,7 +85,7 @@ def predict_isotonic(
         except TypeError, ValueError:
             p = 0.5
         chosen = breakpoints[0][2]
-        for lo, hi, value in breakpoints:
+        for _, hi, value in breakpoints:
             if p <= hi:
                 chosen = value
                 break
@@ -207,15 +208,11 @@ def migrate_calibration_checkpoint(raw: Any) -> dict[str, dict[str, Any]]:
             n = None
         normalized: dict[str, Any] = {"breakpoints": breakpoints, "n": n}
         if isinstance(platt, Mapping):
-            try:
+            with contextlib.suppress(KeyError, TypeError, ValueError):
                 normalized["platt"] = {"a": float(platt["a"]), "b": float(platt["b"])}
-            except KeyError, TypeError, ValueError:
-                pass
         if shrink is not None:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 normalized["shrink"] = min(max(float(shrink), 0.0), 1.0)
-            except TypeError, ValueError:
-                pass
         if isinstance(method, str) and method:
             normalized["method"] = method
         migrated[group] = normalized
@@ -515,7 +512,7 @@ def fit_blend_alpha(pairs: Iterable[tuple[float, float, int]]) -> float:
     if not rows:
         return 0.0
     best_alpha, best_score = 0.0, float("inf")
-    for step in range(0, 11):
+    for step in range(11):
         alpha = step / 10.0
         score = sum(
             (apply_blend(mp, kp, alpha) - int(actual)) ** 2 for mp, kp, actual in rows
