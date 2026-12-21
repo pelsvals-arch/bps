@@ -11,8 +11,8 @@ One row represents one completed match. IDs must be stable canonical participant
 | `tour` | ATP, WTA, Challenger, or ITF |
 | `surface` | hard, clay, grass, carpet, or unknown |
 | `best_of` | 3 or 5 |
-| `player_1_id`, `player_2_id` | Stable IDs; must differ |
-| `winner_id` | Exactly one of the two participant IDs |
+| `player_1_id`, `player_2_id` | Stable IDs; must differ. Exporter assigns slots by sorting IDs, never by match outcome |
+| `winner_id` | Exactly one of the two participant IDs; independent of player slot ordering |
 
 Optional `time_precision` is `exact` (default) or `date`. Date-only rows are represented internally at UTC midnight solely as a day key; they are not treated as exact match start times. All matches on a UTC date are one prediction batch, and that date's outcomes update player state only from the following UTC date. Date-only rows cannot include odds. Do not invent match start times.
 
@@ -30,7 +30,7 @@ Market probability for player 1 is the two-way de-vig probability:
 
 ## Export provenance
 
-The read-only exporter accepts an immutable BetDash SQLite snapshot and exports unambiguous rows from all result sources by default. An optional `--source` substring filter can restrict the export; the manifest records the effective filter and source counts. Duplicate `event_uid` rows are not emitted twice. In the current BetDash ingestion contract, `participant_a` is the winner and `participant_b` is the loser (confirmed in both tennis-data ingestion and ESPN result storage). It records:
+The read-only exporter accepts an immutable BetDash SQLite snapshot and exports unambiguous rows from all result sources by default. An optional `--source` substring filter can restrict the export; the manifest records the effective filter and source counts. Duplicate `event_uid` rows are not emitted twice. In the current BetDash ingestion contract, `participant_a` is the winner and `participant_b` is the loser (confirmed in both tennis-data ingestion and ESPN result storage). The exporter maps these names to canonical IDs, then sorts the two IDs to assign player slots independently of the winner; `winner_id` carries the target. It records:
 - SHA-256 of the database snapshot and output CSV;
 - export timestamp, row count, skipped-row reasons and tour counts;
 - timestamp precision, inferred best-of limitations, missing surface and lack of market odds.
