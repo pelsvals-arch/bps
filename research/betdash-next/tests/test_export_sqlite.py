@@ -93,3 +93,44 @@ def test_exporter_excludes_retirements_and_unmapped_names(tmp_path) -> None:
     manifest = export_sqlite(database, tmp_path / "matches.csv")
     assert manifest["rows_exported"] == 0
     assert manifest["rows_skipped"]["retirement_walkover_or_non_played_match"] == 1
+
+def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("espn:match-1", "Alice A.", "Bob B.", "6-3 6-4", "", "WTA · Doha", "2024-01-02", "espn"),
+    )
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("espn:match-1", "WTA · Doha", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [
+            ("player-a", "Alice A", "tennis"),
+            ("player-b", "Bob B", "tennis"),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    manifest = export_sqlite(database, tmp_path / "matches.csv")
+
+    assert manifest["rows_exported"] == 1
+    assert manifest["source_filter"] == "all sources"
+    assert manifest["source_counts"] == {"espn": 1}
