@@ -34,3 +34,14 @@
 - Test/holdout labels are never used to fit the calibrator.
 - Raw and calibrated probabilities, plus the calibration method, are preserved in prediction output.
 - This design trades some base-model training volume for an honest calibration sample. It must be evaluated against the uncalibrated model on real rolling folds; it is not assumed to improve Brier/log loss.
+
+## EXP-003 — Stateful prequential Elo temporal guard
+
+**Status:** implementation and regression tests committed; isolated CI pending.
+
+- A PrequentialElo instance now rejects a transform call whose first UTC day is not strictly later than the last processed UTC day.
+- This prevents a caller from splitting one UTC day's matches across multiple calls and accidentally allowing the first chunk's outcomes to affect the second chunk's features.
+- It also rejects out-of-order incremental input before mutating player state.
+- Batch processing remains unchanged: all matches on a UTC day receive features from the same pre-day state, then their updates are applied together.
+- This is a defensive API contract, not evidence of improved forecast quality.
+
