@@ -192,6 +192,9 @@ def export_sqlite(
         seen.add(match_id)
         league = row["result_league"] or row["canonical_league"] or ""
         tour, best_of = _tour_and_best_of(league)
+        # Player orientation must be independent of the outcome. Putting the
+        # winner in slot 1 would make every exported target equal to one.
+        player_1_id, player_2_id = sorted(candidates)
         accepted.append(
             {
                 "match_id": match_id,
@@ -200,8 +203,8 @@ def export_sqlite(
                 "tour": tour,
                 "surface": "unknown",
                 "best_of": best_of,
-                "player_1_id": winner_ids[0],
-                "player_2_id": loser_ids[0],
+                "player_1_id": player_1_id,
+                "player_2_id": player_2_id,
                 "winner_id": winner_ids[0],
                 "tournament_id": match_id,
             }
