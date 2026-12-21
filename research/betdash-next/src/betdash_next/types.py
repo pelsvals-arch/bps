@@ -114,7 +114,15 @@ def validate(matches: Iterable[Match]) -> list[Match]:
         if match.match_id in seen:
             raise DataContractError(f"duplicate match_id: {match.match_id}")
         seen.add(match.match_id)
-        if not match.match_id or not match.p1 or not match.p2 or match.p1 == match.p2:
+        if (
+            not match.match_id.strip()
+            or not match.p1.strip()
+            or not match.p2.strip()
+            or match.p1 != match.p1.strip()
+            or match.p2 != match.p2.strip()
+            or match.match_id != match.match_id.strip()
+            or match.p1 == match.p2
+        ):
             raise DataContractError(f"{match.match_id}: invalid match or participant IDs")
         if match.winner not in {match.p1, match.p2}:
             raise DataContractError(f"{match.match_id}: winner is not a participant")
