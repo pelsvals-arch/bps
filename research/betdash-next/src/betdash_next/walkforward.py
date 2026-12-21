@@ -147,6 +147,7 @@ def walk_forward(
         or test_days < 1
         or holdout_days < 1
         or embargo_days < 0
+        or not math.isfinite(c)
         or c <= 0
     ):
         raise ValueError("invalid walk-forward settings")
