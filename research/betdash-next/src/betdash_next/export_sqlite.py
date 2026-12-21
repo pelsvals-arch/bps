@@ -11,6 +11,7 @@ import unicodedata
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from .types import normalise_tour
 
@@ -75,11 +76,13 @@ def export_sqlite(
     if not database.is_file():
         raise FileNotFoundError(f"SQLite database not found: {database}")
     database_hash = _sha256_file(database)
-    uri = f"file:{database.as_posix()}?mode=ro"
+    uri = f"file:{quote(database.as_posix(), safe='/')}?mode=ro"
     connection = sqlite3.connect(uri, uri=True)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA query_only = ON")
     try:
+        # Keep result rows and participant identities on one SQLite snapshot.
+        connection.execute("BEGIN")
         query = """
             SELECT r.event_uid, r.participant_a, r.participant_b, r.score,
                    r.comment, r.league AS result_league, r.event_date, r.source,
@@ -104,6 +107,8 @@ def export_sqlite(
         }
     finally:
         connection.close()
+    if _sha256_file(database) != database_hash:
+        raise RuntimeError("source SQLite snapshot changed during export")
 
     output = Path(output_csv).expanduser()
     output.parent.mkdir(parents=True, exist_ok=True)
