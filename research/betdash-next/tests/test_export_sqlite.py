@@ -4,6 +4,7 @@ import csv
 import sqlite3
 
 from betdash_next.export_sqlite import export_sqlite
+from betdash_next.types import load_csv
 
 
 def test_exporter_is_read_only_and_maps_result_names_to_canonical_ids(tmp_path) -> None:
@@ -187,4 +188,50 @@ def test_exporter_normalizes_offset_aware_dates_to_utc_day(tmp_path) -> None:
     with output.open(encoding="utf-8", newline="") as handle:
         row = next(csv.DictReader(handle))
     assert row["match_start_at"] == "2024-01-01"
+
+def test_exporter_player_orientation_is_independent_of_winner(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("event-2", "Bob B.", "Alice A.", "6-3 6-4", "", "ATP Tour", "2024-01-03", "espn"),
+    )
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("event-2", "ATP Tour", '["player-b", "player-a"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [
+            ("player-a", "Alice A", "tennis"),
+            ("player-b", "Bob B", "tennis"),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    output = tmp_path / "matches.csv"
+    manifest = export_sqlite(database, output)
+    matches = load_csv(output)
+
+    assert manifest["rows_exported"] == 1
+    assert len(matches) == 1
+    assert matches[0].p1 == "player-a"
+    assert matches[0].p2 == "player-b"
+    assert matches[0].winner == "player-b"
+    assert matches[0].actual == 0
 
