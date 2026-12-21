@@ -243,7 +243,7 @@ def acquire_worker_lock(lock_path: Path) -> bool:
 
 
 def release_worker_lock(lock_path: Path) -> None:
-    """Remove ``lock_path`` when this process process owns it."""
+    """Remove ``lock_path`` when this process owns it."""
     try:
         if lock_path.read_text().strip() == str(os.getpid()):
             lock_path.unlink(missing_ok=True)
