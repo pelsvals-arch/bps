@@ -421,6 +421,8 @@ def test_audit_db_reports_drift_and_orphans(tmp_path):
     assert res["timestamp_drift"]["predictions.observed_at"] == 1
     assert res["orphans"]["prediction_outcomes.missing_prediction"] == 1
     assert res["orphans"]["predictions.missing_run"] == 1
+    assert res["duplicate_event_groups"] == 0
+    assert res["duplicate_event_conflicts"] == 0
 
 
 def test_rebuild_db_deletes_orphan_event_observations(tmp_path):

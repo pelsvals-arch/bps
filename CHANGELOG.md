@@ -37,6 +37,7 @@
 - Sackmann feature extraction memoizes name/date parsing and indexes surface records in a single pass (about 2x faster per event).
 
 ### Fixed
+- Hourly SQLite writers no longer starve the collector: `refresh_closing_lines`, `backfill_clv` and `backfill_prediction_outcomes` are staggered across minutes `:05`/`:20`/`:35` instead of sharing one trigger, `backfill_clv` rewrites only changed closing prices, and both CLV and outcome backfills commit in short chunks. This removes the recurring `database is locked` ingest failures seen when a single 16k–21k-row transaction held the write lock for minutes.
 - SQLite schema-ensure no longer builds and immediately drops the ~223 MB explicit unique snapshot index on every process start; it only creates it when the table lacks a `UNIQUE` autoindex.
 - `Trainer._write_model_run` uses an upsert instead of `INSERT OR REPLACE`, so re-writing a run no longer cascade-deletes its score distributions under FK enforcement.
 - New `predictions`/`results` rows write explicit `created_at` with `+00:00`, so timestamp drift no longer returns after the worker's trainer/results steps.

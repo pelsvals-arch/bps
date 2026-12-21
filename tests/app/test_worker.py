@@ -63,7 +63,7 @@ def test_worker_starts_and_stops_owned_components():
     assert collector.calls == ["start", "stop"]
     assert trainer.calls == ["start", "stop"]
     assert ("start",) in scheduler.calls
-    assert ("job", "interval", 3600) in scheduler.calls
+    assert scheduler.calls.count(("job", "cron", None)) >= 3
     assert scheduler.calls[-1] == ("shutdown", False)
 
 
@@ -100,11 +100,20 @@ def test_start_registers_jobs_once():
     assert len(jobs) == 7
     assert jobs.count(("job", "interval", 300)) == 1
     assert jobs.count(("job", "interval", 43200)) == 1
-    assert jobs.count(("job", "interval", 3600)) == 3
-    assert jobs.count(("job", "cron", None)) == 2
+    assert jobs.count(("job", "interval", 3600)) == 0
+    assert jobs.count(("job", "cron", None)) == 5
 
     cron = [kwargs for _func, trigger, kwargs in scheduler.jobs if trigger == "cron"]
-    assert any(kw.get("hour") == 4 and kw.get("minute") == 0 for kw in cron)
+    # The hourly SQLite writers each own a distinct minute so they never hold
+    # the write lock at the same time as the collector.
+    hourly_minutes = {kw.get("minute") for kw in cron if kw.get("hour") is None}
+    assert hourly_minutes == {
+        worker_module._CLOSING_LINES_MINUTE,
+        worker_module._CLV_MINUTE,
+        worker_module._OUTCOMES_MINUTE,
+    }
+    assert len(hourly_minutes) == 3
+    assert any(kw.get("hour") == 4 and kw.get("minute") == 40 for kw in cron)
     assert any(
         kw.get("day_of_week") == "mon" and kw.get("hour") == 5 and kw.get("minute") == 0
         for kw in cron

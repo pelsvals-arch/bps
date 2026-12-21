@@ -175,3 +175,15 @@ def test_dedup_canonical_events_wrapper_dry_run_and_apply(tmp_path):
     missing = dedup_canonical_events(tmp_path / "missing.sqlite")
     assert missing["ok"] is False
     assert missing["error"] == "db_not_found"
+
+
+def test_audit_reports_duplicate_event_groups(tmp_path):
+    from betdash.db.maintenance import audit_db
+
+    db = tmp_path / "audit-dedup.sqlite"
+    _seed(db)
+
+    report = audit_db(db)
+
+    assert report["duplicate_event_groups"] == 1
+    assert report["duplicate_event_conflicts"] == 0

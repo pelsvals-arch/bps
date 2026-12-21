@@ -40,7 +40,12 @@ from betdash.normalize import EntityRegistry
 logger = logging.getLogger(__name__)
 
 _RSS_LOG_INTERVAL_SECONDS = 300.0
-_HOURLY_JOB_SECONDS = 3600
+# Distinct minute-of-hour slots keep the hourly SQLite writers from colliding
+# with each other and with the collector's poll cycle.
+_CLOSING_LINES_MINUTE = 5
+_CLV_MINUTE = 20
+_OUTCOMES_MINUTE = 35
+_MAINTENANCE_MINUTE = 40
 _CALIBRATION_DRIFT_THRESHOLD = 0.05
 _CALIBRATION_DRIFT_WINDOW_DAYS = 30
 _STORED_ECE_KEYS = ("ece", "holdout_ece", "oof_ece", "calibration_ece")
@@ -461,14 +466,32 @@ class Worker:
         self._acquire_lock()
         self.collector.start()
         self.trainer.start()
-        # Linking predictions to results resolves every player name (fuzzy,
-        # cross-script) and costs minutes, so it runs hourly rather than on
-        # every poll cycle.
-        interval = max(3600, int(self.settings.poll_seconds) * 5)
+        # Heavy writers run hourly rather than every poll, and each gets its own
+        # minute-of-hour slot. When they shared a trigger they all woke together,
+        # held SQLite's single write lock for minutes and made the collector
+        # exhaust its retry budget ("database is locked" -> dropped snapshots).
+        self.scheduler.add_job(
+            self._refresh_closing_lines,
+            "cron",
+            minute=_CLOSING_LINES_MINUTE,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=300,
+            replace_existing=True,
+        )
+        self.scheduler.add_job(
+            self._backfill_clv,
+            "cron",
+            minute=_CLV_MINUTE,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=300,
+            replace_existing=True,
+        )
         self.scheduler.add_job(
             self._backfill_outcomes,
-            "interval",
-            seconds=interval,
+            "cron",
+            minute=_OUTCOMES_MINUTE,
             max_instances=1,
             coalesce=True,
             misfire_grace_time=300,
@@ -493,28 +516,10 @@ class Worker:
             replace_existing=True,
         )
         self.scheduler.add_job(
-            self._refresh_closing_lines,
-            "interval",
-            seconds=_HOURLY_JOB_SECONDS,
-            max_instances=1,
-            coalesce=True,
-            misfire_grace_time=300,
-            replace_existing=True,
-        )
-        self.scheduler.add_job(
-            self._backfill_clv,
-            "interval",
-            seconds=_HOURLY_JOB_SECONDS,
-            max_instances=1,
-            coalesce=True,
-            misfire_grace_time=300,
-            replace_existing=True,
-        )
-        self.scheduler.add_job(
             self._run_maintenance,
             "cron",
             hour=4,
-            minute=0,
+            minute=_MAINTENANCE_MINUTE,
             max_instances=1,
             coalesce=True,
             misfire_grace_time=3600,

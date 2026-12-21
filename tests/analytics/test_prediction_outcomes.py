@@ -482,3 +482,35 @@ def test_outcome_rejects_unrelated_resolution():
         prediction_outcomes_module._outcome(["name:x", "name:y"], row, UnrelatedResolver(), {})
         is None
     )
+
+
+def test_backfill_outcomes_commits_in_short_chunks(tmp_path, monkeypatch):
+    repo = Repository(str(tmp_path / "chunked.db"))
+    conn = sqlite3.connect(str(tmp_path / "chunked.db"))
+    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
+    conn.execute(
+        "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+        "VALUES(?,?,?,?,?,?)",
+        ("e1", "tennis", "ATP", '["name:Novak Djokovic","name:Roger Federer"]', now, 1.0),
+    )
+    for index in range(5):
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,"
+            "odds_decimal,observed_at,clv) VALUES(?,?,?,?,?,?,?,?)",
+            (f"p{index}", "e1", "match_winner", "p2", 0.5, 2.0, now, 0.0),
+        )
+    conn.execute(
+        "INSERT INTO results(event_uid,participant_a,participant_b,score,source) VALUES(?,?,?,?,?)",
+        ("e1", "Roger Federer", "Novak Djokovic", "6-4 6-4", "test"),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(prediction_outcomes_module, "_OUTCOME_COMMIT_CHUNK", 1)
+
+    report = backfill_prediction_outcomes(repo)
+
+    assert report["settled"] == 5
+    assert len(prediction_outcomes(repo)) == 5
+    # Re-running still re-settles every row (result corrections must propagate).
+    assert backfill_prediction_outcomes(repo)["settled"] == 5

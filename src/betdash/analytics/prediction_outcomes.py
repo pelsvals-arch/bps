@@ -15,6 +15,9 @@ from betdash.tennis.score import parse_tennis_score, winner_side_with_source_fal
 _LINE_MARKETS = {"total_games", "game_handicap"}
 
 _PROB_EPS = 1e-12
+# Settle in short transactions so the hourly backfill does not hold SQLite's
+# write lock for the whole table while the collector and trainer try to write.
+_OUTCOME_COMMIT_CHUNK = 500
 
 
 def _norm_pid(value: str) -> str:
@@ -296,6 +299,8 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
                 ),
             )
             report["settled"] += 1
+            if report["settled"] % _OUTCOME_COMMIT_CHUNK == 0:
+                connection.commit()
     return report
 
 

@@ -946,6 +946,20 @@ def audit_db(db_path: str | Path) -> dict[str, Any]:
                     pass
         report["row_counts"] = counts
 
+        # Same grouping the `dedup-events` merge uses, so freshness of the
+        # duplicate backlog is visible without running a separate command.
+        try:
+            from betdash.db.canonical_dedup import groups as duplicate_groups
+
+            duplicates = duplicate_groups(conn)
+            report["duplicate_event_groups"] = len(duplicates)
+            report["duplicate_event_conflicts"] = sum(
+                1 for group in duplicates if group.get("conflicting_results")
+            )
+        except sqlite3.Error:
+            report["duplicate_event_groups"] = None
+            report["duplicate_event_conflicts"] = None
+
         # Timestamp drift (same targets as normalize_timestamps, but count only).
         targets = {
             "odds_snapshots": ["observed_at"],
