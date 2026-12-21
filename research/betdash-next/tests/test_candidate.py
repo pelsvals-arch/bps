@@ -205,3 +205,23 @@ def test_walk_forward_rejects_non_positive_or_non_finite_regularization(invalid_
     with pytest.raises(ValueError, match="invalid walk-forward settings"):
         walk_forward([], c=invalid_c)
 
+@pytest.mark.parametrize(
+    ("match_id", "player_a", "player_b"),
+    [(" ", "a", "b"), ("m", " ", "b"), ("m", "a ", "b")],
+)
+def test_validate_rejects_blank_or_padded_canonical_ids(match_id, player_a, player_b) -> None:
+    from betdash_next.types import validate
+
+    match = Match(
+        match_id,
+        datetime(2024, 1, 1, tzinfo=UTC),
+        "ATP",
+        "hard",
+        3,
+        player_a,
+        player_b,
+        player_a,
+    )
+    with pytest.raises(DataContractError, match="invalid match or participant IDs"):
+        validate([match])
+
