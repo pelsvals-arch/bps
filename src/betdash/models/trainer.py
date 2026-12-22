@@ -229,7 +229,7 @@ def build_score_distribution_rows(
     p1, p2 = event.participant_ids[0], event.participant_ids[1]
     try:
         best_of = int(features.get("best_of") or 3)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         best_of = 3
     if best_of not in (3, 5):
         best_of = 3
@@ -291,7 +291,7 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
     else:
         try:
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             return None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
@@ -322,7 +322,7 @@ def _calibration_exposure(calibration: Mapping[str, Any], market: str) -> tuple[
     if isinstance(entry, Mapping):
         try:
             samples = int(entry.get("n") or 0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             samples = 0
     return group or None, samples
 
@@ -2116,7 +2116,7 @@ class Trainer:
                 continue
             try:
                 odds_value = float(odds)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
             p_value = stake_probability(p, row.get("market_p1"))
             if p_value <= 0.0:
@@ -2371,7 +2371,7 @@ class Trainer:
                 return None
             try:
                 num = float(val)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 return None
             return num if math.isfinite(num) else None
 
