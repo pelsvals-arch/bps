@@ -70,6 +70,7 @@ def _tour_and_best_of(*league_labels: str) -> tuple[str, int]:
     best_of = 5 if tour == "ATP" and any(name in text for name in grand_slams) else 3
     return tour, best_of
 
+
 def export_sqlite(
     db_path: str | Path,
     output_csv: str | Path,

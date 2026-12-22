@@ -142,6 +142,8 @@ def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
     assert manifest["exported_source_counts"] == {"espn": 1}
     assert manifest["tour_counts"] == {"WTA": 1}
     assert manifest["league_label_counts"] == {"WTA · Doha": 1}
+    with output.open(encoding="utf-8", newline="") as handle:
+        row = next(csv.DictReader(handle))
     assert row["source"] == "espn"
     assert row["result_league"] == "WTA · Doha"
     assert row["canonical_league"] == "WTA · Doha"
