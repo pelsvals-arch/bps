@@ -39,6 +39,7 @@ from betdash.live.arb import quote_report
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
 from betdash.live.live_odds import normalize_odds, quote_probabilities, value_signals
 from betdash.live.tennis_explorer import ingest_recent_results
+from betdash.markets.de_vig import is_sane_book
 from betdash.markets.odds_math import (
     american_to_decimal,
     breakeven_probability,
@@ -844,7 +845,11 @@ def live_forecast_cmd(
             odds_payload = None
         quotes = normalize_odds(odds_payload) if odds_payload else []
         if prob is None:
-            winners = [q for q in quotes if q.market == "match_winner" and q.live]
+            winners = [
+                q
+                for q in quotes
+                if q.market == "match_winner" and q.live and is_sane_book([q.odds1, q.odds2])
+            ]
             if winners:
                 prior = sum(q.fair_probabilities()[0] for q in winners) / len(winners)
                 prior_source = "market"

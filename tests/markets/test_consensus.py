@@ -158,6 +158,22 @@ def test_consensus_ignores_shared_outcome_labels_in_other_markets():
     assert abs(prob - 0.525) < 1e-9
 
 
+def test_consensus_skips_books_with_implausible_overround():
+    snaps = [
+        make_snapshot("a", "p1", 2.0),
+        make_snapshot("a", "p2", 2.0),  # fair p1 = 0.5
+        make_snapshot("stale", "p1", 2.5),
+        make_snapshot("stale", "p2", 2.5),  # implied sum 0.8: mismatched sides
+        make_snapshot("corrupt", "p1", 1.01),
+        make_snapshot("corrupt", "p2", 1.01),  # implied sum ~1.98: absurd margin
+        make_snapshot("b", "p1", 1.8),
+        make_snapshot("b", "p2", 2.2),  # fair p1 = 0.55
+    ]
+    prob, coverage = consensus_prob(snaps, "p1")
+    assert coverage == 2
+    assert abs(prob - 0.525) < 1e-9
+
+
 def test_consensus_uses_median_when_one_book_is_outlier():
     snaps = [
         make_snapshot("a", "p1", 2.0),

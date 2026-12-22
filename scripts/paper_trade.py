@@ -40,6 +40,7 @@ from betdash.live.paper_trade import (
     settle_records,
     summarize,
 )
+from betdash.markets.de_vig import is_sane_book
 from betdash.tennis.live import live_state_from_flashscore
 from betdash.tennis.live_markets import forecast_from_flashscore
 
@@ -82,7 +83,13 @@ def _match_prior(prob: float | None, quotes: list[OddsQuote]) -> tuple[float | N
     """Use the explicit probability, else the de-vigged live match-winner market."""
     if prob is not None:
         return prob, "manual"
-    winners = [quote for quote in quotes if quote.market == "match_winner" and quote.live]
+    winners = [
+        quote
+        for quote in quotes
+        if quote.market == "match_winner"
+        and quote.live
+        and is_sane_book([quote.odds1, quote.odds2])
+    ]
     if not winners:
         return None, "none"
     fair = [quote.fair_probabilities()[0] for quote in winners]

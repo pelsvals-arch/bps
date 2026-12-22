@@ -606,8 +606,8 @@ def test_live_forecast_value_signals_include_kelly_stake(monkeypatch, tmp_path) 
                         "bet_scope": "FULL_TIME",
                         "has_live_betting": True,
                         "selections": [
-                            {"selection": "home", "value": 5.0, "is_active": True},
-                            {"selection": "away", "value": 5.0, "is_active": True},
+                            {"selection": "home", "value": 2.5, "is_active": True},
+                            {"selection": "away", "value": 1.6, "is_active": True},
                         ],
                     }
                 ]
@@ -624,7 +624,7 @@ def test_live_forecast_value_signals_include_kelly_stake(monkeypatch, tmp_path) 
     monkeypatch.setattr(cli, "BetJournal", _BrokenBankrollJournal)
     monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(tmp_path / "db")))
 
-    result = _invoke(["live-forecast", "--match", "M1", "--odds"])
+    result = _invoke(["live-forecast", "--match", "M1", "--odds", "--prob", "0.7"])
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)

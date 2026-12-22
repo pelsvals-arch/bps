@@ -48,7 +48,7 @@ def test_normalize_supports_totals_and_asian_handicap() -> None:
                 "OVER_UNDER", "FULL_TIME", [_sel("over", 1.7, 21.5), _sel("under", 1.98, 21.5)]
             ),
             _market(
-                "ASIAN_HANDICAP", "FULL_TIME", [_sel("home", 1.6, 1.5), _sel("away", 1.18, 1.5)]
+                "ASIAN_HANDICAP", "FULL_TIME", [_sel("home", 1.6, 1.5), _sel("away", 2.3, 1.5)]
             ),
         ]
     }

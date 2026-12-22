@@ -11,6 +11,10 @@ from betdash.normalize.alias_generator import DEFAULT_ALIAS_PATH
 from betdash.normalize.registry import normalize_name
 
 _PREFIXES = ("name:", "unresolved:", "ambiguous:", "resolved:")
+# Linking resolves thousands of fuzzy player names; hold computed links in
+# memory and commit them in short chunks so the collector never contends with
+# a multi-minute SQLite write transaction.
+_LINK_COMMIT_CHUNK = 500
 _ALIAS_REVERSE: dict[str, str] | None = None
 
 
@@ -103,9 +107,6 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
             WHERE r.event_uid IS NULL
             """
         ).fetchall()
-        result_rows = conn.execute(
-            "SELECT event_uid, participant_a, participant_b, event_date FROM results"
-        ).fetchall()
         now = datetime.now(timezone.utc)
         target_days: set[date] = set()
         for row in prediction_rows:
@@ -113,6 +114,20 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
             if start is None or start > now.date():
                 continue
             target_days.update(start + timedelta(days=offset) for offset in (-1, 0, 1))
+        # Only results whose date falls inside the candidate window can match;
+        # event_date is stored ISO so a lexicographic range is date-correct.
+        # Legacy non-ISO rows are still loaded so old formats keep matching.
+        if target_days:
+            result_rows = conn.execute(
+                """
+                SELECT event_uid, participant_a, participant_b, event_date FROM results
+                WHERE (event_date >= ? AND event_date <= ?)
+                   OR event_date NOT GLOB '????-??-??*'
+                """,
+                (min(target_days).isoformat(), max(target_days).isoformat()),
+            ).fetchall()
+        else:
+            result_rows = []
         resolver = _resolver_for(repo)
         cache: dict[str, str] = {}
         by_key: dict[tuple[tuple[str, str], date], list[str]] = {}
@@ -126,6 +141,7 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
             )
             pair = (min(pair), max(pair))
             by_key.setdefault((pair, day), []).append(str(row["event_uid"]))
+        pending_links: list[tuple[str, str, float]] = []
         for row in prediction_rows:
             try:
                 participants = json.loads(row["participant_ids"])
@@ -156,13 +172,16 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
                 continue
             # Берём первого кандидата (список отсортирован по дате в by_key).
             candidate = candidates[0]
-            conn.execute(
+            pending_links.append((row["event_uid"], candidate, 1.0))
+            report["linked"] += 1
+        for start in range(0, len(pending_links), _LINK_COMMIT_CHUNK):
+            conn.executemany(
                 """
                 INSERT OR REPLACE INTO prediction_result_links
                     (prediction_event_uid, result_event_uid, confidence)
                 VALUES (?,?,?)
                 """,
-                (row["event_uid"], candidate, 1.0),
+                pending_links[start : start + _LINK_COMMIT_CHUNK],
             )
-            report["linked"] += 1
+            conn.commit()
     return report

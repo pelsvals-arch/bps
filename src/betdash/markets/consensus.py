@@ -10,7 +10,7 @@ import logging
 from statistics import median
 
 from betdash.db.repository import Snapshot
-from betdash.markets.de_vig import devig_probs
+from betdash.markets.de_vig import devig_probs, is_sane_book
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,12 @@ def consensus_prob(
 
             outcomes = list(latest_by_outcome.keys())
             odds = [latest_by_outcome[o].odds_decimal for o in outcomes]
+            if not is_sane_book(odds):
+                logger.debug(
+                    "consensus: implausible overround for source=%s",
+                    source_snaps[0].bookmaker if source_snaps else "?",
+                )
+                continue
             try:
                 devigged = devig_probs(odds, method=method)
             except Exception:

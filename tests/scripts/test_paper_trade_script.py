@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "paper_trade.py"
 
@@ -74,6 +76,16 @@ def test_entries_can_scan_previous_days(tmp_path) -> None:
     assert "OLD1" in entries
     assert ("matches", ("tennis", 1)) in client.calls
     assert ("matches", ("tennis", 2)) in client.calls
+
+
+def test_match_prior_ignores_implausible_overround() -> None:
+    script = _load_script()
+    stale = script.OddsQuote("Book", "match_winner", "FULL_TIME", None, 2.5, 2.5, True)
+    sane = script.OddsQuote("Book", "match_winner", "FULL_TIME", None, 1.8, 2.2, True)
+    prior, source = script._match_prior(None, [stale, sane])
+    assert source == "market"
+    assert prior == pytest.approx(0.55)
+    assert script._match_prior(None, [stale]) == (None, "none")
 
 
 def test_settle_finds_finished_match_from_previous_day(tmp_path, monkeypatch) -> None:
