@@ -1,0 +1,47 @@
+name: deploy-worker
+
+# Deploy / restart user-systemd betdash-worker on the app host.
+# Required secrets: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_PATH
+# See docs/ops/deploy-worker.md
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd "${{ secrets.DEPLOY_PATH }}"
+
+            git fetch origin
+            git checkout main
+            git pull --ff-only origin main
+
+            if [ -x .venv/bin/pip ]; then
+              .venv/bin/pip install -e ".[dev]"
+            else
+              python3 -m venv .venv
+              .venv/bin/pip install -U pip
+              .venv/bin/pip install -e ".[dev]"
+            fi
+
+            PYTHONPATH=src .venv/bin/python -m betdash.app --install-worker
+
+            systemctl --user is-active betdash-worker.service
+            systemctl --user --no-pager --lines=20 status betdash-worker.service || true

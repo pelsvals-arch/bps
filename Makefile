@@ -1,4 +1,4 @@
-.PHONY: setup lint format format-check test typecheck audit doctor check run-tray run-dashboard install-service install-autostart pre-commit
+.PHONY: setup lint format format-check test typecheck audit doctor check run-tray run-dashboard install-service install-autostart pre-commit cache-prune
 
 PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
@@ -48,3 +48,7 @@ install-autostart:
 
 pre-commit:
 	$(VENV)/bin/pre-commit run --all-files
+
+# Local uv cache hygiene (no-op if uv is not installed).
+cache-prune:
+	@command -v uv >/dev/null 2>&1 && uv cache prune || echo "uv not on PATH; skip cache-prune"
