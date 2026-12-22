@@ -134,7 +134,8 @@ def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
     connection.commit()
     connection.close()
 
-    manifest = export_sqlite(database, tmp_path / "matches.csv")
+    output = tmp_path / "matches.csv"
+    manifest = export_sqlite(database, output)
 
     assert manifest["rows_exported"] == 1
     assert manifest["source_filter"] == "all sources"
