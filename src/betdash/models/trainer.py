@@ -198,18 +198,14 @@ DEFAULT_TEST_WINDOW = 25
 # OOF starts only after this many embargo-filtered training rows.
 MIN_OOF_TRAIN_ROWS = int(os.getenv("BETDASH_MIN_OOF_TRAIN_ROWS", "500"))
 BACKEND_COMPARISON_RUN_INTERVAL = 10
-# Keep the checkpoint bounded: only the most recent resolved events need
-# their full feature dicts for warm-start metrics. All processed event uids
-# are still remembered separately so nothing is trained twice.
-MAX_PROCESSED_ROWS = 2000
-# Bound one step's work when a large backlog of results arrives; the rest is
-# picked up on the next poll because processed uids are persisted.
-MAX_NEW_ROWS_PER_STEP = 200
-# In-process cache of score distributions; they only depend on the event, the
-# model probability and the run, not on the latest odds.
-MAX_SCORE_CACHE_ENTRIES = 128
-# Deferred events kept in the pending queue; farthest events are dropped first.
-MAX_PENDING_PREDICTION_UIDS = 1000
+# Hot-path bounds live in betdash.models.limits (single source of truth).
+# Re-exported here so existing monkeypatches on this module keep working.
+from betdash.models.limits import (
+    MAX_NEW_ROWS_PER_STEP,
+    MAX_PENDING_PREDICTION_UIDS,
+    MAX_PROCESSED_ROWS,
+    MAX_SCORE_CACHE_ENTRIES,
+)
 MIN_SETTLED_CLV_SAMPLES = 30
 MIN_POSITIVE_CLV_AVG = 0.0
 
