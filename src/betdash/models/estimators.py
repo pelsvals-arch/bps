@@ -41,26 +41,12 @@ _EPS = 1e-12
 def available_backends() -> list[BackendName]:
     """Return backends whose dependencies are importable in this environment."""
     names: list[BackendName] = ["logreg", "hist_gb"]
-    try:
-        if importlib.util.find_spec("xgboost") is not None:
-            names.append("xgboost")
-    except ImportError, ValueError:
-        pass
-    try:
-        if importlib.util.find_spec("lightgbm") is not None:
-            names.append("lightgbm")
-    except ImportError, ValueError:
-        pass
-    try:
-        if importlib.util.find_spec("catboost") is not None:
-            names.append("catboost")
-    except ImportError, ValueError:
-        pass
-    try:
-        if importlib.util.find_spec("tabpfn") is not None:
-            names.append("tabpfn")
-    except ImportError, ValueError:
-        pass
+    for module in ("xgboost", "lightgbm", "catboost", "tabpfn"):
+        try:
+            if importlib.util.find_spec(module) is not None:
+                names.append(module)  # type: ignore[arg-type]
+        except ImportError, ValueError:
+            pass
     return names
 
 
@@ -235,7 +221,7 @@ def _feature_names(rows: list[dict[str, Any]]) -> list[str]:
     for row in rows:
         features = row.get("features") or {}
         if isinstance(features, dict):
-            names.update(str(k) for k in features.keys())
+            names.update(str(k) for k in features)
     return sorted(names)
 
 
@@ -243,7 +229,7 @@ def _vector(row: dict[str, Any], feature_names: list[str] | None = None) -> list
     features = row.get("features") or {}
     if isinstance(features, dict):
         if feature_names is None:
-            feature_names = sorted(str(k) for k in features.keys())
+            feature_names = sorted(str(k) for k in features)
         values = [features.get(name, 0.0) for name in feature_names]
     else:
         values = list(features)
@@ -279,7 +265,8 @@ def collect_backend_oof(
     min_train_rows: int = 0,
 ) -> dict[str, list[tuple[float, int, dict[str, Any]]]]:
     """Collect chronological OOF predictions per backend."""
-    usable: list[BackendName] = [name for name in names if name in available_backends()]
+    known = available_backends()
+    usable: list[BackendName] = [name for name in names if name in known]
     predictions: dict[str, list[tuple[float, int, dict[str, Any]]]] = {name: [] for name in usable}
     ordered = sorted(rows, key=_row_time)
     for train_rows, test_rows in walk_forward_windows(
@@ -310,7 +297,8 @@ def collect_backend_holdout(
     The holdout rows never participate in fitting; this is the honest A/B
     input for backend enablement decisions.
     """
-    usable: list[BackendName] = [name for name in names if name in available_backends()]
+    known = available_backends()
+    usable: list[BackendName] = [name for name in names if name in known]
     predictions: dict[str, list[tuple[float, int, dict[str, Any]]]] = {name: [] for name in usable}
     if not train_rows or not holdout_rows:
         return predictions

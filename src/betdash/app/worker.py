@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -506,10 +507,8 @@ class Worker:
         self._started = True
 
     def _shutdown_scheduler(self) -> None:
-        try:
+        with contextlib.suppress(SchedulerNotRunningError):
             self.scheduler.shutdown(wait=False)
-        except SchedulerNotRunningError:
-            pass
 
     def _stop_bounded(self, name: str, stop: Callable[[], None]) -> None:
         """Run a component shutdown without letting it block the worker."""

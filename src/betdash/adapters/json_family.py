@@ -129,10 +129,7 @@ class JsonFamilyAdapter:
                     continue
                 handicap = market in {"spread", "game_handicap", "set_handicap"}
                 p1_line = outcomes.get("p1", (None, None))[1]
-                if handicap and p1_line is not None:
-                    stored_line = p1_line
-                else:
-                    stored_line = key_line
+                stored_line = p1_line if handicap and p1_line is not None else key_line
                 for outcome in sorted(required):
                     odds, _ = outcomes[outcome]
                     rows.append(

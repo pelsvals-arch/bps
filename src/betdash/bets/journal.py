@@ -86,10 +86,6 @@ class BetJournal:
             )
             conn.commit()
 
-    def _set_bankroll(self, amount: float) -> None:
-        # Backward-compatible alias for internal callers.
-        self.set_bankroll(amount)
-
     def open_positions(self) -> list[dict[str, Any]]:
         with self.repo.connection() as conn:
             rows = conn.execute(
@@ -493,8 +489,7 @@ class BetJournal:
         roi = total_pnl / total_stake if total_stake > 0 else None
 
         equity = [float(rows[0]["bankroll_before"])]
-        for r in rows:
-            equity.append(float(r["bankroll_after"]))
+        equity.extend(float(r["bankroll_after"]) for r in rows)
         peak = equity[0]
         max_dd = 0.0
         max_dd_amount = 0.0

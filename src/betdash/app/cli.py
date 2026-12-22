@@ -442,7 +442,7 @@ def install_autostart_cmd(
         )
     except Exception as e:
         typer.echo(json.dumps({"installed": False, "error": str(e)}, default=str))
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e
 
 
 @app.command("remove-autostart")
@@ -452,7 +452,7 @@ def remove_autostart_cmd() -> None:
         typer.echo(json.dumps({"installed": False, "path": str(path)}, default=str))
     except Exception as e:
         typer.echo(json.dumps({"error": str(e)}, default=str))
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e
 
 
 @app.command("autostart-status")
@@ -812,14 +812,14 @@ def import_matches_cmd(
     if live:
         payload = client.live_matches("tennis")
         for comp in payload.get("competitions", []) or []:
-            for m in comp.get("matches") or []:
-                if m.get("id") not in (None, ""):
-                    match_ids.append(str(m.get("id")))
+            match_ids.extend(
+                str(m.get("id")) for m in comp.get("matches") or [] if m.get("id") not in (None, "")
+            )
     elif search:
         payload = client.search(search)
-        for m in _flatten_matches(payload):
-            if m.get("id") not in (None, ""):
-                match_ids.append(str(m.get("id")))
+        match_ids.extend(
+            str(m.get("id")) for m in _flatten_matches(payload) if m.get("id") not in (None, "")
+        )
     else:
         typer.echo(json.dumps({"error": "pass --ids, --live or --search"}, ensure_ascii=False))
         raise typer.Exit(code=2)
@@ -994,10 +994,7 @@ def odds_arb_cmd(
     """Cross-book best prices and arbitrage checks from Flashscore odds."""
     try:
         client = _flashscore_client()
-        if match:
-            payload = client.match_odds(match)
-        else:
-            payload = client.live_matches("tennis")
+        payload = client.match_odds(match) if match else client.live_matches("tennis")
         report = quote_report(normalize_odds(payload), live_only=live_only)
         report = {"quote_count": len(normalize_odds(payload)), **report}
     except (FlashscoreError, ValueError) as exc:
@@ -1017,7 +1014,7 @@ def mcp_cmd() -> None:
         from betdash.mcp_server import main as mcp_main
     except Exception as exc:
         typer.echo(json.dumps({"ok": False, "error": str(exc)}, default=str))
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from exc
     mcp_main()
 
 

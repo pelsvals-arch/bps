@@ -57,10 +57,7 @@ _LAT_TO_CYR = {
 
 
 def translit_cyrillic(text: str) -> str:
-    out = []
-    for ch in str(text).lower():
-        out.append(_CYR_TO_LAT.get(ch, ch))
-    return "".join(out)
+    return "".join(_CYR_TO_LAT.get(ch, ch) for ch in str(text).lower())
 
 
 def _clean_name(value: str) -> str:
@@ -100,7 +97,7 @@ def _norm_forms(text: str) -> list[str]:
         forms.add(base.replace(a, b))
     # second pass
     f2 = set()
-    for f in list(forms):
+    for f in forms:
         f2.add(f.replace("c", "k").replace("z", "s").replace("v", "f"))
         f2.add(f.replace("j", "i").replace("y", "i"))
         f2.add(f.replace("dzh", "dj").replace("kh", "h").replace("ch", "c"))

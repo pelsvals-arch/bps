@@ -70,9 +70,6 @@ class Settings(BaseSettings):
         root = Path(__file__).resolve().parents[2]
         for name in ("db_path", "checkpoint_dir"):
             value = Path(getattr(self, name)).expanduser()
-            if not value.is_absolute():
-                value = (root / value).resolve()
-            else:
-                value = value.resolve()
+            value = (root / value).resolve() if not value.is_absolute() else value.resolve()
             object.__setattr__(self, name, str(value))
         return self

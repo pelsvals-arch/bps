@@ -168,7 +168,7 @@ def market_probabilities(
 ) -> dict[str, float]:
     """Aggregate distribution mass into market outcome probabilities."""
     outcomes = _outcomes_for(market)
-    result = {outcome: 0.0 for outcome in outcomes}
+    result = dict.fromkeys(outcomes, 0.0)
     for atom, probability in distribution.items():
         outcome = _resolve_outcome(market, line, _atom_score(atom), set_index)
         result[outcome] += float(probability)
