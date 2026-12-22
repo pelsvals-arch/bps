@@ -216,7 +216,9 @@ def fit_blend_weight_from_repository(repo: Any) -> tuple[float, dict[str, float]
         run_id = str(row.get("model_run_id"))
         bucket = by_event.setdefault(uid, {})
         entry = bucket.setdefault(run_id, {})
-        entry[provider] = _distribution_summary(row["distribution"])
+        # Rows stream newest first, so the first summary per provider is the
+        # freshest one; older observations must not replace it.
+        entry.setdefault(provider, _distribution_summary(row["distribution"]))
     scores: list[BlendScore] = []
     for uid, actual in settled:
         runs = by_event.get(uid)

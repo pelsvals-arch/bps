@@ -172,3 +172,50 @@ def test_fit_blend_weight_from_repository_uses_linked_results() -> None:
 
     assert 0.0 <= weight <= 1.0
     assert set(losses) == {"empirical", "markov", "blend"}
+
+
+def test_fit_blend_weight_keeps_newest_distribution_per_provider() -> None:
+    fresh = {((6, 4), (6, 3)): 0.95, ((4, 6), (3, 6)): 0.05}
+    stale = {((6, 4), (6, 3)): 0.05, ((4, 6), (3, 6)): 0.95}
+    neutral = {((6, 4), (6, 3)): 0.5, ((4, 6), (3, 6)): 0.5}
+
+    def rows(event_uids=None):
+        # Rows stream newest first, as the repository iterator does.
+        yield {
+            "event_uid": "E1",
+            "model_run_id": "R1",
+            "provider": "empirical",
+            "distribution": fresh,
+        }
+        yield {
+            "event_uid": "E1",
+            "model_run_id": "R1",
+            "provider": "markov",
+            "distribution": neutral,
+        }
+        yield {
+            "event_uid": "E1",
+            "model_run_id": "R1",
+            "provider": "empirical",
+            "distribution": stale,
+        }
+        yield {
+            "event_uid": "E1",
+            "model_run_id": "R1",
+            "provider": "markov",
+            "distribution": neutral,
+        }
+
+    repo = SimpleNamespace(
+        iter_score_distributions=rows,
+        events_for_resolution=lambda: [
+            SimpleNamespace(event_uid="E1", participant_ids=["name:Player A"]),
+        ],
+        results=lambda: [{"event_uid": "E1", "participant_a": "Player A", "score": "6-4 6-3"}],
+    )
+
+    weight, losses = fit_blend_weight_from_repository(repo)
+
+    # p1 won and the fresh empirical row picked p1, so its loss stays small.
+    assert losses["empirical"] < 0.2
+    assert weight > 0.5
