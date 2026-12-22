@@ -35,22 +35,31 @@ def _normalise_name(value: str) -> str:
     return "".join(character for character in text if character.isalnum())
 
 
-def _tour_and_best_of(league: str) -> tuple[str, int]:
-    raw = str(league)
-    tour = normalise_tour(raw)
-    upper = raw.upper()
-    # ESPN league labels commonly put the tour after the tournament name
-    # (for example, "Doha · WTA"), unlike tennis-data labels.
-    if tour == "OTHER":
+def _tour_and_best_of(*league_labels: str) -> tuple[str, int]:
+    """Resolve tour from all available labels without silently choosing conflicts."""
+    labels = [str(label or "").strip() for label in league_labels if str(label or "").strip()]
+    recognised = {normalise_tour(label) for label in labels}
+    recognised.discard("OTHER")
+    if len(recognised) == 1:
+        tour = next(iter(recognised))
+    elif len(recognised) > 1:
+        # Conflicting explicit source labels are not safe to guess.
+        tour = "OTHER"
+    else:
+        upper = " | ".join(labels).upper()
+        # Some feeds append the tour after the tournament name, e.g. "Doha · WTA".
+        found = set()
         if re.search(r"\bCHALLENGER\b", upper):
-            tour = "CHALLENGER"
-        elif re.search(r"\bATP\b", upper):
-            tour = "ATP"
-        elif re.search(r"\bWTA\b", upper):
-            tour = "WTA"
-        elif re.search(r"\bITF\b", upper):
-            tour = "ITF"
-    text = raw.lower()
+            found.add("CHALLENGER")
+        if re.search(r"\bATP\b", upper):
+            found.add("ATP")
+        if re.search(r"\bWTA\b", upper):
+            found.add("WTA")
+        if re.search(r"\bITF\b", upper):
+            found.add("ITF")
+        tour = next(iter(found)) if len(found) == 1 else "OTHER"
+
+    text = " | ".join(labels).casefold()
     grand_slams = (
         "australian open",
         "roland garros",
@@ -58,13 +67,8 @@ def _tour_and_best_of(league: str) -> tuple[str, int]:
         "wimbledon",
         "us open",
     )
-    best_of = (
-        5
-        if tour == "ATP" and any(name in text for name in grand_slams)
-        else 3
-    )
+    best_of = 5 if tour == "ATP" and any(name in text for name in grand_slams) else 3
     return tour, best_of
-
 
 def export_sqlite(
     db_path: str | Path,
@@ -213,7 +217,7 @@ def export_sqlite(
         result_league = str(row["result_league"] or "").strip()
         canonical_league = str(row["canonical_league"] or "").strip()
         league = result_league or canonical_league
-        tour, best_of = _tour_and_best_of(league)
+        tour, best_of = _tour_and_best_of(result_league, canonical_league)
         source = str(row["source"] or "unknown")
         league_label = league or "<empty>"
         league_label_counts[league_label] += 1

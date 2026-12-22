@@ -297,3 +297,81 @@ def test_name_normalization_preserves_non_latin_scripts_and_diacritic_equivalenc
     assert _normalise_name("Мария Шарапова") == "марияшарапова"
     assert _normalise_name("王蔷") == "王蔷"
 
+
+
+def test_exporter_uses_canonical_tour_when_result_league_is_tournament_name(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("ao-1", "Alice", "Bob", "6-3 6-4", "", "Australian Open", "2024-01-02", "tennis-data"),
+    )
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("ao-1", "ATP", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")],
+    )
+    connection.commit()
+    connection.close()
+
+    output = tmp_path / "matches.csv"
+    manifest = export_sqlite(database, output)
+    with output.open(encoding="utf-8", newline="") as handle:
+        row = next(csv.DictReader(handle))
+
+    assert row["tour"] == "ATP"
+    assert row["best_of"] == "5"
+    assert manifest["tour_counts"] == {"ATP": 1}
+
+
+def test_exporter_does_not_guess_when_source_tour_labels_conflict(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("conflict-1", "Alice", "Bob", "6-3 6-4", "", "WTA", "2024-01-02", "espn"),
+    )
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("conflict-1", "ATP", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")],
+    )
+    connection.commit()
+    connection.close()
+
+    manifest = export_sqlite(database, tmp_path / "matches.csv")
+    assert manifest["tour_counts"] == {"OTHER": 1}

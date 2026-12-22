@@ -79,3 +79,13 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - **Hypothesis:** the next export will reveal whether the upstream labels are empty, generic, inconsistent, or contain parseable tour identifiers. This is diagnostic, not a claim that tour coverage has been repaired.
 - **Risks:** downstream consumers that assumed tournament_id was populated must handle null/empty values; added audit columns increase CSV width but are not model features.
 - **Acceptance:** isolated tests assert provenance fields, raw-label counts, and no fabricated tournament grouping; user re-exports from a separate immutable snapshot and supplies the new CSV/manifest. No main, production DB, or deploy changes.
+
+
+## EXP-006 — Resolve tour from both result and canonical league labels
+
+**Status:** implementation committed to the research sandbox; CI validation pending.
+
+- **Root cause:** the exporter previously chose results.league with canonical_events.league only as a null fallback. A tournament-name label such as Australian Open therefore masked an explicit canonical tour label such as ATP.
+- **Change:** classify using both labels. A single recognised tour across the available labels is accepted; conflicting recognised labels remain OTHER instead of being guessed. Tournament title text is retained for conservative ATP Grand Slam best-of inference.
+- **Acceptance:** regression tests cover tournament-name + canonical-tour recovery and explicit source-label conflict. Existing raw labels remain in CSV and manifest for audit.
+- **Limitation:** if both stored labels are generic or empty, classification remains unresolved; surface still requires a trusted upstream source.

@@ -18,7 +18,7 @@ Optional `time_precision` is `exact` (default) or `date`. Date-only rows are rep
 
 Optional `tournament_id` may be included for audit/grouping only when the source provides a verified tournament identifier. Never copy `match_id` into `tournament_id`.
 
-The SQLite exporter also retains optional provenance columns `source`, `result_league`, and `canonical_league`. These are source labels for auditing classification; they are not model features. The manifest includes raw league-label counts by source. Empty or unrecognized labels must remain visible and must not be guessed into a tour.
+The SQLite exporter also retains optional provenance columns `source`, `result_league`, and `canonical_league`. These are source labels for auditing classification; they are not model features. The manifest includes raw league-label counts by source. Empty or unrecognized labels must remain visible and must not be guessed into a tour. Tour resolution checks both result and canonical labels; conflicting explicit tour labels remain OTHER for review. Tournament names can contribute to best-of inference only when the tour is independently resolved as ATP.
 
 ## Optional market columns
 
