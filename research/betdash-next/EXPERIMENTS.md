@@ -68,3 +68,14 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - The regular repository-root CI workflow is a separate control-project signal and currently fails two root-suite assertions (worker scheduling interval and poll default); these failures do not occur in the isolated candidate workflow. The isolated research workflow is green for the current branch head.
 - No real BetDash snapshot has been evaluated. The exporter/ratings/model are not yet evidence of predictive improvement.
 
+
+
+## EXP-005 — Export provenance and tournament-key correctness
+
+**Status:** implementation committed to the research sandbox; CI validation pending.
+
+- **Root cause:** the prior export collapsed 27,066 of 27,096 rows to `OTHER`, but emitted no raw league labels in the CSV, making the classification failure impossible to diagnose from the exported artifact. It also copied `event_uid` (a match identifier) into `tournament_id`, creating 27,096 fake one-match tournaments.
+- **Change:** preserve `source`, `result_league`, and `canonical_league` as audit-only CSV columns; add raw league-label counts overall and by source to the manifest; leave `tournament_id` empty unless a verified tournament key exists.
+- **Hypothesis:** the next export will reveal whether the upstream labels are empty, generic, inconsistent, or contain parseable tour identifiers. This is diagnostic, not a claim that tour coverage has been repaired.
+- **Risks:** downstream consumers that assumed tournament_id was populated must handle null/empty values; added audit columns increase CSV width but are not model features.
+- **Acceptance:** isolated tests assert provenance fields, raw-label counts, and no fabricated tournament grouping; user re-exports from a separate immutable snapshot and supplies the new CSV/manifest. No main, production DB, or deploy changes.

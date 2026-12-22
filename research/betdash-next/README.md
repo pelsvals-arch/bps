@@ -11,6 +11,7 @@ This independent candidate lives under `research/betdash-next/`. The repository-
 - L2-regularised logistic regression; feature vectorisation and scaling fit inside each training fold. A Platt calibrator is fitted on a later chronological slice of the training period only; raw and calibrated probabilities are both retained.
 - Log loss, Brier, AUC, accuracy, calibration intercept/slope, reliability bins/ECE, matched-market scores and paired UTC-date-cluster bootstrap intervals.
 - Read-only exporter from an immutable BetDash SQLite snapshot to a date-precision canonical CSV. Player slots are sorted by canonical ID independently of the winner; the winner target and both class counts are reported separately.
+- Export provenance retains raw source/result/canonical league labels and manifest counts by source so missing tour classification can be diagnosed rather than guessed. `tournament_id` is left blank unless a verified tournament key exists.
 
 The logistic model is an experiment, not presumed to be better than Elo. No real-data performance claim is made until the owner's historical snapshot is exported and evaluated.
 

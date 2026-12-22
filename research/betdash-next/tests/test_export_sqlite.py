@@ -60,6 +60,7 @@ def test_exporter_is_read_only_and_maps_result_names_to_canonical_ids(tmp_path) 
     assert row["player_1_id"] == "player-a"
     assert row["winner_id"] == "player-a"
     assert row["surface"] == "unknown"
+    assert row["tournament_id"] == ""
 
 
 def test_exporter_excludes_retirements_and_unmapped_names(tmp_path) -> None:
@@ -140,6 +141,11 @@ def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
     assert manifest["source_counts"] == {"espn": 1}
     assert manifest["exported_source_counts"] == {"espn": 1}
     assert manifest["tour_counts"] == {"WTA": 1}
+    assert manifest["league_label_counts"] == {"WTA · Doha": 1}
+    assert row["source"] == "espn"
+    assert row["result_league"] == "WTA · Doha"
+    assert row["canonical_league"] == "WTA · Doha"
+    assert row["tournament_id"] == ""
 
 def test_exporter_normalizes_offset_aware_dates_to_utc_day(tmp_path) -> None:
     database = tmp_path / "snapshot.sqlite"

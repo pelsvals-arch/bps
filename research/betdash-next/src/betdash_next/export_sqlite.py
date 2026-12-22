@@ -132,12 +132,17 @@ def export_sqlite(
         "player_2_id",
         "winner_id",
         "tournament_id",
+        "source",
+        "result_league",
+        "canonical_league",
     ]
     accepted = []
     skipped = Counter()
     seen = set()
     source_counts = Counter(str(row["source"] or "unknown") for row in rows)
     exported_source_counts: Counter[str] = Counter()
+    league_label_counts: Counter[str] = Counter()
+    league_label_counts_by_source: dict[str, Counter[str]] = {}
 
     for row in rows:
         comment_and_score = f"{row['comment'] or ''} {row['score'] or ''}"
@@ -205,8 +210,14 @@ def export_sqlite(
             skipped["duplicate_event_uid"] += 1
             continue
         seen.add(match_id)
-        league = row["result_league"] or row["canonical_league"] or ""
+        result_league = str(row["result_league"] or "").strip()
+        canonical_league = str(row["canonical_league"] or "").strip()
+        league = result_league or canonical_league
         tour, best_of = _tour_and_best_of(league)
+        source = str(row["source"] or "unknown")
+        league_label = league or "<empty>"
+        league_label_counts[league_label] += 1
+        league_label_counts_by_source.setdefault(source, Counter())[league_label] += 1
         # Player orientation must be independent of the outcome. Putting the
         # winner in slot 1 would make every exported target equal to one.
         player_1_id, player_2_id = sorted(candidates)
@@ -221,7 +232,12 @@ def export_sqlite(
                 "player_1_id": player_1_id,
                 "player_2_id": player_2_id,
                 "winner_id": winner_ids[0],
-                "tournament_id": match_id,
+                # event_uid identifies a match, not its tournament. Leave this
+                # blank until a verified tournament identifier is available.
+                "tournament_id": "",
+                "source": source,
+                "result_league": result_league,
+                "canonical_league": canonical_league,
             }
         )
         exported_source_counts[str(row["source"] or "unknown")] += 1
@@ -238,13 +254,17 @@ def export_sqlite(
         for item in accepted
     )
     manifest = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "created_at_utc": datetime.now(UTC).isoformat(),
         "source_database": database.name,
         "source_database_sha256": database_hash,
         "source_filter": source_filter or "all sources",
         "source_counts": dict(source_counts),
         "exported_source_counts": dict(exported_source_counts),
+        "league_label_counts": dict(league_label_counts),
+        "league_label_counts_by_source": {
+            source: dict(counts) for source, counts in sorted(league_label_counts_by_source.items())
+        },
         "output_csv": output.name,
         "output_csv_sha256": _sha256_file(output),
         "rows_exported": len(accepted),
@@ -265,6 +285,8 @@ def export_sqlite(
             "all others as best-of-three.",
             "Rows with ambiguous participant identities or retirement/walkover/non-played markers are excluded.",
             "This export does not prove complete coverage of ATP/WTA/Challenger/ITF.",
+            "Raw source and canonical league labels are retained for classification diagnostics.",
+            "tournament_id is blank because event_uid is a match identifier, not a verified tournament identifier.",
         ],
     }
     manifest_file.parent.mkdir(parents=True, exist_ok=True)

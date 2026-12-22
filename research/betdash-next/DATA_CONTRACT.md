@@ -16,7 +16,9 @@ One row represents one completed match. IDs must be stable canonical participant
 
 Optional `time_precision` is `exact` (default) or `date`. Date-only rows are represented internally at UTC midnight solely as a day key; they are not treated as exact match start times. All matches on a UTC date are one prediction batch, and that date's outcomes update player state only from the following UTC date. Date-only rows cannot include odds. Do not invent match start times.
 
-Optional `tournament_id` may be included for audit/grouping.
+Optional `tournament_id` may be included for audit/grouping only when the source provides a verified tournament identifier. Never copy `match_id` into `tournament_id`.
+
+The SQLite exporter also retains optional provenance columns `source`, `result_league`, and `canonical_league`. These are source labels for auditing classification; they are not model features. The manifest includes raw league-label counts by source. Empty or unrecognized labels must remain visible and must not be guessed into a tour.
 
 ## Optional market columns
 
