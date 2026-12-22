@@ -2,7 +2,7 @@
 
 ## EXP-001 — Prequential Elo + regularised logistic regression
 
-**Status:** isolated candidate code and synthetic tests implemented; remote CI pending; real-data benchmark not yet run.
+**Status:** isolated candidate code and synthetic tests implemented; latest isolated GitHub Actions run on the current branch head passed (Ruff, pytest, CLI help); real-data benchmark not yet run.
 
 **Hypothesis:** stable pre-match rating differences, surface-specific ratings with shrinkage, recent activity/form and rest context may provide a useful probabilistic baseline; an L2 logistic layer may learn corrections without the variance of a high-capacity model.
 
@@ -21,7 +21,7 @@
 - Isolated GitHub Actions workflow: passed (Ruff, pytest, CLI help).
 - Coverage includes same-day leakage, multiple same-day Elo updates, chronological OOF/final holdout separation, probability metrics, date-only market prohibition, and read-only SQLite export/name mapping/non-played result exclusion.
 - This is software correctness evidence only. No real historical dataset has been evaluated and no predictive-performance improvement is claimed.
-- The research branch was then fast-forward-integrated with the latest `main` via a merge commit; `main` itself was not modified. Re-run CI on the merge head before relying on the synchronized branch.
+- The research branch was subsequently synchronized with `main` via a merge commit; `main` itself was not modified. Current isolated CI status is tracked by the latest branch-head Actions run.
 
 
 ## EXP-002 — Train-only chronological Platt calibration
@@ -37,7 +37,7 @@
 
 ## EXP-003 — Stateful prequential Elo temporal guard
 
-**Status:** implementation and regression tests committed; isolated CI pending.
+**Status:** implementation and regression tests committed; latest isolated GitHub Actions run on the current branch head passed.
 
 - A PrequentialElo instance now rejects a transform call whose first UTC day is not strictly later than the last processed UTC day.
 - This prevents a caller from splitting one UTC day's matches across multiple calls and accidentally allowing the first chunk's outcomes to affect the second chunk's features.
@@ -47,7 +47,7 @@
 
 ## EXP-004 — Outcome-independent player orientation in SQLite export
 
-**Status:** fix and regression test committed; CI pending.
+**Status:** fix and regression test committed; latest isolated GitHub Actions run on the current branch head passed.
 
 - Root cause: the exporter previously assigned the winner to player slot 1 and the loser to slot 2, while the target was defined as whether player 1 won.
 - Consequence: every exported row had target 1. This invalidated all model training and evaluation on exports produced by that implementation.
@@ -65,6 +65,6 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - Target-orientation leakage in the SQLite exporter is fixed: canonical player slots are outcome-independent and target-class counts are included in both export and experiment manifests.
 - Additional safeguards: incremental Elo calls reject same-day splits and out-of-order days; offset-aware event dates normalize to UTC; non-played marker matching uses word boundaries; SQLite reads use one read-only transaction and verify the source hash after reading; output/manifest collisions with the database or each other are rejected.
 - Isolated CI passed on commit `564e680`: Ruff, 30 pytest tests, and CLI help (Python 3.13).
-- The regular repository-root CI workflow was repeatedly cancelled by newer pushes while this branch was being updated; it is not claimed as passed. The isolated research workflow is green for the latest code-bearing commit.
+- The regular repository-root CI workflow is a separate control-project signal and currently fails two root-suite assertions (worker scheduling interval and poll default); these failures do not occur in the isolated candidate workflow. The isolated research workflow is green for the current branch head.
 - No real BetDash snapshot has been evaluated. The exporter/ratings/model are not yet evidence of predictive improvement.
 
