@@ -313,7 +313,8 @@ def prediction_outcomes(repo: Any) -> list[dict[str, Any]]:
                 COALESCE(p.event_start_at, c.start_at) AS event_start_at,
                 p.raw_model_prob,
                 p.market_prob AS prediction_market_prob,
-                p.market_coverage
+                p.market_coverage,
+                p.closing_odds
             FROM prediction_outcomes o
             LEFT JOIN predictions p ON p.prediction_id = o.prediction_id
             LEFT JOIN canonical_events c ON c.event_uid = o.event_uid

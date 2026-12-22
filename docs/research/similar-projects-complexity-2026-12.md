@@ -58,6 +58,12 @@ copying); implement only independently derived ideas consistent with BetDash sco
     unique/missing.
   - `summarize()` adds `bootstrap_unit` (`"match"`/`"signal"`) and `kelly_compounded`
     (compounded fractional-Kelly bankroll path, max drawdown, `busted`, bets executed).
+- `analytics/forecast_quality.py`: `forecast_quality_report()["closing"]` compares model
+  probabilities against the de-vigged **closing line** (from `predictions.closing_odds`)
+  on settled match-winner pairs: `n`, `log_loss_model`, `log_loss_market`,
+  `brier_model`, `brier_market`, `delta_log_loss`, `beats_closing_log_loss`.
+  Incomplete or implausible closing pairs are skipped; `prediction_outcomes()` now
+  includes `closing_odds` for this diagnostic.
 - Regression tests added/updated in:
   - `tests/markets/test_de_vig.py`, `tests/markets/test_consensus.py`
   - `tests/live/test_live_odds.py`, `tests/live/test_live_odds_markets.py`
@@ -65,6 +71,24 @@ copying); implement only independently derived ideas consistent with BetDash sco
   - `tests/scripts/test_paper_trade_script.py`
   - `tests/app/test_cli_extra.py` (synthetic value-signal fixture now uses a plausible
     book plus manual prior instead of an impossible 5.0/5.0 quote)
+  - `tests/analytics/test_forecast_quality.py` (closing-line benchmark and guard tests)
+
+## Decision log: further changes
+
+Decision: keep BetDash a local-first research dashboard; adopt evaluation/reliability
+ideas only when they can be implemented as small, tested, read-only diagnostics. Do not
+turn it into an auto-betting platform or copy large application stacks.
+
+Prioritized follow-up decisions:
+
+| Priority | Candidate | Decision | Reason |
+| --- | --- | --- | --- |
+| Done | Odds overround sanity guard, match-clustered bootstrap, compounded Kelly, lock-safe outcome links | Implemented and committed | Directly fixes fake edges, correlated-signal overconfidence, and live `database is locked` failures |
+| Done | Model-vs-closing benchmark in `forecast_quality_report` | Implemented | Fills the honest "does the model beat the sharpest line?" gap from tennisBOT/Odds_Monitor without changing model selection |
+| Next (deferred) | Cache/optimize fuzzy name resolution in `link_prediction_results` | Measure first | Current hourly linking still spends ~3 min resolving names (CPU, not write lock); optimize only with a safe cache/invalidation design and production timing evidence |
+| Next (deferred) | ROI bootstrap one-sided p-value / significance flag | Optional | Cheap statistical addition from tennisBOT, but clustered CIs already address the main overconfidence risk |
+| Not planned | Sharp-source confirmation, auto-staking/order execution, paid odds APIs, FastAPI/Next/Postgres stack | Rejected for scope | Requires book metadata/paid feeds, execution liability, or large operational surface; BetDash remains research-only |
+| Not planned | Copying unlicensed repo code/datasets | Rejected | License/provenance risk; only independently implemented ideas are adopted |
 
 ## Deliberately not adopted
 
@@ -77,7 +101,7 @@ copying); implement only independently derived ideas consistent with BetDash sco
 ## Verification
 
 - Targeted tests for changed modules pass (odds math, consensus, live odds/paper trade,
-  CLI, scripts).
+  CLI, scripts, forecast quality).
 - Full quality gates: `ruff check`, `ruff format --check`, `pyright`, full `pytest`
   (coverage gate 60%), `pip check`, `pip-audit --skip-editable` (only audited non-PyPI
   local ROCm/Torch packages skipped by pip-audit).
