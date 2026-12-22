@@ -172,6 +172,31 @@ def fit_blend_weight_from_repository(repo: Any) -> tuple[float, dict[str, float]
         actual = _actual_from_result(result, events.get(uid))
         if actual is not None:
             settled.append((uid, actual))
+    known = {uid for uid, _actual in settled}
+    # A settled match-winner label avoids comparing names across scripts
+    # (bookmaker events are often Cyrillic, results are Latin).
+    actuals_getter = getattr(repo, "linked_result_actuals", None)
+    linked_actuals = actuals_getter() if callable(actuals_getter) else {}
+    if isinstance(linked_actuals, Mapping):
+        for uid, payload in linked_actuals.items():
+            if uid in known or not isinstance(payload, Mapping):
+                continue
+            label = payload.get("actual")
+            if label not in (0, 1):
+                continue
+            settled.append((str(uid), (1, 0) if label == 1 else (0, 1)))
+            known.add(str(uid))
+    linked_getter = getattr(repo, "linked_result_rows", None)
+    linked_rows = linked_getter() if callable(linked_getter) else {}
+    if isinstance(linked_rows, Mapping):
+        for uid, result in linked_rows.items():
+            if uid in known or not isinstance(result, Mapping):
+                continue
+            actual = _actual_from_result(result, events.get(str(uid)))
+            if actual is None:
+                continue
+            settled.append((str(uid), actual))
+            known.add(str(uid))
     if not settled:
         return 0.5, {}
     settled_uids = {uid for uid, _actual in settled}

@@ -114,3 +114,61 @@ def test_fit_blend_weight_from_repository_without_events_keeps_result_sets() -> 
     assert weight == 0.0
     # The atom is a p1 win, so the probability is clamped to 1 - 1e-6.
     assert losses["blend"] == pytest.approx(0.0, abs=1e-5)
+
+
+def test_fit_blend_weight_from_repository_prefers_linked_winner_labels() -> None:
+    # p1 wins every set; a linked settlement says p1 lost. The label must win.
+    winning = {((6, 4), (6, 3)): 0.99, ((4, 6), (3, 6)): 0.01}
+    repo = SimpleNamespace(
+        score_distributions=lambda: [
+            {
+                "event_uid": "E1",
+                "model_run_id": "R1",
+                "provider": "empirical",
+                "distribution": winning,
+            },
+            {
+                "event_uid": "E1",
+                "model_run_id": "R1",
+                "provider": "markov",
+                "distribution": winning,
+            },
+        ],
+        events_for_resolution=lambda: [],
+        results=lambda: [],
+        linked_result_actuals=lambda: {"E1": {"actual": 0, "score": "4-6 3-6"}},
+    )
+
+    weight, losses = fit_blend_weight_from_repository(repo)
+
+    assert 0.0 <= weight <= 1.0
+    assert losses["empirical"] > 3.0
+
+
+def test_fit_blend_weight_from_repository_uses_linked_results() -> None:
+    empirical = {((6, 4), (6, 3)): 0.6, ((4, 6), (3, 6)): 0.4}
+    markov = {((6, 4), (6, 3)): 0.5, ((4, 6), (3, 6)): 0.5}
+    repo = SimpleNamespace(
+        score_distributions=lambda: [
+            {
+                "event_uid": "E1",
+                "model_run_id": "R1",
+                "provider": "empirical",
+                "distribution": empirical,
+            },
+            {"event_uid": "E1", "model_run_id": "R1", "provider": "markov", "distribution": markov},
+        ],
+        events_for_resolution=lambda: [
+            SimpleNamespace(event_uid="E1", participant_ids=["name:Player A"]),
+        ],
+        # The result carries another uid: only the link connects them.
+        results=lambda: [{"event_uid": "te:1", "participant_a": "Player A", "score": "6-4 6-3"}],
+        linked_result_rows=lambda: {
+            "E1": {"event_uid": "te:1", "participant_a": "Player A", "score": "6-4 6-3"}
+        },
+    )
+
+    weight, losses = fit_blend_weight_from_repository(repo)
+
+    assert 0.0 <= weight <= 1.0
+    assert set(losses) == {"empirical", "markov", "blend"}

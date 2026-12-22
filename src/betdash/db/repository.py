@@ -1744,6 +1744,50 @@ class Repository:
             out[uid] = {"actual": actual, "score": str(row["score"] or "")}
         return out
 
+    def linked_result_rows(self) -> dict[str, dict[str, Any]]:
+        """Return linked result rows keyed by prediction event uid.
+
+        Bookmaker events and the results feed use different canonical uids.
+        This maps each linked prediction event to the result row so callers
+        such as blend-weight fitting can settle score distributions.
+        """
+        with self.connection(read_only=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT l.prediction_event_uid AS event_uid,
+                       r.event_uid AS result_uid,
+                       r.participant_a, r.participant_b, r.score, r.league,
+                       r.event_date, r.source, r.comment, r.created_at
+                FROM prediction_result_links l
+                JOIN results r ON r.event_uid = l.result_event_uid
+                ORDER BY l.prediction_event_uid, l.confidence DESC, r.event_date, r.id
+                """
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        conflicts: set[str] = set()
+        for row in rows:
+            uid = str(row["event_uid"])
+            if uid in conflicts:
+                continue
+            existing = out.get(uid)
+            if existing is not None and existing["result_uid"] != str(row["result_uid"]):
+                out.pop(uid, None)
+                conflicts.add(uid)
+                continue
+            out[uid] = {
+                "event_uid": str(row["result_uid"]),
+                "result_uid": str(row["result_uid"]),
+                "participant_a": row["participant_a"],
+                "participant_b": row["participant_b"],
+                "score": row["score"],
+                "league": row["league"],
+                "event_date": row["event_date"],
+                "source": row["source"],
+                "comment": row["comment"],
+                "created_at": row["created_at"],
+            }
+        return out
+
     def save_score_distribution(self, row: dict[str, Any]) -> None:
         """Store one provider's score distribution for an event and model run."""
         self.save_score_distributions([row])

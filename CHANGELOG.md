@@ -22,6 +22,7 @@
 - Maintenance runs append a compact model-selection record to `data/checkpoints/model_trials.jsonl` (backend, blend, selection reason, comparison scores, gate verdict, runtime and peak RSS) so model-selection attempts are kept as a history instead of being overwritten each night.
 
 ### Changed
+- Blend-weight fitting now also uses settled results linked through `prediction_result_links` (`Repository.linked_result_actuals()` / `linked_result_rows()`). Before this, bookmaker-feed score distributions never joined results by uid, so the weight stayed at the 0.5 default even when settled matches were available; on the current database it now fits from 555 settled matches instead of 0.
 - Consensus benchmark exposes `consensus_detail()` with the probability, the number of independent sources and the number of fresh bookmaker labels behind them; backtest signal rows store the book count as `book_count` next to `coverage_count`.
 - Backend simulation comparison now streams one row at a time and keeps only scalar losses (`SimulationMarketsAccumulator`), instead of holding every row's score distributions in memory during maintenance.
 - Consensus benchmark drops snapshots older than `CONSENSUS_MAX_AGE_HOURS` (24h) when callers pass a reference time (backtest signals, CLV close, training features), so books that stopped updating no longer set the fair price.
