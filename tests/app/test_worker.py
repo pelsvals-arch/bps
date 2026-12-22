@@ -99,7 +99,7 @@ def test_start_registers_jobs_once():
     jobs = [c for c in scheduler.calls if c[0] == "job"]
     assert len(jobs) == 7
     assert jobs.count(("job", "interval", 300)) == 1
-    assert jobs.count(("job", "interval", 86400)) == 1
+    assert jobs.count(("job", "interval", 43200)) == 1
     assert jobs.count(("job", "interval", 3600)) == 3
     assert jobs.count(("job", "cron", None)) == 2
 
