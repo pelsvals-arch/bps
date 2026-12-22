@@ -48,96 +48,13 @@ def adapter_health_payload(settings: Settings | None = None) -> list[dict[str, A
 def signals_payload(
     limit: int = 20, min_edge: float = 0.03, settings: Settings | None = None
 ) -> list[dict[str, Any]]:
-    # Read-only copy of signal selection logic to avoid mutating schema/DB.
+    # Delegate to the shared selection logic; read-only mode keeps the MCP
+    # contract (never mutating schema/DB) without duplicating the pipeline.
     repo = _repo(settings)
     limit = max(1, min(int(limit), 200))
-    min_edge = float(min_edge)
-    with repo.connection(ensure_schema=False, read_only=True) as conn:
-        rows = conn.execute(
-            """
-            SELECT p.prediction_id, p.event_uid, p.market, p.line, p.outcome,
-                   p.model_prob, p.raw_model_prob, p.market_prob, p.market_coverage,
-                   p.market_observed_at, p.odds_decimal, p.clv, p.observed_at
-            FROM predictions p
-            WHERE p.odds_decimal IS NOT NULL
-              AND p.model_prob > 0
-            ORDER BY p.observed_at DESC, p.model_prob DESC
-            LIMIT 2000
-            """
-        ).fetchall()
-    # Reuse the same edge calculation by delegating to list_signals-like logic.
-    # Import locally to keep module import light.
-    from datetime import datetime, timezone
+    from betdash.bets.signals import list_signals
 
-    from betdash.analytics.edge import model_edge
-
-    def observed_dt(row: Any) -> datetime | None:
-        raw = row["market_observed_at"] or row["observed_at"]
-        try:
-            return datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-        except ValueError:
-            return None
-
-    seen: set[tuple] = set()
-    out: list[dict[str, Any]] = []
-    now = datetime.now(timezone.utc)
-    for r in rows:
-        key = (r["event_uid"], r["market"], r["line"], r["outcome"])
-        if key in seen:
-            continue
-        seen.add(key)
-        odds = float(r["odds_decimal"])
-        if odds <= 1.0:
-            continue
-        implied = 1.0 / odds
-        raw_prob = r["raw_model_prob"]
-        model_p = float(r["model_prob"])
-        if raw_prob is not None and r["market_prob"] is not None:
-            result = model_edge(
-                float(raw_prob),
-                implied,
-                float(r["market_prob"]),
-                int(r["market_coverage"] or 0),
-                observed_dt(r),
-                now=now,
-            )
-            edge = result.model_edge
-            if result.status != "ok" or edge is None:
-                continue
-            status, market_prob, coverage, freshness = (
-                result.status,
-                result.market_prob,
-                result.coverage,
-                result.freshness_sec,
-            )
-            display_model = float(raw_prob)
-        else:
-            edge = model_p - implied
-            status, market_prob, coverage, freshness = "legacy_implied", implied, None, None
-            display_model = model_p
-        if edge >= min_edge:
-            out.append(
-                {
-                    "prediction_id": r["prediction_id"],
-                    "event": r["event_uid"],
-                    "market": r["market"],
-                    "line": r["line"],
-                    "outcome": r["outcome"],
-                    "model_p": round(display_model, 4),
-                    "market_implied": round(implied, 4),
-                    "edge_pct": round(edge * 100, 2),
-                    "odds": odds,
-                    "clv": r["clv"],
-                    "edge_status": status,
-                    "model_prob": display_model,
-                    "market_prob": market_prob,
-                    "market_coverage": coverage,
-                    "freshness_sec": freshness,
-                }
-            )
-        if len(out) >= limit:
-            break
-    return out
+    return list_signals(repo, limit=limit, min_edge=float(min_edge), read_only=True)
 
 
 def predictions_payload(
@@ -182,7 +99,7 @@ def latest_snapshots_payload(
     with repo.connection(ensure_schema=False, read_only=True) as conn:
         rows = conn.execute(
             """
-            SELECT event_uid, bookmaker, market, outcome, line, odds_decimal, observed_at,
+            SELECT event_uid, bookmaker, market, outcome, odds_decimal, observed_at,
                    source_event_id, is_live, correction_type
             FROM (
                 SELECT *, ROW_NUMBER() OVER (

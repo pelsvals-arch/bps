@@ -86,10 +86,6 @@ class BetJournal:
             )
             conn.commit()
 
-    def _set_bankroll(self, amount: float) -> None:
-        # Backward-compatible alias for internal callers.
-        self.set_bankroll(amount)
-
     def open_positions(self) -> list[dict[str, Any]]:
         with self.repo.connection() as conn:
             rows = conn.execute(
