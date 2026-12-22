@@ -62,6 +62,49 @@ def consensus_prob(
     (default: the newest snapshot time) minus that window are dropped first,
     so a book that stopped updating cannot keep setting the benchmark.
     """
+    prob, coverage, _books = _consensus(
+        snapshots,
+        outcome,
+        method=method,
+        max_age_hours=max_age_hours,
+        reference_time=reference_time,
+    )
+    return prob, coverage
+
+
+def consensus_detail(
+    snapshots: list[Snapshot],
+    outcome: str,
+    *,
+    method: str = "proportional",
+    max_age_hours: float | None = None,
+    reference_time: datetime | None = None,
+) -> dict[str, float | int]:
+    """Return probability, independent source count and bookmaker label count.
+
+    ``sources`` counts independent price feeds (see ``SOURCE_GROUPS``);
+    ``books`` counts the distinct fresh bookmaker labels behind those feeds.
+    They differ when one feed is exposed under several labels
+    (pari/fonbet/bettery).
+    """
+    prob, sources, books = _consensus(
+        snapshots,
+        outcome,
+        method=method,
+        max_age_hours=max_age_hours,
+        reference_time=reference_time,
+    )
+    return {"prob": prob, "sources": sources, "books": books}
+
+
+def _consensus(
+    snapshots: list[Snapshot],
+    outcome: str,
+    *,
+    method: str = "proportional",
+    max_age_hours: float | None = None,
+    reference_time: datetime | None = None,
+) -> tuple[float, int, int]:
     if max_age_hours is not None:
         reference = reference_time
         if reference is None:
@@ -94,9 +137,12 @@ def consensus_prob(
     probs: list[float] = []
     coverage = 0
     best_coverage = 0
+    books = 0
+    best_books = 0
     for by_source in by_market_line.values():
         group_probs: list[float] = []
         group_coverage = 0
+        group_books: set[str] = set()
         for source_snaps in by_source.values():
             # Latest snapshot per outcome across every book of this source.
             latest_by_outcome: dict[str, Snapshot] = {}
@@ -132,16 +178,22 @@ def consensus_prob(
                 continue
             group_probs.append(float(outcome_prob))
             group_coverage += 1
+            for snap in source_snaps:
+                label = str(getattr(snap, "bookmaker", "") or "").strip().casefold()
+                if label:
+                    group_books.add(label)
 
         best_coverage = max(best_coverage, group_coverage)
+        best_books = max(best_books, len(group_books))
         if group_coverage >= MIN_CONSENSUS_SOURCES:
             probs = group_probs
             coverage = group_coverage
+            books = len(group_books)
             break
 
     if coverage < MIN_CONSENSUS_SOURCES:
-        return 0.0, max(coverage, best_coverage)
-    return float(median(probs)), coverage
+        return 0.0, max(coverage, best_coverage), books or best_books
+    return float(median(probs)), coverage, books
 
 
 def best_price(snapshots: list[Snapshot], outcome: str) -> float | None:

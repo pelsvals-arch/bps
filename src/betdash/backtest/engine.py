@@ -16,6 +16,7 @@ from betdash.db.repository import Repository, Snapshot
 from betdash.markets.consensus import (
     CONSENSUS_MAX_AGE_HOURS,
     best_price,
+    consensus_detail,
     consensus_prob,
 )
 from betdash.tennis.score import winner_side_with_source_fallback
@@ -275,12 +276,14 @@ class BacktestEngine:
                 )
                 for market, outcome in market_outcomes:
                     market_snaps = [s for s in available if s.market == market]
-                    consensus, coverage = consensus_prob(
+                    detail = consensus_detail(
                         market_snaps,
                         outcome,
                         max_age_hours=CONSENSUS_MAX_AGE_HOURS,
                         reference_time=observed_at,
                     )
+                    consensus = float(detail["prob"])
+                    coverage = int(detail["sources"])
                     if coverage < 1:
                         continue
                     price = best_price(
@@ -296,6 +299,7 @@ class BacktestEngine:
                         "observed_at": observed_at,
                         "event_start_at": start_at,
                         "coverage_count": coverage,
+                        "book_count": int(detail["books"]),
                         "consensus_prob": consensus,
                         "actual": None,
                         "league": event.get("league"),

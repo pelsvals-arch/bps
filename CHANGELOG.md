@@ -19,8 +19,10 @@
 - Scheduled snapshot retention in the worker (`SNAPSHOT_KEEP_DAYS`, default 90; `SNAPSHOT_PRUNE_INTERVAL_HOURS`, default 24) with `vacuum=False`.
 - Worker RSS logging and systemd memory limits (`MemoryHigh=3700M`, `MemoryMax=4G`, `MemorySwapMax=1G`).
 - Local odds math module and CLI (`betdash odds convert|ev|parlay|arb`) plus informational live cross-book best-price/arbitrage checks from the Flashscore sidecar.
+- Maintenance runs append a compact model-selection record to `data/checkpoints/model_trials.jsonl` (backend, blend, selection reason, comparison scores, gate verdict, runtime and peak RSS) so model-selection attempts are kept as a history instead of being overwritten each night.
 
 ### Changed
+- Consensus benchmark exposes `consensus_detail()` with the probability, the number of independent sources and the number of fresh bookmaker labels behind them; backtest signal rows store the book count as `book_count` next to `coverage_count`.
 - Backend simulation comparison now streams one row at a time and keeps only scalar losses (`SimulationMarketsAccumulator`), instead of holding every row's score distributions in memory during maintenance.
 - Consensus benchmark drops snapshots older than `CONSENSUS_MAX_AGE_HOURS` (24h) when callers pass a reference time (backtest signals, CLV close, training features), so books that stopped updating no longer set the fair price.
 - Hot-path defaults tuned for 24/7 stability: `poll_seconds=120`, `prediction_refresh_budget_seconds=45`, tighter prediction/snapshot retention, and reduced trainer step/cache/pending limits (`MAX_NEW_ROWS_PER_STEP=120`, `MAX_PENDING_PREDICTION_UIDS=600`, `MAX_SCORE_CACHE_ENTRIES=64`, `MAX_PROCESSED_ROWS=1200`).

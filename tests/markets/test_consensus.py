@@ -314,3 +314,35 @@ def test_consensus_skips_out_of_range_outcome_probability(monkeypatch):
 
     assert prob == 0.0
     assert coverage == 0
+
+
+def test_consensus_detail_counts_books_and_sources_separately():
+    from betdash.markets.consensus import consensus_detail
+
+    snaps = [
+        make_snapshot("pari", "p1", 2.0),
+        make_snapshot("pari", "p2", 2.0),
+        make_snapshot("fonbet", "p1", 2.0),
+        make_snapshot("fonbet", "p2", 2.0),
+        make_snapshot("other", "p1", 1.8),
+        make_snapshot("other", "p2", 2.2),
+    ]
+    detail = consensus_detail(snaps, "p1")
+    assert detail["sources"] == 2
+    assert detail["books"] == 3
+    assert 0.0 < float(detail["prob"]) < 1.0
+
+
+def test_consensus_detail_drops_stale_books_from_book_count():
+    from betdash.markets.consensus import consensus_detail
+
+    stale = NOW - timedelta(hours=30)
+    snaps = [
+        make_snapshot("a", "p1", 2.0, observed_at=stale),
+        make_snapshot("a", "p2", 2.0, observed_at=stale),
+        make_snapshot("b", "p1", 1.9),
+        make_snapshot("b", "p2", 2.1),
+    ]
+    detail = consensus_detail(snaps, "p1", max_age_hours=24.0, reference_time=NOW)
+    assert detail["sources"] == 1
+    assert detail["books"] == 1
