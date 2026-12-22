@@ -21,6 +21,7 @@
 - Local odds math module and CLI (`betdash odds convert|ev|parlay|arb`) plus informational live cross-book best-price/arbitrage checks from the Flashscore sidecar.
 
 ### Changed
+- Consensus benchmark drops snapshots older than `CONSENSUS_MAX_AGE_HOURS` (24h) when callers pass a reference time (backtest signals, CLV close, training features), so books that stopped updating no longer set the fair price.
 - Hot-path defaults tuned for 24/7 stability: `poll_seconds=120`, `prediction_refresh_budget_seconds=45`, tighter prediction/snapshot retention, and reduced trainer step/cache/pending limits (`MAX_NEW_ROWS_PER_STEP=120`, `MAX_PENDING_PREDICTION_UIDS=600`, `MAX_SCORE_CACHE_ENTRIES=64`, `MAX_PROCESSED_ROWS=1200`).
 - Median consensus over per-book de-vig probabilities.
 - Trainer now fits the market blend alpha from linked market-bearing rows instead of leaving it at `0.0` when the checkpoint has no directly resolved market rows.

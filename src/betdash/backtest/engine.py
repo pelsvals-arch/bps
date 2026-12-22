@@ -13,7 +13,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
 from betdash.db.repository import Repository, Snapshot
-from betdash.markets.consensus import best_price, consensus_prob
+from betdash.markets.consensus import (
+    CONSENSUS_MAX_AGE_HOURS,
+    best_price,
+    consensus_prob,
+)
 from betdash.tennis.score import winner_side_with_source_fallback
 
 TENNIS_ONLY_SPORT = "tennis"
@@ -271,7 +275,12 @@ class BacktestEngine:
                 )
                 for market, outcome in market_outcomes:
                     market_snaps = [s for s in available if s.market == market]
-                    consensus, coverage = consensus_prob(market_snaps, outcome)
+                    consensus, coverage = consensus_prob(
+                        market_snaps,
+                        outcome,
+                        max_age_hours=CONSENSUS_MAX_AGE_HOURS,
+                        reference_time=observed_at,
+                    )
                     if coverage < 1:
                         continue
                     price = best_price(
@@ -404,7 +413,12 @@ class BacktestEngine:
         has_close = any(s.observed_at == close_at for s in close_snaps)
         if not has_close:
             return None
-        consensus_close, coverage = consensus_prob(close_snaps, outcome)
+        consensus_close, coverage = consensus_prob(
+            close_snaps,
+            outcome,
+            max_age_hours=CONSENSUS_MAX_AGE_HOURS,
+            reference_time=close_at,
+        )
         if coverage < 1 or consensus_close <= 0:
             return None
         # CLV as decimal odds improvement over closing consensus fair odds.

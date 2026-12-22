@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -265,6 +265,41 @@ def test_consensus_skips_books_whose_de_vig_fails(monkeypatch):
 
     assert prob == 0.0
     assert coverage == 0
+
+
+def test_consensus_drops_stale_sources_when_max_age_set():
+    old = NOW - timedelta(hours=30)
+    snaps = [
+        make_snapshot("a", "p1", 2.0, observed_at=NOW),
+        make_snapshot("a", "p2", 2.0, observed_at=NOW),
+        make_snapshot("b", "p1", 1.8, observed_at=old),
+        make_snapshot("b", "p2", 2.2, observed_at=old),
+    ]
+    prob, coverage = consensus_prob(snaps, "p1", max_age_hours=24.0)
+    assert coverage == 1
+    assert abs(prob - 0.5) < 1e-9
+
+
+def test_consensus_max_age_uses_reference_time():
+    old = NOW - timedelta(hours=48)
+    snaps = [
+        make_snapshot("a", "p1", 2.0, observed_at=old),
+        make_snapshot("a", "p2", 2.0, observed_at=old),
+    ]
+    prob, coverage = consensus_prob(snaps, "p1", max_age_hours=24.0, reference_time=NOW)
+    assert coverage == 0
+    assert prob == 0.0
+
+
+def test_consensus_without_max_age_keeps_old_snapshots():
+    old = NOW - timedelta(days=7)
+    snaps = [
+        make_snapshot("a", "p1", 2.0, observed_at=old),
+        make_snapshot("a", "p2", 2.0, observed_at=old),
+    ]
+    prob, coverage = consensus_prob(snaps, "p1")
+    assert coverage == 1
+    assert abs(prob - 0.5) < 1e-9
 
 
 def test_consensus_skips_out_of_range_outcome_probability(monkeypatch):

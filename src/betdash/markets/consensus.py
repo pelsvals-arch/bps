@@ -7,6 +7,7 @@ De-vig and consensus are benchmarks, not truth. Signals with fewer than
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from statistics import median
 
 from betdash.db.repository import Snapshot
@@ -26,6 +27,9 @@ SOURCE_GROUPS: dict[str, str] = {
 # A single independent source is enough for a de-vigged benchmark; callers
 # that need cross-book agreement can still inspect the returned coverage.
 MIN_CONSENSUS_SOURCES = 1
+# Books that stopped updating must not set the fair price. Callers that pass
+# ``max_age_hours`` drop snapshots older than the window before de-vigging.
+CONSENSUS_MAX_AGE_HOURS = 24.0
 
 
 def source_of(bookmaker: str) -> str:
@@ -35,7 +39,12 @@ def source_of(bookmaker: str) -> str:
 
 
 def consensus_prob(
-    snapshots: list[Snapshot], outcome: str, *, method: str = "proportional"
+    snapshots: list[Snapshot],
+    outcome: str,
+    *,
+    method: str = "proportional",
+    max_age_hours: float | None = None,
+    reference_time: datetime | None = None,
 ) -> tuple[float, int]:
     """Return (consensus probability, coverage) for an outcome.
 
@@ -48,7 +57,35 @@ def consensus_prob(
     first qualifying group in input order is used; callers should pass
     snapshots for one market/line. When coverage is below
     ``MIN_CONSENSUS_SOURCES``, returns ``(0.0, coverage)``.
+
+    When ``max_age_hours`` is set, snapshots older than ``reference_time``
+    (default: the newest snapshot time) minus that window are dropped first,
+    so a book that stopped updating cannot keep setting the benchmark.
     """
+    if max_age_hours is not None:
+        reference = reference_time
+        if reference is None:
+            times = [
+                snap.observed_at
+                for snap in snapshots
+                if isinstance(getattr(snap, "observed_at", None), datetime)
+            ]
+            if times:
+                reference = max(times)
+        if isinstance(reference, datetime):
+            cutoff = reference - timedelta(hours=float(max_age_hours))
+            fresh: list[Snapshot] = []
+            for snap in snapshots:
+                observed = getattr(snap, "observed_at", None)
+                if not isinstance(observed, datetime):
+                    continue
+                try:
+                    if observed >= cutoff:
+                        fresh.append(snap)
+                except TypeError:
+                    fresh.append(snap)
+            snapshots = fresh
+
     by_market_line: dict[tuple[str, float | None], dict[str, list[Snapshot]]] = {}
     for snap in snapshots:
         group = by_market_line.setdefault((snap.market, snap.line), {})
