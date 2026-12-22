@@ -1,9 +1,13 @@
 name: ci
 
-# Cache invalidation:
-# - Automatic: change uv.lock or pyproject.toml (cache-dependency-glob).
-# - Manual: bump env.CACHE_VERSION below (e.g. v1 → v2) and push.
-# Cache is shared across jobs with the same key (OS + Python + suffix + lock hash).
+# Optimized Python cache keys (setup-uv):
+#   key ≈ uv-{uvVer}-{os}-hash(uv.lock,pyproject.toml)-{CACHE_VERSION}-py{PY}-dev
+#
+# Principles:
+#   1. Lockfile first (precise invalidation on dependency resolve changes)
+#   2. One shared suffix across test/audit/slow (warm cache reuse)
+#   3. CACHE_VERSION for manual bust; no pip cache alongside uv
+#   4. prune --ci before Actions save (smaller archive, less eviction pressure)
 
 on:
   push:
@@ -27,9 +31,15 @@ on:
       - ".pre-commit-config.yaml"
 
 env:
-  # Bump to force-drop all uv caches for this workflow (manual invalidation).
+  PYTHON_VERSION: "3.14"
+  # Manual cache bust: bump v1 → v2 when a bad entry must be abandoned.
   CACHE_VERSION: v1
-  UV_CACHE_DEPENDENCY_GLOB: "uv.lock\npyproject.toml"
+  # Order: lock first (hash changes on resolve), then project metadata.
+  UV_CACHE_DEPENDENCY_GLOB: |
+    uv.lock
+    pyproject.toml
+  # Shared by all jobs: version + interpreter + extra set label.
+  UV_CACHE_SUFFIX: ${{ vars.UV_CACHE_SUFFIX || format('{0}-py{1}-dev', 'v1', '3.14') }}
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -42,6 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.14"]
+    env:
+      UV_CACHE_SUFFIX: ${{ env.CACHE_VERSION }}-py${{ matrix.python-version }}-dev
     steps:
       - uses: actions/checkout@v4
 
@@ -50,11 +62,12 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: ${{ env.UV_CACHE_DEPENDENCY_GLOB }}
-          cache-suffix: ${{ env.CACHE_VERSION }}-py${{ matrix.python-version }}
+          cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
 
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          # No cache: pip — uv owns the package store (avoids duplicate keys).
 
       - name: Install dependencies
         run: uv pip install --system -e ".[dev]"
@@ -79,8 +92,14 @@ jobs:
           path: coverage.xml
           if-no-files-found: ignore
 
+      - name: Prune uv cache (CI)
+        if: always()
+        run: uv cache prune --ci
+
   audit:
     runs-on: ubuntu-latest
+    env:
+      UV_CACHE_SUFFIX: ${{ env.CACHE_VERSION }}-py${{ env.PYTHON_VERSION }}-dev
     steps:
       - uses: actions/checkout@v4
 
@@ -89,11 +108,11 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: ${{ env.UV_CACHE_DEPENDENCY_GLOB }}
-          cache-suffix: ${{ env.CACHE_VERSION }}-py3.14
+          cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install dependencies
         run: uv pip install --system -e ".[dev]"
@@ -101,10 +120,15 @@ jobs:
       - name: Pip audit
         run: pip-audit --progress-spinner=off
 
+      - name: Prune uv cache (CI)
+        if: always()
+        run: uv cache prune --ci
+
   slow:
-    # Optional job for @pytest.mark.slow. Exit code 5 (no tests collected) is OK.
     runs-on: ubuntu-latest
     continue-on-error: true
+    env:
+      UV_CACHE_SUFFIX: ${{ env.CACHE_VERSION }}-py${{ env.PYTHON_VERSION }}-dev
     steps:
       - uses: actions/checkout@v4
 
@@ -113,11 +137,11 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: ${{ env.UV_CACHE_DEPENDENCY_GLOB }}
-          cache-suffix: ${{ env.CACHE_VERSION }}-py3.14
+          cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install dependencies
         run: uv pip install --system -e ".[dev]"
@@ -132,3 +156,7 @@ jobs:
             exit 0
           fi
           exit "$code"
+
+      - name: Prune uv cache (CI)
+        if: always()
+        run: uv cache prune --ci
