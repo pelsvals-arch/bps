@@ -141,40 +141,44 @@ def _distribution_set_diff_mass(
     return mass
 
 
-def simulation_markets_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]:
-    """Evaluate simulation quality across winner, score, total and handicap markets."""
-    ordered = sorted(pairs, key=_sort_key)
-    winner_brier: list[float] = []
-    winner_log_loss: list[float] = []
-    score_log_loss: list[float] = []
-    market_log_loss: dict[str, list[float]] = {
-        "total_games": [],
-        "total_sets": [],
-        "game_handicap": [],
-        "set_handicap": [],
-        "set1_game_handicap": [],
-        "set2_game_handicap": [],
-    }
-    set_handicap_index = {"set1_game_handicap": 0, "set2_game_handicap": 1}
+class SimulationMarketsAccumulator:
+    """Stream one simulation pair at a time without keeping all distributions."""
 
-    for pair in ordered:
+    def __init__(self) -> None:
+        self.samples = 0
+        self._winner_brier: list[float] = []
+        self._winner_log_loss: list[float] = []
+        self._score_log_loss: list[float] = []
+        self._market_log_loss: dict[str, list[float]] = {
+            "total_games": [],
+            "total_sets": [],
+            "game_handicap": [],
+            "set_handicap": [],
+            "set1_game_handicap": [],
+            "set2_game_handicap": [],
+        }
+
+    def add(self, pair: EvaluationPair) -> None:
+        """Add one pair; keeps only scalar losses, not the distribution."""
+        self.samples += 1
         distribution = pair.get("distribution") or {}
         if not distribution:
-            continue
+            return
         actual_value = _finite_float(pair.get("actual"))
         p1 = market_probabilities(distribution, "match_winner").get("p1", 0.0)
         if actual_value is not None and 0.0 < p1 < 1.0:
             actual = 1 if actual_value >= 0.5 else 0
-            winner_brier.append((p1 - actual) ** 2)
-            winner_log_loss.append(_log_loss(p1, actual))
+            self._winner_brier.append((p1 - actual) ** 2)
+            self._winner_log_loss.append(_log_loss(p1, actual))
 
         atom = _actual_atom(pair.get("actual_score"))
         if atom is None:
-            continue
+            return
         score_probability = float(distribution.get(atom, 0.0))
-        score_log_loss.append(-math.log(_clamp(score_probability)))
+        self._score_log_loss.append(-math.log(_clamp(score_probability)))
         actuals = _actual_totals(atom)
-        for market, values in market_log_loss.items():
+        set_handicap_index = {"set1_game_handicap": 0, "set2_game_handicap": 1}
+        for market, values in self._market_log_loss.items():
             set_index = set_handicap_index.get(market)
             if set_index is None:
                 mass = _distribution_value_mass(distribution, market, actuals[market])
@@ -185,22 +189,36 @@ def simulation_markets_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]
                 mass = _distribution_set_diff_mass(distribution, set_index, diff)
             values.append(-math.log(_clamp(mass)))
 
-    def _avg(values: list[float]) -> float | None:
-        return sum(values) / len(values) if values else None
+    def report(self) -> dict[str, Any]:
+        """Return the same payload shape as ``simulation_markets_report``."""
 
-    return {
-        "samples": len(ordered),
-        "winner": {
-            "brier": _avg(winner_brier),
-            "log_loss": _avg(winner_log_loss),
-            "samples": len(winner_brier),
-        },
-        "score": {"log_loss": _avg(score_log_loss), "samples": len(score_log_loss)},
-        "markets": {
-            market: {"log_loss": _avg(values), "samples": len(values)}
-            for market, values in market_log_loss.items()
-        },
-    }
+        def _avg(values: list[float]) -> float | None:
+            return sum(values) / len(values) if values else None
+
+        return {
+            "samples": self.samples,
+            "winner": {
+                "brier": _avg(self._winner_brier),
+                "log_loss": _avg(self._winner_log_loss),
+                "samples": len(self._winner_brier),
+            },
+            "score": {
+                "log_loss": _avg(self._score_log_loss),
+                "samples": len(self._score_log_loss),
+            },
+            "markets": {
+                market: {"log_loss": _avg(values), "samples": len(values)}
+                for market, values in self._market_log_loss.items()
+            },
+        }
+
+
+def simulation_markets_report(pairs: Sequence[EvaluationPair]) -> dict[str, Any]:
+    """Evaluate simulation quality across winner, score, total and handicap markets."""
+    accumulator = SimulationMarketsAccumulator()
+    for pair in sorted(pairs, key=_sort_key):
+        accumulator.add(pair)
+    return accumulator.report()
 
 
 def segment_calibration_report(
