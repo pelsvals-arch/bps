@@ -1801,34 +1801,67 @@ class Repository:
                 )
             return len(rows)
 
-    def score_distributions(
+    def iter_score_distributions(
         self,
         event_uid: str | None = None,
         model_run_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Load stored score distributions, newest observation first."""
+        event_uids: Any = None,
+    ) -> Any:
+        """Yield stored score distributions one row at a time, newest first.
+
+        Streaming keeps large tables out of memory when callers only need
+        per-row summaries. ``event_uids`` limits the scan to one set of events
+        so unrelated rows are not decoded.
+        """
         with self.connection(read_only=True) as conn:
-            query = """
+            base = """
                 SELECT event_uid, model_run_id, provider, observed_at, distribution_json, p1_prob, blend_weight
                 FROM score_distributions
                 WHERE 1 = 1
             """
             params: list[Any] = []
             if event_uid is not None:
-                query += " AND event_uid = ?"
+                base += " AND event_uid = ?"
                 params.append(event_uid)
             if model_run_id is not None:
-                query += " AND model_run_id = ?"
+                base += " AND model_run_id = ?"
                 params.append(model_run_id)
-            query += " ORDER BY observed_at DESC, event_uid, provider"
-            rows = []
-            for row in conn.execute(query, params).fetchall():
+            wanted: list[str] = []
+            if event_uids is not None:
+                wanted = [str(uid) for uid in event_uids if str(uid)]
+                if not wanted:
+                    return
+            if wanted:
+                for offset in range(0, len(wanted), 500):
+                    chunk = wanted[offset : offset + 500]
+                    placeholders = ", ".join("?" for _ in chunk)
+                    query = (
+                        base
+                        + f" AND event_uid IN ({placeholders})"
+                        + " ORDER BY observed_at DESC, event_uid, provider"
+                    )
+                    for row in conn.execute(query, params + chunk):
+                        item = dict(row)
+                        item["distribution"] = _decode_score_distribution(
+                            json.loads(item.pop("distribution_json"))
+                        )
+                        yield item
+                return
+            query = base + " ORDER BY observed_at DESC, event_uid, provider"
+            for row in conn.execute(query, params):
                 item = dict(row)
                 item["distribution"] = _decode_score_distribution(
                     json.loads(item.pop("distribution_json"))
                 )
-                rows.append(item)
-            return rows
+                yield item
+
+    def score_distributions(
+        self,
+        event_uid: str | None = None,
+        model_run_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Load stored score distributions, newest observation first."""
+        return list(self.iter_score_distributions(event_uid=event_uid, model_run_id=model_run_id))
 
     def predictions(
         self, model_run_id: str | None = None, limit: int = 500

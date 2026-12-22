@@ -42,6 +42,7 @@
 - Sackmann feature extraction memoizes name/date parsing and indexes surface records in a single pass (about 2x faster per event).
 
 ### Fixed
+- Maintenance no longer loads the whole `score_distributions` table while fitting the score-blend weight: only events with a settled result are scanned, rows are streamed one at a time, and candidate weights use scalar masses instead of building blended distributions. This removes the ~12 GB peak RSS and ~45 s scan that made maintenance hit the systemd memory limit.
 - Outcome linking no longer holds SQLite's write lock while resolving player names: `link_prediction_results` now pre-filters candidate results by date and computes all pending links before writing in 500-row chunks, so the hourly `:35` backfill (previously ~4 minutes, with `database is locked` collector failures at 10:36–10:38) releases the lock between short commits.
 - Hourly SQLite writers no longer starve the collector: `refresh_closing_lines`, `backfill_clv` and `backfill_prediction_outcomes` are staggered across minutes `:05`/`:20`/`:35` instead of sharing one trigger, `backfill_clv` rewrites only changed closing prices, and both CLV and outcome backfills commit in short chunks. This removes the recurring `database is locked` ingest failures seen when a single 16k–21k-row transaction held the write lock for minutes.
 - SQLite schema-ensure no longer builds and immediately drops the ~223 MB explicit unique snapshot index on every process start; it only creates it when the table lacks a `UNIQUE` autoindex.

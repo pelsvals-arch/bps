@@ -97,3 +97,28 @@ def test_fit_blend_weight_from_repository(tmp_path):
     weight, losses = fit_blend_weight_from_repository(repo)
     assert weight >= 0.5
     assert "blend" in losses
+
+
+def test_fit_blend_weight_matches_blended_distribution_loss():
+    from betdash.tennis.blend import _log_loss, _p1_probability
+
+    empirical = {((6, 4), (6, 3)): 0.7, ((4, 6), (3, 6)): 0.3}
+    markov = {((6, 4), (6, 3)): 0.4, ((7, 6), (6, 4)): 0.6}
+    pairs = [
+        {"empirical": empirical, "markov": markov, "actual": ((6, 4), (6, 3))},
+        {"empirical": empirical, "markov": markov, "actual": ((7, 6), (6, 4))},
+    ]
+    expected_best = min(
+        _log_loss(
+            pairs,
+            lambda p, w=step / 20.0: _p1_probability(
+                blend_score_distributions(p["empirical"], p["markov"], w)
+            ),
+        )
+        for step in range(21)
+    )
+
+    weight, losses = fit_blend_weight(pairs)
+
+    assert abs(losses["blend"] - expected_best) < 1e-9
+    assert 0.0 <= weight <= 1.0
