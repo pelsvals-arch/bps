@@ -1,0 +1,112 @@
+# Experiment ledger
+
+## EXP-001 — Prequential Elo + regularised logistic regression
+
+**Status:** isolated candidate code and synthetic tests implemented; latest isolated GitHub Actions run on the current branch head passed (Ruff, pytest, CLI help); real-data benchmark not yet run.
+
+**Hypothesis:** stable pre-match rating differences, surface-specific ratings with shrinkage, recent activity/form and rest context may provide a useful probabilistic baseline; an L2 logistic layer may learn corrections without the variance of a high-capacity model.
+
+**Control models:** overall Elo, shrinkage surface Elo. Market baseline is scored only on exact OOF/holdout rows that have valid two-sided pre-match odds.
+
+**Validation:** expanding chronological folds, final untouched chronological holdout, optional embargo, train-only preprocessing, same-UTC-day features computed before any outcomes from that day are applied, paired date-cluster bootstrap for log-loss differences.
+
+**Synthetic smoke:** validates execution and temporal contracts only. It is not evidence that the candidate predicts real tennis better.
+
+**Next:** export a read-only historical database snapshot; inspect identity mapping and coverage manifest; benchmark the candidate against the repository-root model and market on the same eligible observations; investigate differences by ATP/WTA/Challenger/ITF, surface and coverage.
+
+
+## Engineering checkpoint — 2026-12-19
+
+- Candidate commit before syncing the branch with `main`: `0dbe473a352271ecd1eb921d2447c053eaae60e7`.
+- Isolated GitHub Actions workflow: passed (Ruff, pytest, CLI help).
+- Coverage includes same-day leakage, multiple same-day Elo updates, chronological OOF/final holdout separation, probability metrics, date-only market prohibition, and read-only SQLite export/name mapping/non-played result exclusion.
+- This is software correctness evidence only. No real historical dataset has been evaluated and no predictive-performance improvement is claimed.
+- The research branch was subsequently synchronized with `main` via a merge commit; `main` itself was not modified. Current isolated CI status is tracked by the latest branch-head Actions run.
+
+
+## EXP-002 — Train-only chronological Platt calibration
+
+**Status:** implementation and synthetic regression test pass in isolated GitHub Actions; real-data calibration impact is unknown.
+
+- The base logistic model is fitted on the earlier 80% of unique training dates.
+- A Platt logistic calibrator is fitted only on raw probabilities from the later 20% training-date tail, when at least 30 calibration rows and both classes are present.
+- If the chronological calibration tail is too small or single-class, the model uses its raw probability and records `identity_fallback`.
+- Test/holdout labels are never used to fit the calibrator.
+- Raw and calibrated probabilities, plus the calibration method, are preserved in prediction output.
+- This design trades some base-model training volume for an honest calibration sample. It must be evaluated against the uncalibrated model on real rolling folds; it is not assumed to improve Brier/log loss.
+
+## EXP-003 — Stateful prequential Elo temporal guard
+
+**Status:** implementation and regression tests committed; latest isolated GitHub Actions run on the current branch head passed.
+
+- A PrequentialElo instance now rejects a transform call whose first UTC day is not strictly later than the last processed UTC day.
+- This prevents a caller from splitting one UTC day's matches across multiple calls and accidentally allowing the first chunk's outcomes to affect the second chunk's features.
+- It also rejects out-of-order incremental input before mutating player state.
+- Batch processing remains unchanged: all matches on a UTC day receive features from the same pre-day state, then their updates are applied together.
+- This is a defensive API contract, not evidence of improved forecast quality.
+
+## EXP-004 — Outcome-independent player orientation in SQLite export
+
+**Status:** fix and regression test committed; latest isolated GitHub Actions run on the current branch head passed.
+
+- Root cause: the exporter previously assigned the winner to player slot 1 and the loser to slot 2, while the target was defined as whether player 1 won.
+- Consequence: every exported row had target 1. This invalidated all model training and evaluation on exports produced by that implementation.
+- Fix: player slots are now assigned by lexicographically sorting canonical participant IDs; winner_id remains the independent outcome field.
+- Regression coverage checks a player-2 win and verifies that the parsed target is 0. Existing coverage checks a player-1 win (target 1). The export manifest and experiment report now report both target-class counts so collapsed labels are visible before training.
+- Any historical CSV exported before this fix must be discarded and regenerated from a separate read-only snapshot. Existing reports based on such exports must not be used.
+- This is a data-contract correction. It does not establish predictive improvement.
+
+## Validation note — prequential holdout state
+
+The final holdout is untouched for model and calibration fitting. Its frozen model is evaluated sequentially: outcomes from a completed earlier UTC-day holdout batch update Elo state for later holdout dates, while no outcome from the current UTC day is available to any match on that day. This estimates a live-updating rating system rather than a static one-shot batch forecast.
+
+## Engineering checkpoint — 2026-12-21
+
+- Target-orientation leakage in the SQLite exporter is fixed: canonical player slots are outcome-independent and target-class counts are included in both export and experiment manifests.
+- Additional safeguards: incremental Elo calls reject same-day splits and out-of-order days; offset-aware event dates normalize to UTC; non-played marker matching uses word boundaries; SQLite reads use one read-only transaction and verify the source hash after reading; output/manifest collisions with the database or each other are rejected.
+- Isolated CI passed on commit `564e680`: Ruff, 30 pytest tests, and CLI help (Python 3.13).
+- The regular repository-root CI workflow is a separate control-project signal and currently fails two root-suite assertions (worker scheduling interval and poll default); these failures do not occur in the isolated candidate workflow. The isolated research workflow is green for the current branch head.
+- No real BetDash snapshot has been evaluated. The exporter/ratings/model are not yet evidence of predictive improvement.
+
+
+
+## EXP-005 — Export provenance and tournament-key correctness
+
+**Status:** implementation committed to the research sandbox; CI validation pending.
+
+- **Root cause:** the prior export collapsed 27,066 of 27,096 rows to `OTHER`, but emitted no raw league labels in the CSV, making the classification failure impossible to diagnose from the exported artifact. It also copied `event_uid` (a match identifier) into `tournament_id`, creating 27,096 fake one-match tournaments.
+- **Change:** preserve `source`, `result_league`, and `canonical_league` as audit-only CSV columns; add raw league-label counts overall and by source to the manifest; leave `tournament_id` empty unless a verified tournament key exists.
+- **Hypothesis:** the next export will reveal whether the upstream labels are empty, generic, inconsistent, or contain parseable tour identifiers. This is diagnostic, not a claim that tour coverage has been repaired.
+- **Risks:** downstream consumers that assumed tournament_id was populated must handle null/empty values; added audit columns increase CSV width but are not model features.
+- **Acceptance:** isolated tests assert provenance fields, raw-label counts, and no fabricated tournament grouping; user re-exports from a separate immutable snapshot and supplies the new CSV/manifest. No main, production DB, or deploy changes.
+
+
+## EXP-006 — Resolve tour from both result and canonical league labels
+
+**Status:** implementation committed to the research sandbox; CI validation pending.
+
+- **Root cause:** the exporter previously chose results.league with canonical_events.league only as a null fallback. A tournament-name label such as Australian Open therefore masked an explicit canonical tour label such as ATP.
+- **Change:** classify using both labels. A single recognised tour across the available labels is accepted; conflicting recognised labels remain OTHER instead of being guessed. Tournament title text is retained for conservative ATP Grand Slam best-of inference.
+- **Acceptance:** regression tests cover tournament-name + canonical-tour recovery and explicit source-label conflict. Existing raw labels remain in CSV and manifest for audit.
+- **Limitation:** if both stored labels are generic or empty, classification remains unresolved; surface still requires a trusted upstream source.
+
+## 2026-12-23 — ambiguous duplicate event provenance
+
+- **Root cause:** the SQLite exporter previously kept the first row for a repeated `event_uid`; source ordering could silently choose one provider's outcome when another provider disagreed.
+- **Hypothesis:** excluding every copy of a repeated event identifier is safer than deterministic-but-arbitrary source precedence until a verified reconciliation key and source-priority policy exist.
+- **Alternatives:** select a preferred provider; collapse byte-identical rows; reconcile by participants/date/score. These require explicit provider quality evidence and conflict semantics not currently present in the contract.
+- **Risks:** conservative exclusion reduces coverage, including benign duplicate copies; duplicate IDs may represent separate source observations rather than distinct matches.
+- **Experiment design:** synthetic SQLite fixture with two sources and opposite winner orientations; assert neither row is exported and both are counted as ambiguous. Re-run isolated BetDash Next CI.
+- **Acceptance criteria:** duplicate event IDs never contribute an arbitrary target; source counts remain auditable; read-only snapshot invariant remains intact; full candidate CI passes. No probability improvement is claimed by this data-integrity change.
+
+
+
+## EXP-007 — Count raw league provenance before row exclusions
+
+**Status:** implementation and regression test committed; isolated BetDash Next CI passed on 2026-12-23 at commit `9b242723df789a8a70e501d95cbedcd72f205d12` (Ruff, pytest, CLI help).
+
+- **Root cause:** league label counts were incremented only after identity resolution, non-played filtering, and duplicate-event exclusion. The manifest therefore described only rows that survived export filters, despite being presented as raw source-label diagnostics.
+- **Change:** count the selected result/canonical league label for every joined source row before any row-level exclusion. Keep exportable-row counts and tour counts separate.
+- **Hypothesis:** the manifest will now expose source classification coverage even when records are excluded for ambiguous IDs, missing participants, or non-played results.
+- **Risk:** manifest counts will be larger than exported rows and may include records later excluded; consumers must interpret them as raw joined-source diagnostics, not model cohort counts.
+- **Acceptance:** a duplicate-event fixture verifies that both excluded source rows remain represented in overall and per-source league-label counts; isolated CI must pass. No forecast-quality claim is made.
