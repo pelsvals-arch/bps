@@ -37,7 +37,7 @@ def _actual_p1(actual: Any) -> float | None:
     for pair in actual:
         try:
             a, b = pair
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
         if a > b:
             left += 1

@@ -66,7 +66,7 @@ def is_sane_book(
     """
     try:
         values = _validate_odds(odds)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return False
     if len(values) < 2:
         return False

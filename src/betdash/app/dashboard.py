@@ -78,7 +78,7 @@ def format_msk(value: Any) -> str:
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M MSK")
-    except TypeError, ValueError, OverflowError:
+    except (TypeError, ValueError, OverflowError):
         return "—"
 
 
@@ -212,7 +212,7 @@ class StreamlitRuntime:
         lock_path = worker_lock_path(self.settings.db_path)
         try:
             acquired = acquire_worker_lock(lock_path)
-        except OSError, RuntimeError:
+        except (OSError, RuntimeError):
             logger.warning("dashboard: failed to acquire worker lock %s", lock_path, exc_info=True)
             return False
         if not acquired:

@@ -14,7 +14,7 @@ _ADVANTAGE_CAP = 24
 def _clip_point(value: float) -> float:
     try:
         point = float(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0.5
     return min(max(point, _EPSILON), 1.0 - _EPSILON)
 

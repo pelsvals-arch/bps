@@ -44,22 +44,22 @@ def available_backends() -> list[BackendName]:
     try:
         if importlib.util.find_spec("xgboost") is not None:
             names.append("xgboost")
-    except ImportError, ValueError:
+    except (ImportError, ValueError):
         pass
     try:
         if importlib.util.find_spec("lightgbm") is not None:
             names.append("lightgbm")
-    except ImportError, ValueError:
+    except (ImportError, ValueError):
         pass
     try:
         if importlib.util.find_spec("catboost") is not None:
             names.append("catboost")
-    except ImportError, ValueError:
+    except (ImportError, ValueError):
         pass
     try:
         if importlib.util.find_spec("tabpfn") is not None:
             names.append("tabpfn")
-    except ImportError, ValueError:
+    except (ImportError, ValueError):
         pass
     return names
 
@@ -251,7 +251,7 @@ def _vector(row: dict[str, Any], feature_names: list[str] | None = None) -> list
     for value in values:
         try:
             number = float(value)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             number = 0.0
         out.append(number if math.isfinite(number) else 0.0)
     return out or [0.0]
@@ -369,7 +369,7 @@ def blend_pairs(
 def score_has_value(value: object) -> bool:
     try:
         v = float(value)  # type: ignore[arg-type]
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return False
     return math.isfinite(v)
 
