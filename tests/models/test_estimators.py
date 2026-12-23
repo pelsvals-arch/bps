@@ -359,6 +359,7 @@ def test_collect_backend_holdout_passes_tabpfn_model_settings(monkeypatch):
         return FakeModel()
 
     monkeypatch.setattr(estimators, "fit_backend", fake_fit)
+    monkeypatch.setattr(estimators, "available_backends", lambda: ["tabpfn"])
 
     train = [{"features": {"x": 0.0}, "actual": 0}]
     holdout = [{"features": {"x": 1.0}, "actual": 1}]
