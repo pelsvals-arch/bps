@@ -21,6 +21,7 @@ def test_settings_defaults():
     settings = Settings()
 
     assert settings.poll_seconds == 120
+    assert settings.snapshot_prune_interval_hours == 12
     assert set(settings.bookmaker_hosts) == {
         "pari",
         "fonbet",

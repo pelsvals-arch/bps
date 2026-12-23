@@ -40,13 +40,11 @@ def _setup(tmp_path, *, with_health=True, health_status="ok"):
     return BetJournal(repo), repo
 
 
-def test_bankroll_set_get_and_alias(tmp_path):
+def test_bankroll_set_get(tmp_path):
     journal, _ = _setup(tmp_path)
     assert journal.current_bankroll() == 100.0
     journal.set_bankroll(250.0)
     assert journal.current_bankroll() == 250.0
-    journal._set_bankroll(150.0)
-    assert journal.current_bankroll() == 150.0
     with pytest.raises(ValueError):
         journal.set_bankroll(-1)
 

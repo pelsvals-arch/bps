@@ -1,15 +1,10 @@
 from datetime import datetime, timezone
 
-from betdash.backtest.engine import BacktestEngine
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models.trainer import Trainer
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
-
-
-def test_engine_legacy_score_alias_still_works():
-    assert BacktestEngine._winner_side_from_score("6-4 6-4") == "left"
 
 
 def _rows(party, p1_prob, n=30):
