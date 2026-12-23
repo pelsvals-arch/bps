@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, cast
 
 from betdash.normalize.registry import normalize_name
 from betdash.tennis.markets import ScoreAtom
@@ -166,7 +166,7 @@ def fit_blend_weight_from_repository(repo: Any) -> tuple[float, dict[str, float]
     of RAM nor decodes irrelevant rows.
     """
     events = {str(event.event_uid): event for event in repo.events_for_resolution()}
-    settled: list[tuple[str, tuple[tuple[int, int], ...]]] = []
+    settled: list[tuple[str, tuple[tuple[int, int], ...] | tuple[int, int]]] = []
     for result in repo.results():
         uid = str(result.get("event_uid"))
         actual = _actual_from_result(result, events.get(uid))
@@ -201,10 +201,11 @@ def fit_blend_weight_from_repository(repo: Any) -> tuple[float, dict[str, float]
         return 0.5, {}
     settled_uids = {uid for uid, _actual in settled}
     iterator = getattr(repo, "iter_score_distributions", None)
+    rows: Iterable[Any]
     if callable(iterator):
-        rows = iterator(event_uids=list(settled_uids))
+        rows = cast(Iterable[Any], iterator(event_uids=list(settled_uids)))
     else:
-        rows = repo.score_distributions()
+        rows = cast(Iterable[Any], repo.score_distributions())
     by_event: dict[str, dict[str, dict[str, tuple[float, float]]]] = {}
     for row in rows:
         uid = str(row.get("event_uid"))

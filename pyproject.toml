@@ -43,6 +43,10 @@ discovery = [
 mcp = [
   "mcp>=1.2.0",
 ]
+api = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+]
 xgboost = ["xgboost>=2.0"]
 lightgbm = ["lightgbm>=4.0"]
 tabpfn = ["tabpfn>=10.3"]

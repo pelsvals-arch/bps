@@ -722,6 +722,16 @@ def test_betting_commands(monkeypatch) -> None:
     assert "bankroll set to 500.00" in _invoke(["set-bankroll", "500"]).output
 
 
+def test_main_passes_full_argv_to_subcommand(monkeypatch) -> None:
+    calls: list[list[str] | None] = []
+    monkeypatch.setattr(cli, "app", lambda args=None: calls.append(args))
+
+    # Regression: argparse used to consume --keep-days/--dry-run before typer,
+    # so the subcommand silently ran with defaults (a real prune, not a dry run).
+    assert cli.main(["prune-snapshots", "--keep-days", "30", "--dry-run"]) == 0
+    assert calls == [["prune-snapshots", "--keep-days", "30", "--dry-run"]]
+
+
 def test_main_dispatches_legacy_flags(monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(cli, "tray_cmd", lambda no_autostart_dashboard: calls.append("tray"))

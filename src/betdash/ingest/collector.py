@@ -381,7 +381,7 @@ class Collector:
             lock.release()
 
     def _fetch_all_adapters(
-        self, timeout: float = 120.0
+        self, timeout: float = 90.0
     ) -> list[tuple[Any, str, list[RawOdd] | None, str | None]]:
         """Fetch all adapters concurrently, preserving submission order.
 

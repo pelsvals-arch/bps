@@ -416,6 +416,7 @@ def doctor_cmd() -> None:
     imports: dict[str, str] = {}
     for mod in (
         "betdash.adapters",
+        "betdash.app.api",
         "betdash.models.trainer",
         "betdash.ingest.collector",
         "betdash.app.dashboard",
@@ -1171,6 +1172,32 @@ def mcp_cmd() -> None:
     mcp_main()
 
 
+@app.command("api")
+def api_cmd(
+    host: str = typer.Option("127.0.0.1", "--host", help="API host."),
+    port: int = typer.Option(8000, "--port", help="API port."),
+    db_path: Optional[str] = typer.Option(
+        None, "--db-path", help="Path to SQLite database (default: configured)."
+    ),
+) -> None:
+    """Run the read-only FastAPI research API on HTTP."""
+    if db_path:
+        import os
+
+        os.environ["DB_PATH"] = db_path
+    try:
+        import uvicorn
+    except ImportError as exc:
+        typer.echo(
+            json.dumps(
+                {"ok": False, "error": f"uvicorn not installed: {exc}"},
+                default=str,
+            )
+        )
+        raise typer.Exit(code=1)
+    uvicorn.run("betdash.app.api:app", host=host, port=port, log_level="info")
+
+
 @app.command("bet")
 def bet_cmd(
     prediction_id: str,
@@ -1215,6 +1242,7 @@ def set_bankroll_cmd(amount: float) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    given = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--doctor", action="store_true")
@@ -1239,7 +1267,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-autostart-dashboard", action="store_true")
     parser.add_argument("--ingest-tennis")
     parser.add_argument("--create-missing-events", action="store_true")
-    args, remaining = parser.parse_known_args(list(sys.argv[1:] if argv is None else argv))
+    args, remaining = parser.parse_known_args(given)
     action_flags = [
         args.check,
         args.doctor,
@@ -1325,7 +1353,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, default=str, ensure_ascii=False, indent=2))
         return 0
     if remaining:
-        app(args=remaining)
+        # Hand typer the original argv. parse_known_args already consumed options
+        # that belong to a subcommand (e.g. --keep-days, --dry-run), so passing
+        # only ``remaining`` would silently run the command with defaults.
+        app(args=given)
         return 0
     parser.print_help()
     return 0

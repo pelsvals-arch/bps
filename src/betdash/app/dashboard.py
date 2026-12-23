@@ -138,6 +138,12 @@ def default_adapters(settings: Settings) -> list[Any]:
         adapters.append(WinlineAdapter(settings=settings))
     except Exception:
         logger.debug("dashboard: failed to load WinlineAdapter", exc_info=True)
+    try:
+        from betdash.adapters.polymarket import PolymarketAdapter
+
+        adapters.append(PolymarketAdapter(settings=settings))
+    except Exception:
+        logger.debug("dashboard: failed to load PolymarketAdapter", exc_info=True)
     return adapters
 
 

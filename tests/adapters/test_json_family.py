@@ -480,3 +480,42 @@ def test_handicap_opposite_signed_lines_grouped_as_one_market():
         ("game_handicap", "p1", -2.5, 1.9),
         ("game_handicap", "p2", -2.5, 1.9),
     }
+
+
+# --- line-host cache ------------------------------------------------------
+
+
+def test_second_fetch_reuses_discovered_line_hosts(make_adapter):
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/urls.json":
+            return httpx.Response(200, json=DISCOVERY)
+        return httpx.Response(200, json=FIXTURE)
+
+    adapter = make_adapter(handler=handler)
+    assert len(adapter.fetch_snapshot()) == 6
+    assert len(adapter.fetch_snapshot()) == 6
+    assert paths.count("/urls.json") == 1
+
+
+def test_failed_cached_line_host_rediscovers(make_adapter):
+    state = {"line_host": LINE_HOST, "fail": False}
+    seen_hosts: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/urls.json":
+            return httpx.Response(200, json=[f"//{state['line_host']}"])
+        seen_hosts.append(request.url.host)
+        if state["fail"]:
+            state["fail"] = False
+            raise httpx.ConnectError("offline")
+        return httpx.Response(200, json=FIXTURE)
+
+    adapter = make_adapter(handler=handler)
+    assert len(adapter.fetch_snapshot()) == 6
+    state["fail"] = True
+    state["line_host"] = "line-new.test"
+    assert len(adapter.fetch_snapshot()) == 6
+    assert seen_hosts == [LINE_HOST, LINE_HOST, "line-new.test"]

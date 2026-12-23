@@ -197,6 +197,11 @@ DEFAULT_TEST_WINDOW = 25
 # A fold with a handful of training rows measures the fitter, not the model.
 # OOF starts only after this many embargo-filtered training rows.
 MIN_OOF_TRAIN_ROWS = int(os.getenv("BETDASH_MIN_OOF_TRAIN_ROWS", "500"))
+# Cheap walk-forward OOF reported from the hot contour uses only the most recent
+# processed rows and the already-computed Elo/Glicko probabilities (which were
+# computed before each result was folded into the ratings).  Bounded so one
+# step never scans the whole training history.
+CHEAP_OOF_ROWS = int(os.getenv("BETDASH_CHEAP_OOF_ROWS", "200"))
 BACKEND_COMPARISON_RUN_INTERVAL = 10
 # Keep the checkpoint bounded: only the most recent resolved events need
 # their full feature dicts for warm-start metrics. All processed event uids
@@ -1810,6 +1815,113 @@ class Trainer:
             logger.exception("settled prediction feedback failed")
             return {}
 
+    @staticmethod
+    def _cheap_oof_metrics(
+        processed_rows: list[dict[str, Any]], limit: int = CHEAP_OOF_ROWS
+    ) -> dict[str, Any]:
+        """Cheap walk-forward OOF from already-computed Elo/Glicko probabilities.
+
+        ``_collect_new_rows`` stores ``features["elo_p1"]`` /
+        ``features["glicko_p1"]`` computed *before* each result was folded into
+        the ratings, so they are genuine pre-result predictions.  Scanning only
+        the most recent ``limit`` rows keeps this O(1) per step and memory-free.
+        """
+        from math import log
+
+        rows = [r for r in processed_rows if r.get("actual") in (0, 1)]
+        if not rows:
+            return {
+                "oof_samples": 0,
+                "oof_elo_brier": None,
+                "oof_elo_log_loss": None,
+                "oof_elo_hit_rate": None,
+                "oof_glicko_brier": None,
+                "oof_glicko_log_loss": None,
+                "oof_glicko_hit_rate": None,
+            }
+        window = rows[-max(1, int(limit)) :]
+
+        def _clamp(p: float) -> float:
+            try:
+                p = float(p)
+            except TypeError, ValueError:
+                return 0.5
+            if not math.isfinite(p):
+                return 0.5
+            return min(max(p, 1e-6), 1.0 - 1e-6)
+
+        def _summary(prob_key: str) -> dict[str, Any]:
+            brier = 0.0
+            ll = 0.0
+            hits = 0
+            n = 0
+            for r in window:
+                p = _clamp((r.get("features") or {}).get(prob_key, 0.5))
+                actual = float(r["actual"])
+                brier += (p - actual) ** 2
+                ll -= actual * log(p) + (1.0 - actual) * log(1.0 - p)
+                hits += 1 if (p >= 0.5) == bool(actual) else 0
+                n += 1
+            return {
+                "samples": n,
+                "brier": round(brier / n, 6) if n else None,
+                "log_loss": round(ll / n, 6) if n else None,
+                "hit_rate": round(hits / n, 6) if n else None,
+            }
+
+        elo = _summary("elo_p1")
+        glicko = _summary("glicko_p1")
+        return {
+            "oof_samples": elo["samples"],
+            "oof_elo_brier": elo["brier"],
+            "oof_elo_log_loss": elo["log_loss"],
+            "oof_elo_hit_rate": elo["hit_rate"],
+            "oof_glicko_brier": glicko["brier"],
+            "oof_glicko_log_loss": glicko["log_loss"],
+            "oof_glicko_hit_rate": glicko["hit_rate"],
+        }
+
+    @staticmethod
+    def _feature_importance(model_next: Any) -> dict[str, Any]:
+        """Top feature importances from the fitted model, if available.
+
+        Returns an empty dict for backends without native importance (tabpfn,
+        constant).  No extra fitting: reads ``.coef_`` / ``.feature_importances_``
+        from the already-trained estimator, probing pipeline steps and then the
+        estimator itself (a lightgbm model is stored with type "logreg" too).
+        """
+        if not isinstance(model_next, dict):
+            return {}
+        model = model_next.get("model")
+        feature_names = model_next.get("features") or []
+        if model is None or not feature_names:
+            return {}
+        estimators: list[Any] = []
+        steps = getattr(model, "named_steps", None)
+        if isinstance(steps, Mapping):
+            estimators.extend(steps.values())
+        estimators.append(model)
+        importances: list[float] | None = None
+        try:
+            for estimator in estimators:
+                coef = getattr(estimator, "coef_", None)
+                if coef is not None:
+                    importances = [float(abs(v)) for v in coef[0]]
+                    break
+                fi = getattr(estimator, "feature_importances_", None)
+                if fi is not None:
+                    importances = [float(v) for v in fi]
+                    break
+        except Exception:
+            return {}
+        if importances is None or len(importances) != len(feature_names):
+            return {}
+        ranked = sorted(zip(feature_names, importances), key=lambda kv: kv[1], reverse=True)[:10]
+        return {
+            "top_features": [name for name, _ in ranked],
+            "top_feature_importance": [round(imp, 6) for _, imp in ranked],
+        }
+
     def _light_metrics(
         self,
         processed_rows: list[dict[str, Any]],
@@ -1817,12 +1929,16 @@ class Trainer:
     ) -> dict[str, Any]:
         """Counters for the hot contour without the heavy walk-forward evaluation.
 
-        Full evaluation (walk-forward OOF, per-row score distributions) needs
-        more memory than the hot cgroup allows and is what the maintenance
-        contour exists for.  Reusing the persisted blend state keeps the
-        predictions identical while skipping that work.
+        Full evaluation (walk-forward OOF with ML backends, per-row score
+        distributions) needs more memory than the hot cgroup allows and is what
+        the maintenance contour exists for.  A *cheap* bounded OOF is reported
+        here using the Elo/Glicko probabilities that ``_collect_new_rows``
+        already computed before each result was folded into the ratings, so the
+        hot contour is not blind to model quality.  Reusing the persisted blend
+        state keeps the predictions identical while skipping that heavy work.
         """
         sports = sorted({str(row["sport"]) for row in processed_rows if row.get("sport")})
+        cheap_oof = self._cheap_oof_metrics(processed_rows)
         return {
             "samples": len(processed_rows),
             "new_samples": len(new_rows),
@@ -1837,8 +1953,15 @@ class Trainer:
             "calibration_guard": None,
             "backend_selection": self._state.get("backend_selection"),
             "heavy_metrics": False,
-            # Explicit observability fields (heavy mode fills real values).
-            "oof_samples": None,
+            # Cheap bounded OOF from pre-result Elo/Glicko probabilities.
+            "oof_samples": cheap_oof["oof_samples"],
+            "oof_elo_brier": cheap_oof["oof_elo_brier"],
+            "oof_elo_log_loss": cheap_oof["oof_elo_log_loss"],
+            "oof_elo_hit_rate": cheap_oof["oof_elo_hit_rate"],
+            "oof_glicko_brier": cheap_oof["oof_glicko_brier"],
+            "oof_glicko_log_loss": cheap_oof["oof_glicko_log_loss"],
+            "oof_glicko_hit_rate": cheap_oof["oof_glicko_hit_rate"],
+            # Retained for schema parity with heavy mode (real values there).
             "oof_brier": None,
             "oof_log_loss": None,
             "oof_min_train_rows": MIN_OOF_TRAIN_ROWS,
@@ -3229,6 +3352,8 @@ class Trainer:
             if self._heavy_work
             else self._light_metrics(processed_rows, new_rows)
         )
+        if not self._heavy_work and model_next is not None:
+            metrics.update(self._feature_importance(model_next))
         self._write_model_run(run, metrics=metrics)
         # Predictions live in one long-lived run: the model run above is only
         # the metrics record. Reusing the id keeps the prediction table small

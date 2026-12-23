@@ -22,7 +22,7 @@ from betdash.normalize.registry import canon_sport
 logger = logging.getLogger(__name__)
 
 ADAPTER_VERSION = "json_family/1"
-TIMEOUT_SECONDS = 10.0
+TIMEOUT_SECONDS = 6.0
 
 SCOPE_MARKETS: dict[str, int] = {"pari": 2300, "fonbet": 1600, "bettery": 501}
 _FACTOR_P1 = 921
@@ -56,8 +56,12 @@ class JsonFamilyAdapter:
         self.settings = settings
         self.scope_market = SCOPE_MARKETS[key]
         self._client = client
+        self._owns_client = client is None
         self._packet_versions: dict[str, int] = {}
         self._payload_cache: dict[str, dict] = {}
+        # Line hosts change rarely; remember the last working set so each poll
+        # skips the discovery handshake. A failed attempt clears it and rediscovers.
+        self._endpoints: list[str] | None = None
         self._health = AdapterHealth(
             bookmaker=key,
             status="degraded",
@@ -65,6 +69,24 @@ class JsonFamilyAdapter:
             error_count=0,
             adapter_version=ADAPTER_VERSION,
         )
+
+    def _ensure_client(self) -> httpx.Client:
+        if self._client is None:
+            # One persistent client per adapter: TLS handshake reuse matters for
+            # 2-minute polling (see docs/research/2026-12-22-bookmaker-access-latency.md).
+            self._client = httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True)
+            self._owns_client = True
+        return self._client
+
+    def _reset_owned_client(self) -> None:
+        if not self._owns_client or self._client is None:
+            return
+        try:
+            self._client.close()
+        except Exception:
+            logger.debug("%s: failed to close http client", self.bookmaker, exc_info=True)
+        finally:
+            self._client = None
 
     def parse_fixture(self, payload: dict) -> list[RawOdd]:
         """Convert a real ``events/list`` payload into canonical quotes.
@@ -161,10 +183,19 @@ class JsonFamilyAdapter:
         payload with no supported factors is a successful empty snapshot.
         """
 
-        client = self._client or httpx.Client(timeout=TIMEOUT_SECONDS)
-        owns_client = self._client is None
+        client = self._ensure_client()
         try:
             host = self.settings.bookmaker_hosts[self.bookmaker].rstrip("/")
+            if self._endpoints:
+                rows = self._fetch_first_responding(client, self._endpoints)
+                if rows is not None:
+                    self._mark_success()
+                    return rows
+                # Stale host/cache or transient network failure: drop and rediscover.
+                self._endpoints = None
+                self._reset_owned_client()
+
+            client = self._ensure_client()
             response = client.get(f"{host}/urls.json?hash=", headers=_DISCOVERY_HEADERS)
             response.raise_for_status()
             try:
@@ -176,20 +207,31 @@ class JsonFamilyAdapter:
             if not endpoints:
                 raise ValueError("no line host discovered")
 
-            for endpoint in endpoints:
-                rows = self._fetch_from_endpoint(client, endpoint)
-                if rows is not None:
-                    self._mark_success()
-                    return rows
-            raise ValueError("no responding line host")
+            rows = self._fetch_first_responding(client, endpoints)
+            if rows is None:
+                raise ValueError("no responding line host")
+            self._endpoints = endpoints
+            self._mark_success()
+            return rows
         except Exception as exc:
             logger.warning("%s: fetch_snapshot failed: %s", self.bookmaker, exc)
             logger.debug("%s: fetch_snapshot traceback", self.bookmaker, exc_info=True)
             self._mark_failure(str(exc) or type(exc).__name__)
+            if isinstance(exc, httpx.TransportError):
+                # A stalled/poisoned connection would fail every later poll.
+                self._reset_owned_client()
             return []
-        finally:
-            if owns_client:
-                client.close()
+
+    def _fetch_first_responding(
+        self, client: httpx.Client, endpoints: list[str]
+    ) -> list[RawOdd] | None:
+        """Return the first endpoint's parsed rows, or None when all fail."""
+
+        for endpoint in endpoints:
+            rows = self._fetch_from_endpoint(client, endpoint)
+            if rows is not None:
+                return rows
+        return None
 
     def health(self) -> AdapterHealth:
         """Return the adapter's last known state."""

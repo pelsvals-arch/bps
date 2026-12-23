@@ -125,7 +125,7 @@ def test_non_dict_line_payload_is_rejected():
     assert adapter._payload_cache == {}
 
 
-def test_owned_client_is_closed_after_fetch(monkeypatch):
+def test_owned_client_is_reused_across_fetches(monkeypatch):
     real_client = httpx.Client
     clients: list[httpx.Client] = []
 
@@ -142,8 +142,43 @@ def test_owned_client_is_closed_after_fetch(monkeypatch):
     monkeypatch.setattr(json_family_mod.httpx, "Client", factory)
     adapter = JsonFamilyAdapter("pari", Settings(bookmaker_hosts={"pari": HOST}))
     assert len(adapter.fetch_snapshot()) == 2
+    assert len(adapter.fetch_snapshot()) == 2
+    # One persistent client: TLS handshakes are the expensive part of a poll.
     assert len(clients) == 1
+    assert clients[0].is_closed is False
+
+
+def test_owned_client_is_reset_after_failure(monkeypatch):
+    real_client = httpx.Client
+    clients: list[httpx.Client] = []
+    state = {"fail_next": False}
+
+    def factory(*args, **kwargs) -> httpx.Client:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/urls.json":
+                return httpx.Response(200, json=["//line-pari.test"])
+            if state["fail_next"]:
+                state["fail_next"] = False
+                raise httpx.ConnectError("offline")
+            return httpx.Response(200, json=_payload())
+
+        client = real_client(transport=httpx.MockTransport(handler))
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(json_family_mod.httpx, "Client", factory)
+    adapter = JsonFamilyAdapter("pari", Settings(bookmaker_hosts={"pari": HOST}))
+    assert len(adapter.fetch_snapshot()) == 2
+    state["fail_next"] = True
+    # A cached-host failure is recovered within the same poll: the client is
+    # replaced and the adapter rediscovers.
+    assert len(adapter.fetch_snapshot()) == 2
     assert clients[0].is_closed is True
+    assert len(clients) == 2
+    # The replacement client stays open for the next poll.
+    assert len(adapter.fetch_snapshot()) == 2
+    assert len(clients) == 2
+    assert clients[1].is_closed is False
 
 
 # --- packet version / cache behaviour --------------------------------------
