@@ -103,7 +103,7 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 
 ## EXP-007 — Count raw league provenance before row exclusions
 
-**Status:** implementation and regression test committed to the research sandbox; isolated CI validation pending.
+**Status:** implementation and regression test committed; isolated BetDash Next CI passed on 2026-12-23 at commit `9b242723df789a8a70e501d95cbedcd72f205d12` (Ruff, pytest, CLI help).
 
 - **Root cause:** league label counts were incremented only after identity resolution, non-played filtering, and duplicate-event exclusion. The manifest therefore described only rows that survived export filters, despite being presented as raw source-label diagnostics.
 - **Change:** count the selected result/canonical league label for every joined source row before any row-level exclusion. Keep exportable-row counts and tour counts separate.
