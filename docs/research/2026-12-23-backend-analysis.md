@@ -61,9 +61,27 @@ BetDash имеет шесть заявленных ML-бэкендов: `logreg`
 | CatBoost | 0.298 s | 0.022 s | 0.040190 | 0.155965 |
 | XGBoost 3.5.0 в изолированном temp venv | 0.510 s | 0.006 s | 0.054626 | 0.206114 |
 | LightGBM | Ошибка | — | — | `librccl.so.1` missing |
-| TabPFN | Ошибка | — | — | license acceptance required |
+| TabPFN 10.5.0 | Works with local safetensors | 400 holdout predictions | log_loss 0.561520 / Brier 0.192143 | local license accepted; 334 MB weight file |
 
-Это smoke-тест, а не объективный tennis benchmark. Он подтверждает package/runtime ограничения: LightGBM не стартует в текущем окружении из-за недостающего ROCm shared library, а TabPFN требует отдельного license/one-time acceptance и не подходит в полностью unattended worker без предварительной проверки.
+Это smoke-тест, а не объективный tennis benchmark. Он подтверждает package/runtime ограничения: LightGBM не стартует в текущем окружении из-за недостающего ROCm shared library. TabPFN 10.5.0 загружается из локального safetensors-файла и на реальном 1600/400 split даёт 400 holdout predictions; license уже activated, дополнительный API-токен не нужен для локального inference.
+
+### Реальный TabPFN 60-day holdout (2026-12-23)
+
+На чекпоинте с 2000 processed rows и split 1600 train / 400 holdout:
+
+| backend | n | log-loss | Brier | delta mean vs logreg | 95% CI |
+|---|---:|---:|---:|---:|---:|
+| TabPFN | 400 | 0.561520 | 0.192143 | +0.019750 | [-0.006970, 0.045587] |
+| LogReg | 400 | 0.581293 | 0.199416 | 0 | - |
+| CatBoost | 400 | 0.583390 | 0.198479 | -0.001994 | [-0.024002, 0.022709] |
+| Blend | 400 | 0.575418 | 0.195866 | +0.005922 | [-0.005366, 0.018877] |
+| HistGB | 400 | 0.598719 | 0.205934 | -0.017194 | [-0.039127, 0.007296] |
+| XGBoost | 400 | 0.627710 | 0.217672 | -0.046260 | [-0.086311, -0.007202] |
+| LightGBM | 400 | 0.630590 | 0.220856 | -0.049145 | [-0.079337, -0.017688] |
+
+TabPFN показал лучший point estimate, но 95% bootstrap CI пересекает ноль. Поэтому project gate оставляет TabPFN disabled. Для включения нужна positive CI (`ci_lo > 0`) и отдельное прохождение market/CLV edge gates.
+
+Техническая проблема отсутствия TabPFN в прежних A/B была исправлена: `ab_backends.build_report` теперь передаёт `TABPFN_MODEL_PATH`/`TABPFN_MODEL_VERSION` в `collect_backend_holdout`, а TabPFN ставится первым в mixed backend list для обхода AMD native-library load conflict.
 
 ## Текущий ML-контур
 
@@ -92,7 +110,7 @@ BetDash имеет шесть заявленных ML-бэкендов: `logreg`
 4. **LightGBM не воспроизводим в текущем Python/ROCm окружении.**
    Synthetic smoke заканчивается ошибкой загрузки `librccl.so.1`, поэтому library не может считаться готовой к hot/maintenance worker.
 
-5. **TabPFN не должен быть auto-backend.**
+5. **TabPFN не включать в production auto-backend до положительного CI gate.**
    Он требует license acceptance/возможного скачивания weights, GPU-предпочтение и может зависать при inference. В проекте уже есть защитное правило для CUDA/CPU артефакта, но это не устраняет licensing и unattended-работу.
 
 6. **Model artifact использует `pickle.loads`.**

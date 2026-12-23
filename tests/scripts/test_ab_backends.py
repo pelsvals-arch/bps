@@ -50,6 +50,71 @@ def test_blend_decision_picks_lowest_holdout_log_loss():
     assert decision["backend"] == "hist_gb"
 
 
+def test_build_report_prioritizes_tabpfn_before_native_backends(monkeypatch):
+    module = _load()
+    captured = {}
+
+    monkeypatch.setattr(
+        module,
+        "time_holdout",
+        lambda rows, days: (
+            [{"features": {"x": 0.0}, "actual": 0}],
+            [{"features": {"x": 1.0}, "actual": 1}],
+        ),
+    )
+
+    def fake_collect(train, holdout, names, **kwargs):
+        captured["names"] = names
+        return {name: [] for name in names}
+
+    monkeypatch.setattr(module, "collect_backend_holdout", fake_collect)
+
+    module.build_report(
+        [],
+        60,
+        ["logreg", "tabpfn", "catboost", "hist_gb"],
+        model_path="/tmp/tabpfn.safetensors",
+    )
+
+    assert captured["names"] == ["tabpfn", "logreg", "catboost", "hist_gb"]
+
+
+def test_build_report_passes_tabpfn_model_settings(monkeypatch):
+    module = _load()
+    captured = {}
+
+    monkeypatch.setattr(
+        module,
+        "time_holdout",
+        lambda rows, days: (
+            [{"features": {"x": 0.0}, "actual": 0}],
+            [{"features": {"x": 1.0}, "actual": 1}],
+        ),
+    )
+
+    def fake_collect(train, holdout, names, **kwargs):
+        captured["names"] = names
+        captured["kwargs"] = kwargs
+        return {"tabpfn": [(0.75, 1, holdout[0])]}
+
+    monkeypatch.setattr(module, "collect_backend_holdout", fake_collect)
+
+    payload = module.build_report(
+        [],
+        60,
+        ["tabpfn"],
+        model_path="/tmp/tabpfn.safetensors",
+        model_version="v3.5-fast",
+    )
+
+    assert captured["names"] == ["tabpfn"]
+    assert captured["kwargs"] == {
+        "model_path": "/tmp/tabpfn.safetensors",
+        "model_version": "v3.5-fast",
+    }
+    assert payload["tabpfn_decision"]["enable"] is False
+
+
 def test_blend_entry_uses_top_two_non_tabpfn_backends():
     module = _load()
     predictions = {
