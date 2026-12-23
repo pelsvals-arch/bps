@@ -51,6 +51,7 @@ api = [
 ]
 xgboost = ["xgboost>=2.0"]
 lightgbm = ["lightgbm>=4.0"]
+catboost = ["catboost>=1.2.10"]
 tabpfn = ["tabpfn>=10.3"]
 
 [tool.setuptools.packages.find]

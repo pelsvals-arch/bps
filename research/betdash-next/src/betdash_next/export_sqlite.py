@@ -1,4 +1,5 @@
 """Read-only export of unambiguous settled tennis results from BetDash SQLite."""
+
 from __future__ import annotations
 
 import argparse
@@ -167,10 +168,13 @@ def _merge_provenance(records: list[dict[str, object]]) -> dict[str, object]:
 
 
 def _can_reconcile_duplicates(records: list[dict[str, object]]) -> bool:
-    """Require a recognized tour, a non-empty score, and identical match outcomes."""
+    """Require a recognized tour, non-empty score and identical outcomes."""
     if not records:
         return False
-    if any(record["tour"] == "OTHER" or not record["_score_fingerprint"] for record in records):
+    if any(
+        record["tour"] == "OTHER" or not record["_score_fingerprint"]
+        for record in records
+    ):
         return False
     return len({_duplicate_signature(record) for record in records}) == 1
 
@@ -184,9 +188,7 @@ def export_sqlite(
     database = Path(db_path).expanduser().resolve()
     output = Path(output_csv).expanduser().resolve()
     manifest_file = (
-        Path(manifest_path).expanduser().resolve()
-        if manifest_path
-        else output.with_suffix(".manifest.json")
+        Path(manifest_path).expanduser().resolve() if manifest_path else output.with_suffix(".manifest.json")
     )
     if not database.is_file():
         raise FileNotFoundError(f"SQLite database not found: {database}")
@@ -324,8 +326,7 @@ def export_sqlite(
 
     tour_counts = Counter(item["tour"] for item in accepted)
     target_counts = Counter(
-        "player_1_wins" if item["winner_id"] == item["player_1_id"] else "player_2_wins"
-        for item in accepted
+        "player_1_wins" if item["winner_id"] == item["player_1_id"] else "player_2_wins" for item in accepted
     )
     manifest = {
         "schema_version": "1.2",
@@ -365,10 +366,10 @@ def export_sqlite(
             "Rows with ambiguous participant identities or retirement/walkover/non-played markers are excluded.",
             "This export does not prove complete coverage of ATP/WTA/Challenger/ITF.",
             "Raw source and canonical league labels are retained for classification diagnostics.",
+            "tournament_id is blank because event_uid is a match identifier, not a verified tournament identifier.",
             "Duplicate event IDs are merged only when every row is valid and the day, recognized tour, "
             "best-of, participants, winner, and non-empty normalized score match; all other duplicate "
             "groups are quarantined.",
-            "tournament_id is blank because event_uid is a match identifier, not a verified tournament identifier.",
         ],
     }
     manifest_file.parent.mkdir(parents=True, exist_ok=True)

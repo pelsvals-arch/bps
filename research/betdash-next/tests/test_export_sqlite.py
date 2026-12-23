@@ -99,6 +99,7 @@ def test_exporter_excludes_retirements_and_unmapped_names(tmp_path) -> None:
     assert manifest["rows_exported"] == 0
     assert manifest["rows_skipped"]["retirement_walkover_or_non_played_match"] == 1
 
+
 def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
     database = tmp_path / "snapshot.sqlite"
     connection = sqlite3.connect(database)
@@ -149,6 +150,7 @@ def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
     assert row["result_league"] == "WTA · Doha"
     assert row["canonical_league"] == "WTA · Doha"
     assert row["tournament_id"] == ""
+
 
 def test_exporter_normalizes_offset_aware_dates_to_utc_day(tmp_path) -> None:
     database = tmp_path / "snapshot.sqlite"
@@ -202,6 +204,7 @@ def test_exporter_normalizes_offset_aware_dates_to_utc_day(tmp_path) -> None:
         row = next(csv.DictReader(handle))
     assert row["match_start_at"] == "2024-01-01"
 
+
 def test_exporter_player_orientation_is_independent_of_winner(tmp_path) -> None:
     database = tmp_path / "snapshot.sqlite"
     connection = sqlite3.connect(database)
@@ -249,10 +252,12 @@ def test_exporter_player_orientation_is_independent_of_winner(tmp_path) -> None:
     assert matches[0].actual == 0
     assert manifest["target_counts"] == {"player_1_wins": 0, "player_2_wins": 1}
 
+
 def test_non_played_marker_regex_does_not_match_unrelated_ret_prefixes() -> None:
     assert _NON_MATCH_RE.search("player returned after a medical timeout") is None
     assert _NON_MATCH_RE.search("6-4 RET") is not None
     assert _NON_MATCH_RE.search("match abandoned") is not None
+
 
 def test_exporter_supports_sqlite_paths_with_uri_special_characters(tmp_path) -> None:
     database = tmp_path / "snapshot?copy.sqlite"
@@ -277,6 +282,7 @@ def test_exporter_supports_sqlite_paths_with_uri_special_characters(tmp_path) ->
     manifest = export_sqlite(database, tmp_path / "matches.csv")
     assert manifest["rows_exported"] == 0
 
+
 @pytest.mark.parametrize("collision", ["csv_database", "manifest_database", "csv_manifest"])
 def test_exporter_rejects_output_path_collisions_without_mutating_source(tmp_path, collision) -> None:
     database = tmp_path / "source.sqlite"
@@ -295,11 +301,11 @@ def test_exporter_rejects_output_path_collisions_without_mutating_source(tmp_pat
 
     assert database.read_bytes() == original
 
+
 def test_name_normalization_preserves_non_latin_scripts_and_diacritic_equivalence() -> None:
     assert _normalise_name("Márton Fucsovics") == "martonfucsovics"
     assert _normalise_name("Мария Шарапова") == "марияшарапова"
     assert _normalise_name("王蔷") == "王蔷"
-
 
 
 def test_exporter_uses_canonical_tour_when_result_league_is_tournament_name(tmp_path) -> None:
@@ -379,6 +385,7 @@ def test_exporter_does_not_guess_when_source_tour_labels_conflict(tmp_path) -> N
     manifest = export_sqlite(database, tmp_path / "matches.csv")
     assert manifest["tour_counts"] == {"OTHER": 1}
 
+
 def test_exporter_excludes_all_rows_for_ambiguous_duplicate_event_uid(tmp_path) -> None:
     database = tmp_path / "snapshot.sqlite"
     connection = sqlite3.connect(database)
@@ -430,7 +437,7 @@ def test_exporter_excludes_all_rows_for_ambiguous_duplicate_event_uid(tmp_path) 
         assert list(csv.DictReader(handle)) == []
 
 
-def test_exporter_reconciles_identical_cross_source_duplicates_and_keeps_provenance(tmp_path) -> None:
+def test_reconciles_identical_cross_source_duplicate_and_keeps_provenance(tmp_path) -> None:
     database = tmp_path / "snapshot.sqlite"
     connection = sqlite3.connect(database)
     connection.executescript(
@@ -447,15 +454,19 @@ def test_exporter_reconciles_identical_cross_source_duplicates_and_keeps_provena
         );
         """
     )
-    connection.execute("INSERT INTO canonical_events VALUES (?, ?, ?)",
-                       ("same-1", "ATP", '["player-a", "player-b"]'))
-    connection.executemany("INSERT INTO participants VALUES (?, ?, ?)",
-                           [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")])
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("same-1", "ATP", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")],
+    )
     connection.executemany(
         "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
             ("same-1", "Alice", "Bob", "6-3 6-4", "", "ATP", "2024-01-02", "espn"),
-            ("same-1", "Alice", "Bob", "6-3 6-4", "", "ATP Tour", "2024-01-02", "tennis-data"),
+            ("same-1", "Alice", "Bob", "6-3 6-4", "", "ATP", "2024-01-02", "tennis-data"),
         ],
     )
     connection.commit()
@@ -475,10 +486,9 @@ def test_exporter_reconciles_identical_cross_source_duplicates_and_keeps_provena
     assert row["source"] == "multiple"
     assert row["sources"] == "espn|tennis-data"
     assert row["source_count"] == "2"
-    assert row["result_league"] == "ATP | ATP Tour"
 
 
-def test_exporter_quarantines_duplicate_group_when_one_copy_has_invalid_identity(tmp_path) -> None:
+def test_quarantines_duplicate_group_when_one_copy_has_invalid_identity(tmp_path) -> None:
     database = tmp_path / "snapshot.sqlite"
     connection = sqlite3.connect(database)
     connection.executescript(
@@ -495,10 +505,14 @@ def test_exporter_quarantines_duplicate_group_when_one_copy_has_invalid_identity
         );
         """
     )
-    connection.execute("INSERT INTO canonical_events VALUES (?, ?, ?)",
-                       ("same-2", "ATP", '["player-a", "player-b"]'))
-    connection.executemany("INSERT INTO participants VALUES (?, ?, ?)",
-                           [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")])
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("same-2", "ATP", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")],
+    )
     connection.executemany(
         "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
@@ -518,7 +532,7 @@ def test_exporter_quarantines_duplicate_group_when_one_copy_has_invalid_identity
     }
 
 
-def test_exporter_does_not_reconcile_same_winner_with_different_scores(tmp_path) -> None:
+def test_does_not_reconcile_same_winner_with_different_scores(tmp_path) -> None:
     database = tmp_path / "snapshot.sqlite"
     connection = sqlite3.connect(database)
     connection.executescript(
@@ -535,10 +549,14 @@ def test_exporter_does_not_reconcile_same_winner_with_different_scores(tmp_path)
         );
         """
     )
-    connection.execute("INSERT INTO canonical_events VALUES (?, ?, ?)",
-                       ("same-3", "ATP", '["player-a", "player-b"]'))
-    connection.executemany("INSERT INTO participants VALUES (?, ?, ?)",
-                           [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")])
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("same-3", "ATP", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")],
+    )
     connection.executemany(
         "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [

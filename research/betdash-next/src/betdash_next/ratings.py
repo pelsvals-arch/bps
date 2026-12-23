@@ -1,4 +1,5 @@
 """Prequential Elo features; same-UTC-day outcomes update only after the batch."""
+
 from __future__ import annotations
 
 import math
@@ -66,22 +67,10 @@ class PrequentialElo:
                 sum(row[1] for row in surface_rows),
             )
 
-        a_n, a_wins, a90_n, a90_wins, a30, a_surface_n, a_surface_wins = summary(
-            player_a
-        )
-        b_n, b_wins, b90_n, b90_wins, b30, b_surface_n, b_surface_wins = summary(
-            player_b
-        )
-        rest_a = (
-            min(60, (day - player_a.last_day).days)
-            if player_a.last_day and player_a.last_day < day
-            else 60
-        )
-        rest_b = (
-            min(60, (day - player_b.last_day).days)
-            if player_b.last_day and player_b.last_day < day
-            else 60
-        )
+        a_n, a_wins, a90_n, a90_wins, a30, a_surface_n, a_surface_wins = summary(player_a)
+        b_n, b_wins, b90_n, b90_wins, b30, b_surface_n, b_surface_wins = summary(player_b)
+        rest_a = min(60, (day - player_a.last_day).days) if player_a.last_day and player_a.last_day < day else 60
+        rest_b = min(60, (day - player_b.last_day).days) if player_b.last_day and player_b.last_day < day else 60
         surface_a_n = player_a.surface_n.get(match.surface, 0)
         surface_b_n = player_b.surface_n.get(match.surface, 0)
         weight_a = surface_a_n / (surface_a_n + self.surface_prior)
@@ -89,12 +78,8 @@ class PrequentialElo:
         if match.surface == "unknown":
             weight_a = 0.0
             weight_b = 0.0
-        rating_a = player_a.elo + weight_a * (
-            player_a.surface_rating(match.surface) - player_a.elo
-        )
-        rating_b = player_b.elo + weight_b * (
-            player_b.surface_rating(match.surface) - player_b.elo
-        )
+        rating_a = player_a.elo + weight_a * (player_a.surface_rating(match.surface) - player_a.elo)
+        rating_b = player_b.elo + weight_b * (player_b.surface_rating(match.surface) - player_b.elo)
         return {
             "elo_diff": player_a.elo - player_b.elo,
             "surface_elo_diff": rating_a - rating_b,
@@ -133,9 +118,7 @@ class PrequentialElo:
                 end += 1
             batch = ordered[index:end]
             batch_features = [(match, self._features(match)) for match in batch]
-            output.extend(
-                FeatureRow(match, features) for match, features in batch_features
-            )
+            output.extend(FeatureRow(match, features) for match, features in batch_features)
 
             overall_deltas: dict[str, list[float]] = defaultdict(list)
             surface_deltas: dict[tuple[str, str], list[float]] = defaultdict(list)
@@ -144,9 +127,7 @@ class PrequentialElo:
                 player_a = self.players[match.p1]
                 player_b = self.players[match.p2]
                 outcome = float(match.actual)
-                delta = self.k * (
-                    outcome - self.probability(player_a.elo - player_b.elo)
-                )
+                delta = self.k * (outcome - self.probability(player_a.elo - player_b.elo))
                 overall_deltas[match.p1].append(delta)
                 overall_deltas[match.p2].append(-delta)
                 if match.surface != "unknown":
@@ -154,9 +135,7 @@ class PrequentialElo:
                     key_b = (match.p2, match.surface)
                     rating_a = player_a.surface_rating(match.surface)
                     rating_b = player_b.surface_rating(match.surface)
-                    surface_delta = self.k * (
-                        outcome - self.probability(rating_a - rating_b)
-                    )
+                    surface_delta = self.k * (outcome - self.probability(rating_a - rating_b))
                     surface_deltas[key_a].append(surface_delta)
                     surface_deltas[key_b].append(-surface_delta)
                     surface_base[key_a] = rating_a

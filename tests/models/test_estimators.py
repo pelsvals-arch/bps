@@ -343,6 +343,41 @@ def test_collect_backend_holdout_fits_on_train_and_predicts_holdout():
     assert row["event_uid"] == "c"
 
 
+def test_collect_backend_holdout_passes_tabpfn_model_settings(monkeypatch):
+    seen = {}
+
+    def fake_fit(name, X, y, **kwargs):
+        seen["name"] = name
+        seen["kwargs"] = kwargs
+
+        class FakeModel:
+            classes_ = [0, 1]
+
+            def predict_proba(self, rows):
+                return [[0.25, 0.75] for _ in rows]
+
+        return FakeModel()
+
+    monkeypatch.setattr(estimators, "fit_backend", fake_fit)
+    monkeypatch.setattr(estimators, "available_backends", lambda: ["tabpfn"])
+
+    train = [{"features": {"x": 0.0}, "actual": 0}]
+    holdout = [{"features": {"x": 1.0}, "actual": 1}]
+    estimators.collect_backend_holdout(
+        train,
+        holdout,
+        ["tabpfn"],
+        model_path="/tmp/tabpfn.safetensors",
+        model_version="v3.5-fast",
+    )
+
+    assert seen["name"] == "tabpfn"
+    assert seen["kwargs"] == {
+        "model_path": "/tmp/tabpfn.safetensors",
+        "model_version": "v3.5-fast",
+    }
+
+
 def test_collect_backend_holdout_returns_empty_when_a_side_is_empty():
     assert estimators.collect_backend_holdout([], [{"actual": 1}], ["logreg"]) == {"logreg": []}
     assert estimators.collect_backend_holdout([{"actual": 1}], [], ["logreg"]) == {"logreg": []}

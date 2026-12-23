@@ -1,4 +1,5 @@
 """Expanding chronological folds and a final untouched holdout."""
+
 from __future__ import annotations
 
 import math
@@ -42,9 +43,7 @@ class Fold:
 
 
 def _elo_probability(diff: float) -> float:
-    return 1.0 / (
-        1.0 + math.exp(max(-20.0, min(20.0, -diff / 400 * math.log(10))))
-    )
+    return 1.0 / (1.0 + math.exp(max(-20.0, min(20.0, -diff / 400 * math.log(10)))))
 
 
 def _logit(probability: float) -> float:
@@ -61,19 +60,13 @@ def _predict(
     split: str,
 ) -> list[Prediction]:
     train_dates = sorted({row.match.day for row in train})
-    calibration_start = (
-        train_dates[int(len(train_dates) * 0.8)]
-        if len(train_dates) >= 5
-        else None
-    )
+    calibration_start = train_dates[int(len(train_dates) * 0.8)] if len(train_dates) >= 5 else None
     if calibration_start is None:
         core_train = train
         calibration_rows: list[FeatureRow] = []
     else:
         core_train = [row for row in train if row.match.day < calibration_start]
-        calibration_rows = [
-            row for row in train if row.match.day >= calibration_start
-        ]
+        calibration_rows = [row for row in train if row.match.day >= calibration_start]
 
     if len({row.y for row in core_train}) < 2:
         core_train = train
@@ -94,9 +87,7 @@ def _predict(
     calibration_method = "identity_fallback"
     calibrator = None
     if len(calibration_rows) >= 30 and len({row.y for row in calibration_rows}) == 2:
-        calibration_raw = model.predict_proba(
-            [row.x for row in calibration_rows]
-        )[:, 1]
+        calibration_raw = model.predict_proba([row.x for row in calibration_rows])[:, 1]
         calibration_logits = [[_logit(float(value))] for value in calibration_raw]
         calibrator = LogisticRegression(C=1e6, solver="lbfgs", max_iter=1000)
         calibrator.fit(calibration_logits, [row.y for row in calibration_rows])
@@ -109,9 +100,7 @@ def _predict(
         if calibrator is None:
             calibrated_probability = raw_probability
         else:
-            calibrated_probability = float(
-                calibrator.predict_proba([[_logit(raw_probability)]])[0, 1]
-            )
+            calibrated_probability = float(calibrator.predict_proba([[_logit(raw_probability)]])[0, 1])
         result.append(
             Prediction(
                 match_id=row.match.match_id,
@@ -142,14 +131,7 @@ def walk_forward(
     c: float = 0.1,
     seed: int = 17,
 ):
-    if (
-        min_train < 2
-        or test_days < 1
-        or holdout_days < 1
-        or embargo_days < 0
-        or not math.isfinite(c)
-        or c <= 0
-    ):
+    if min_train < 2 or test_days < 1 or holdout_days < 1 or embargo_days < 0 or not math.isfinite(c) or c <= 0:
         raise ValueError("invalid walk-forward settings")
     rows = sorted(features, key=lambda row: (row.match.day, row.match.match_id))
     if not rows:
@@ -158,11 +140,7 @@ def walk_forward(
     dates = sorted({row.match.day for row in rows})
     holdout_start = dates[-1] - timedelta(days=holdout_days - 1)
     holdout = [row for row in rows if row.match.day >= holdout_start]
-    holdout_train = [
-        row
-        for row in rows
-        if row.match.day < holdout_start - timedelta(days=embargo_days)
-    ]
+    holdout_train = [row for row in rows if row.match.day < holdout_start - timedelta(days=embargo_days)]
     holdout_predictions = []
     holdout_info = {
         "start": holdout_start.isoformat(),
@@ -193,13 +171,9 @@ def walk_forward(
             "skipped": [],
         }
     if len(holdout_train) >= min_train and len({row.y for row in holdout_train}) == 2:
-        holdout_predictions = _predict(
-            holdout_train, holdout, c, seed, 0, "final_holdout"
-        )
+        holdout_predictions = _predict(holdout_train, holdout, c, seed, 0, "final_holdout")
         holdout_info["status"] = "predicted"
-        holdout_info["train_end"] = max(
-            row.match.day for row in holdout_train
-        ).isoformat()
+        holdout_info["train_end"] = max(row.match.day for row in holdout_train).isoformat()
 
     oof = []
     folds = []
@@ -219,9 +193,7 @@ def walk_forward(
         if not test:
             continue
         if len({row.y for row in train}) < 2:
-            skipped.append(
-                {"test_start": start.isoformat(), "reason": "single_class_train"}
-            )
+            skipped.append({"test_start": start.isoformat(), "reason": "single_class_train"})
             continue
         fold_no += 1
         oof.extend(_predict(train, test, c, seed, fold_no, "oof"))

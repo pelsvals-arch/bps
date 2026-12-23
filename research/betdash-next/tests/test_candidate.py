@@ -177,6 +177,7 @@ def test_date_precision_is_explicit_and_cannot_use_market_odds(tmp_path) -> None
     with pytest.raises(DataContractError, match="date-only"):
         load_csv(invalid)
 
+
 def test_incremental_transform_rejects_split_same_day_batches() -> None:
     model = PrequentialElo()
     first = make_match("first", 0, "a", "b", "a")
@@ -200,10 +201,12 @@ def test_incremental_transform_rejects_out_of_order_days() -> None:
 
     assert model.players["c"].total_n == 0
 
+
 @pytest.mark.parametrize("invalid_c", [float("nan"), float("inf"), float("-inf"), 0.0, -0.1])
 def test_walk_forward_rejects_non_positive_or_non_finite_regularization(invalid_c) -> None:
     with pytest.raises(ValueError, match="invalid walk-forward settings"):
         walk_forward([], c=invalid_c)
+
 
 @pytest.mark.parametrize(
     ("match_id", "player_a", "player_b"),
