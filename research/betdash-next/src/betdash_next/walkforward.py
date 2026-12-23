@@ -14,6 +14,9 @@ from sklearn.preprocessing import StandardScaler
 
 from .types import FeatureRow
 
+# C is inverse regularization strength; 1e6 allowed unstable tail fits.
+PLATT_REGULARIZATION_C = 1.0
+
 
 @dataclass(frozen=True, slots=True)
 class Prediction:
@@ -89,7 +92,7 @@ def _predict(
     if len(calibration_rows) >= 30 and len({row.y for row in calibration_rows}) == 2:
         calibration_raw = model.predict_proba([row.x for row in calibration_rows])[:, 1]
         calibration_logits = [[_logit(float(value))] for value in calibration_raw]
-        calibrator = LogisticRegression(C=1e6, solver="lbfgs", max_iter=1000)
+        calibrator = LogisticRegression(C=PLATT_REGULARIZATION_C, solver="lbfgs", max_iter=1000)
         calibrator.fit(calibration_logits, [row.y for row in calibration_rows])
         calibration_method = "platt_time_tail"
 

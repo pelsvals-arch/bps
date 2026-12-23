@@ -125,7 +125,7 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 
 ## EXP-009 — Explicit insufficient-history status for holdout windows
 
-**Status:** implemented in the isolated candidate; regression test added; CI validation pending.
+**Status:** implemented; regression test passed in isolated CI on merge commit `3d5d7810f8bf70f3301a60bc86051774359e5b7b` (run `51375934732`).
 
 - **Root cause:** the CLI defaults to a 180-day final holdout. The owner-provided legacy export spans only 82 calendar dates (2026-09-26 through 2026-12-16), so the requested holdout covers every observation and leaves no training history. The old result only surfaced generic insufficient-data counts, without a top-level reason or the date-span/request details.
 - **Hypothesis:** explicit preflight status will prevent empty OOF/holdout metrics from being misread as a model result or an execution failure.
@@ -134,3 +134,28 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - **Validation:** a synthetic 12-date dataset requested with a 30-day holdout must return the explicit status and zero predictions. The legacy 82-day dataset is the real-world triggering example.
 - **Risk:** callers must inspect split_info.status; no model or data behavior changes when the requested window is feasible.
 - **Acceptance:** lint/tests pass; short history is explicit; no holdout shortening or leakage is introduced. This is an evaluation reliability fix, not a forecast-accuracy improvement.
+
+
+## EXP-010 — Regularized time-tail Platt calibration
+
+**Status:** candidate implemented in the isolated branch; unit regression added; this ablation is exploratory and requires a fresh untouched future holdout.
+
+- **Root cause:** the current Platt calibrator used \`LogisticRegression(C=1e6)\`, effectively an unregularized fit on the last 20% of each training fold. On the legacy export, the first OOF fold had only 253 training matches and a small calibration tail; the fit became unstable (fold Log Loss 0.9783, calibration slope 0.135 overall).
+- **Dataset fingerprint:** CSV SHA-256 \`14f8dc43bccf9e63c8a6426548f39707f0e6c6e3b7db98f006ff7121e3fd0ace\`; source snapshot SHA-256 \`e5211ce0d99d4dc18f8ff80a604d4c512c571e0e4cbdd45bfd228dd36721a6bd\`; legacy manifest schema 1.0; 27,096 matches; 82 dates; 2026-09-26 to 2026-12-16.
+- **Data limitations:** 27,066/27,096 rows are tour OTHER; ATP 15, WTA 15, Challenger 0, ITF 0. Surface is unknown for all rows. No odds were included. All 27,096 tournament_id values equal match_id and therefore are not usable tournament identifiers. All participant IDs are name-based. This sample cannot support reliable tour/surface/market segmentation.
+- **Design:** expanding prequential features; 5 OOF folds, 60 OOF dates, n=22,840; min_train=250, test_days=14, holdout_days=14, embargo=0, logistic C=0.1, seed=17. Date-cluster paired bootstrap, 1,000 draws. Calibration was fit only on each fold's chronological training tail. The previously inspected 14-day final holdout is marked consumed and was not used to select this calibration setting.
+- **OOF comparison (all models on the same 22,840 predictions):**
+
+| Model | Log Loss | Brier | ECE | AUC | Accuracy | Calibration intercept / slope |
+|---|---:|---:|---:|---:|---:|---:|
+| Elo | 0.68251 | 0.24475 | 0.02626 | 0.58527 | 0.55836 | -0.0076 / 1.7622 |
+| Logistic, raw | 0.68444 | 0.24571 | 0.03101 | 0.57941 | 0.55499 | -0.1012 / 0.8185 |
+| Platt C=1e6 | 0.74451 | 0.25629 | 0.04218 | 0.58208 | 0.56156 | +0.0165 / 0.1354 |
+| Platt C=1.0 | 0.67911 | 0.24311 | 0.00805 | 0.58729 | 0.55714 | -0.0148 / 0.9315 |
+
+- **Paired date-cluster uncertainty:** C=1.0 vs raw logistic mean Log Loss difference -0.00533, 95% interval [-0.00754, -0.00325]; C=1.0 vs Elo -0.00339, interval [-0.00757, +0.00071] (includes zero). Raw logistic vs Elo +0.00193, interval [-0.00322, +0.00706]. Thus regularized calibration clearly improves on the raw logistic candidate in this diagnostic, but it is not proven better than Elo.
+- **Fold stability:** calibrated Log Loss was 0.69777, 0.69197, 0.68127, 0.65161 and 0.63617 across folds 1–5; Elo was 0.69400, 0.68515, 0.68189, 0.67045 and 0.66990. The candidate still loses to Elo on the first two folds and the aggregate difference vs Elo is statistically uncertain.
+- **Alternatives tested:** C=0.1 produced OOF Log Loss 0.67889 and slope 1.061; C=1.0 was selected as the less aggressive departure from a conventional regularized fit. Raising the minimum calibration sample threshold to 250 did not improve the result (Log Loss 0.68303), suggesting regularization, not merely skipping early calibration, was the important change.
+- **Implementation:** calibrator C is now a named constant \`PLATT_REGULARIZATION_C=1.0\`; the synthetic test verifies the time-tail calibration path uses the regularized estimator and emits finite probabilities.
+- **Reproducibility caveat:** the numeric ablation above was produced by an isolated exploratory reproduction of the reviewed feature/walk-forward logic against the legacy export, not by the committed CLI runner. It is diagnostic evidence, not an official benchmark artifact. The code change and regression test still require isolated CI. Re-run the official pipeline against a fresh schema-1.2 export before any model conclusion.
+- **Acceptance:** current isolated CI passes; on a fresh snapshot the official runner must reproduce stable calibration across multiple rolling folds and a new independent holdout. Candidate promotion requires probability metrics vs Elo and production with paired uncertainty; no CLV or market claim is possible from this dataset.

@@ -1,0 +1,153 @@
+{
+  "experiment": "EXP-010",
+  "status": "exploratory_diagnostic_not_official_runner",
+  "dataset": {
+    "csv_sha256": "14f8dc43bccf9e63c8a6426548f39707f0e6c6e3b7db98f006ff7121e3fd0ace",
+    "source_snapshot_sha256": "e5211ce0d99d4dc18f8ff80a604d4c512c571e0e4cbdd45bfd228dd36721a6bd",
+    "legacy_manifest_schema": "1.0",
+    "rows": 27096,
+    "unique_dates": 82,
+    "date_start": "2026-09-26",
+    "date_end": "2026-12-16",
+    "tour_counts": {
+      "OTHER": 27066,
+      "ATP": 15,
+      "WTA": 15,
+      "CHALLENGER": 0,
+      "ITF": 0
+    },
+    "surface": "unknown",
+    "market_odds_included": false,
+    "tournament_id_equals_match_id_rows": 27096,
+    "name_based_ids": true
+  },
+  "config": {
+    "min_train": 250,
+    "test_days": 14,
+    "holdout_days": 14,
+    "embargo_days": 0,
+    "logistic_C": 0.1,
+    "seed": 17,
+    "bootstrap_samples": 1000,
+    "folds": 5,
+    "oof_dates": 60,
+    "oof_n": 22840,
+    "calibration_tail_fraction": 0.2,
+    "calibration_min_rows": 30,
+    "calibration_C_candidates": [
+      1000000,
+      1,
+      0.1
+    ],
+    "selected_candidate_C": 1
+  },
+  "oof": {
+    "elo": {
+      "log_loss": 0.6825092685,
+      "brier": 0.2447513851,
+      "ece": 0.0262574611,
+      "auc": 0.5852683839,
+      "accuracy": 0.5583625219,
+      "calibration_intercept": -0.0076154,
+      "calibration_slope": 1.7622005
+    },
+    "logistic_raw": {
+      "log_loss": 0.6844408889,
+      "brier": 0.245712761,
+      "ece": 0.0310061826,
+      "auc": 0.5794070516,
+      "accuracy": 0.5549912434,
+      "calibration_intercept": -0.1012437,
+      "calibration_slope": 0.818457
+    },
+    "platt_c_1e6": {
+      "log_loss": 0.7445070264,
+      "brier": 0.256287543,
+      "ece": 0.0421771166,
+      "auc": 0.582075,
+      "accuracy": 0.561559,
+      "calibration_intercept": 0.016522,
+      "calibration_slope": 0.1353673
+    },
+    "platt_c_1": {
+      "log_loss": 0.6791143539,
+      "brier": 0.2431122304,
+      "ece": 0.0080486116,
+      "auc": 0.5872853932,
+      "accuracy": 0.5571366025,
+      "calibration_intercept": -0.0147655,
+      "calibration_slope": 0.9314813
+    }
+  },
+  "paired_date_bootstrap": {
+    "platt_c1_minus_raw": {
+      "mean_log_loss_difference": -0.0053265349,
+      "ci95": [
+        -0.0075404101,
+        -0.0032472341
+      ]
+    },
+    "platt_c1_minus_elo": {
+      "mean_log_loss_difference": -0.0033949146,
+      "ci95": [
+        -0.0075654593,
+        0.0007146027
+      ]
+    },
+    "raw_minus_elo": {
+      "mean_log_loss_difference": 0.0019316203,
+      "ci95": [
+        -0.003220138,
+        0.0070553019
+      ]
+    }
+  },
+  "folds": [
+    {
+      "fold": 1,
+      "train_n": 253,
+      "test_n": 5319,
+      "train_end": "2026-10-03",
+      "test_start": "2026-10-04",
+      "test_end_exclusive": "2026-10-18"
+    },
+    {
+      "fold": 2,
+      "train_n": 5572,
+      "test_n": 5923,
+      "train_end": "2026-10-17",
+      "test_start": "2026-10-18",
+      "test_end_exclusive": "2026-11-01"
+    },
+    {
+      "fold": 3,
+      "train_n": 11495,
+      "test_n": 5583,
+      "train_end": "2026-10-31",
+      "test_start": "2026-11-01",
+      "test_end_exclusive": "2026-11-15"
+    },
+    {
+      "fold": 4,
+      "train_n": 17078,
+      "test_n": 4595,
+      "train_end": "2026-11-14",
+      "test_start": "2026-11-15",
+      "test_end_exclusive": "2026-11-29"
+    },
+    {
+      "fold": 5,
+      "train_n": 21673,
+      "test_n": 1420,
+      "train_end": "2026-11-28",
+      "test_start": "2026-11-29",
+      "test_end_exclusive": "2026-12-03"
+    }
+  ],
+  "notes": [
+    "A previously inspected 14-day holdout is retired and was not used to choose calibration C.",
+    "Numeric ablation was exploratory reproduction of reviewed candidate logic, not the committed runner.",
+    "No market baseline, CLV, settlement, surface or meaningful tour segment results are available.",
+    "Fresh schema-1.2 export and new independent future holdout required."
+  ]
+}

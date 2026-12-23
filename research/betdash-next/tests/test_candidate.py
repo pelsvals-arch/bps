@@ -263,3 +263,52 @@ def test_walk_forward_reports_when_final_holdout_covers_entire_dataset() -> None
     assert info["requested"]["holdout_days"] == 30
     assert info["holdout"]["status"] == "holdout_window_covers_entire_dataset"
 
+
+def test_time_tail_platt_calibration_uses_regularized_logistic(monkeypatch) -> None:
+    from betdash_next import walkforward
+
+    observed_c: list[float | None] = []
+    original = walkforward.LogisticRegression
+
+    def recording_logistic(*args, **kwargs):
+        observed_c.append(kwargs.get("C"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(walkforward, "LogisticRegression", recording_logistic)
+
+    matches = []
+    for day in range(40):
+        for index in range(10):
+            player_a = f"player-a-{index}"
+            player_b = f"player-b-{index}"
+            winner = player_a if (day + index) % 2 == 0 else player_b
+            matches.append(
+                make_match(
+                    f"calibration-{day}-{index}",
+                    day,
+                    player_a,
+                    player_b,
+                    winner,
+                )
+            )
+
+    features = build_features(matches)
+    predictions = walkforward._predict(
+        features[:-10],
+        features[-10:],
+        c=0.1,
+        seed=17,
+        fold=1,
+        split="oof",
+    )
+
+    assert predictions
+    assert predictions[0].calibration_method == "platt_time_tail"
+    assert 0.1 in observed_c
+    assert walkforward.PLATT_REGULARIZATION_C in observed_c
+    assert 1e6 not in observed_c
+    assert all(
+        0.0 < prediction.p_logistic < 1.0
+        for prediction in predictions
+    )
+
