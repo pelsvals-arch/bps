@@ -225,3 +225,38 @@ def test_validate_rejects_blank_or_padded_canonical_ids(match_id, player_a, play
     with pytest.raises(DataContractError, match="invalid match or participant IDs"):
         validate([match])
 
+
+def test_walk_forward_reports_when_final_holdout_covers_entire_dataset() -> None:
+    start = datetime(2020, 1, 1, tzinfo=UTC)
+    matches = [
+        Match(
+            str(index),
+            start + timedelta(days=index),
+            "OTHER",
+            "unknown",
+            3,
+            f"a{index}",
+            f"b{index}",
+            f"a{index}" if index % 2 else f"b{index}",
+        )
+        for index in range(12)
+    ]
+    oof, holdout, folds, info = walk_forward(
+        build_features(matches),
+        min_train=2,
+        test_days=5,
+        holdout_days=30,
+    )
+
+    assert oof == []
+    assert holdout == []
+    assert folds == []
+    assert info["status"] == "insufficient_dataset_span"
+    assert info["dataset"] == {
+        "start": "2020-01-01",
+        "end": "2020-01-12",
+        "unique_dates": 12,
+    }
+    assert info["requested"]["holdout_days"] == 30
+    assert info["holdout"]["status"] == "holdout_window_covers_entire_dataset"
+

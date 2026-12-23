@@ -122,3 +122,15 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - **Risks:** a reused event ID with identical participant pair, date, score and winner could still represent a different event; this is mitigated by requiring a recognized tour and complete score, but a verified tournament key would strengthen the identity contract. This change does not invent a tournament ID or match start time.
 - **Validation:** synthetic fixtures cover safe cross-source duplicates, a valid + invalid copy, differing scores with the same winner, and conflicting winners. Snapshot read-only and source-hash invariants remain required.
 - **Acceptance:** no target is selected by source order; ambiguous groups never enter the candidate; safe duplicate groups count once while preserving every contributing source; isolated CI passes. No forecast-quality improvement is claimed until a real snapshot is re-exported and backtested.
+
+## EXP-009 — Explicit insufficient-history status for holdout windows
+
+**Status:** implemented in the isolated candidate; regression test added; CI validation pending.
+
+- **Root cause:** the CLI defaults to a 180-day final holdout. The owner-provided legacy export spans only 82 calendar dates (2026-09-26 through 2026-12-16), so the requested holdout covers every observation and leaves no training history. The old result only surfaced generic insufficient-data counts, without a top-level reason or the date-span/request details.
+- **Hypothesis:** explicit preflight status will prevent empty OOF/holdout metrics from being misread as a model result or an execution failure.
+- **Decision:** never auto-shrink a holdout. When its start is on/before the first observed date, return no predictions and status insufficient_dataset_span, including dataset bounds, unique date count and requested split parameters. CLI output now exposes split and holdout status.
+- **Alternatives:** silently shorten holdout to fit; silently continue with empty metrics. Both are rejected because they obscure or alter the validation protocol.
+- **Validation:** a synthetic 12-date dataset requested with a 30-day holdout must return the explicit status and zero predictions. The legacy 82-day dataset is the real-world triggering example.
+- **Risk:** callers must inspect split_info.status; no model or data behavior changes when the requested window is feasible.
+- **Acceptance:** lint/tests pass; short history is explicit; no holdout shortening or leakage is introduced. This is an evaluation reliability fix, not a forecast-accuracy improvement.

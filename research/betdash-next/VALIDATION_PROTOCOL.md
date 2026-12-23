@@ -10,3 +10,5 @@
 8. Require passing contract, leakage, temporal, integration, lint and CI checks; record exact commands and outputs.
 9. Only propose integration after reproducible real-data improvement on independent out-of-sample observations without unacceptable calibration/segment regression, plus a migration and rollback plan.
 10. No production DB writes, destructive migrations, merge to main or deploy. User reviews and explicitly confirms any integration.
+
+11. Preflight the requested date span before fitting. If the final holdout window starts on or before the first observed date, return status insufficient_dataset_span with the observed date range and requested split settings. Never silently shorten the holdout; choose a shorter window only through an explicit, documented experiment design before inspecting its results.

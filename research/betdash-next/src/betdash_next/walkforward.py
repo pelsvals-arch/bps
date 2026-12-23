@@ -170,6 +170,28 @@ def walk_forward(
         "train_rows": len(holdout_train),
         "status": "insufficient_training_rows",
     }
+
+    # Do not silently shrink a requested final holdout to fit a short dataset.
+    # If the holdout begins on/before the first observed date, no independent
+    # training history exists and all resulting metrics would be empty.
+    if holdout_start <= dates[0]:
+        holdout_info["status"] = "holdout_window_covers_entire_dataset"
+        return [], [], [], {
+            "status": "insufficient_dataset_span",
+            "dataset": {
+                "start": dates[0].isoformat(),
+                "end": dates[-1].isoformat(),
+                "unique_dates": len(dates),
+            },
+            "requested": {
+                "min_train": min_train,
+                "test_days": test_days,
+                "holdout_days": holdout_days,
+                "embargo_days": embargo_days,
+            },
+            "holdout": holdout_info,
+            "skipped": [],
+        }
     if len(holdout_train) >= min_train and len({row.y for row in holdout_train}) == 2:
         holdout_predictions = _predict(
             holdout_train, holdout, c, seed, 0, "final_holdout"

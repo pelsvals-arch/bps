@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> int:
         write_report(args.output, report)
         write_predictions(args.predictions, predictions)
         print(json.dumps({"status": "ok" if predictions else "insufficient_data",
+                          "split_status": report["walk_forward"]["split_info"].get("status", "ok"),
+                          "holdout_status": report["walk_forward"]["split_info"].get("holdout", {}).get("status"),
                           "oof": report["walk_forward"]["oof_predictions"],
                           "holdout": report["walk_forward"]["holdout_predictions"],
                           "report": args.output, "predictions": args.predictions}, indent=2))
