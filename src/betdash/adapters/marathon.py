@@ -25,7 +25,7 @@ from betdash.normalize.models import RawOdd
 logger = logging.getLogger(__name__)
 
 ADAPTER_VERSION = "marathon_api/1"
-TIMEOUT_SECONDS = 10.0
+TIMEOUT_SECONDS = 6.0
 _SUPPORTED_SPORTS = {"tennis"}
 _SPORT_ALIASES = {
     "tennis": "tennis",
@@ -65,6 +65,7 @@ class MarathonAdapter:
         self.bookmaker = "marathon"
         self.settings = settings
         self._client = client
+        self._owns_client = client is None
         self._health = AdapterHealth(
             bookmaker=self.bookmaker,
             status="degraded",
@@ -72,6 +73,23 @@ class MarathonAdapter:
             error_count=0,
             adapter_version=ADAPTER_VERSION,
         )
+
+    def _ensure_client(self) -> httpx.Client:
+        if self._client is None:
+            # Persistent client: reuse the TLS connection across 2-minute polls.
+            self._client = httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True)
+            self._owns_client = True
+        return self._client
+
+    def _reset_owned_client(self) -> None:
+        if not self._owns_client or self._client is None:
+            return
+        try:
+            self._client.close()
+        except Exception:
+            logger.debug("marathon: failed to close http client", exc_info=True)
+        finally:
+            self._client = None
 
     def parse_fixture(self, html_text: str) -> list[RawOdd]:
         """Extract match-winner quotes from Marathon SSR HTML."""
@@ -128,8 +146,7 @@ class MarathonAdapter:
     def fetch_snapshot(self) -> list[RawOdd]:
         """Fetch the public line and parse it, degrading on failure."""
 
-        client = self._client or httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True)
-        owns_client = self._client is None
+        client = self._ensure_client()
         try:
             host = self.settings.bookmaker_hosts.get(
                 self.bookmaker, "https://new.marathonbet.ru"
@@ -144,13 +161,13 @@ class MarathonAdapter:
                     raise ValueError("marathon content blocked or unrecognized")
             self._mark_success()
             return rows
-        except Exception:
+        except Exception as exc:
             logger.warning("marathon: fetch_snapshot failed", exc_info=True)
             self._mark_failure()
+            if isinstance(exc, httpx.TransportError):
+                # A stalled/poisoned connection would fail every later poll.
+                self._reset_owned_client()
             return []
-        finally:
-            if owns_client:
-                client.close()
 
     def parse_json(self, payload: dict[str, Any]) -> list[RawOdd]:
         observed_at = datetime.now(timezone.utc)

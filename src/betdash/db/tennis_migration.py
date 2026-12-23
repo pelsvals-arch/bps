@@ -35,7 +35,10 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
 def prepare_connection(conn: sqlite3.Connection) -> None:
     """Make a live migration safe under concurrent readers/writers."""
     conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.execute("PRAGMA foreign_keys = ON")
+    row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    if row and int(row[0]):
+        raise RuntimeError("database is busy; WAL checkpoint could not complete")
 
 
 def _purge_predicate(conn: sqlite3.Connection, table: str) -> str | None:
@@ -46,7 +49,15 @@ def _purge_predicate(conn: sqlite3.Connection, table: str) -> str | None:
     if "sport" in cols:
         parts.append("(sport IS NULL OR sport <> 'tennis')")
     if "event_uid" in cols:
-        parts.append("event_uid IN (SELECT event_uid FROM _purge_uids)")
+        parts.append("(event_uid IS NULL OR event_uid IN (SELECT event_uid FROM _purge_uids))")
+    if "prediction_event_uid" in cols:
+        parts.append(
+            "(prediction_event_uid IS NULL OR prediction_event_uid IN (SELECT event_uid FROM _purge_uids))"
+        )
+    if "result_event_uid" in cols:
+        parts.append(
+            "(result_event_uid IS NULL OR result_event_uid IN (SELECT event_uid FROM _purge_uids))"
+        )
     return " OR ".join(parts) if parts else None
 
 
@@ -81,7 +92,7 @@ def archive_and_purge_non_tennis(repo: Repository, archive_path: Path) -> dict[s
             ).fetchone()
             if row and row[0]:
                 conn.execute(
-                    f"CREATE TABLE archive.{_quote(table)} ({row[0].split('(', 1)[1] if '(' in row[0] else ''}"
+                    f"CREATE TABLE archive.{_quote(table)} AS SELECT * FROM main.{_quote(table)} WHERE 0"
                 )
 
         conn.execute(

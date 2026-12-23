@@ -11,6 +11,7 @@ from betdash.normalize.name_resolver import (
     SackmannNameResolver,
     _clean_name,
     _initial_compatible,
+    _norm_forms,
     _surname_initial,
     resolve_event_ids,
 )
@@ -180,3 +181,15 @@ def test_resolve_event_ids_returns_none_for_unresolvable_half_mapped_or_undated_
     )
     assert resolved is not None
     assert resolved.participant_ids == ("name:A B", "name:C D")
+
+
+def test_norm_forms_is_cached_for_repeated_input() -> None:
+    text = "Ivanov Ivan Ivanovich"
+    first = _norm_forms(text)
+    second = _norm_forms(text)
+    assert first is second
+    assert isinstance(first, tuple)
+
+
+def test_norm_forms_different_input_returns_different_result() -> None:
+    assert _norm_forms("Ivanov Ivan") != _norm_forms("Petrov Petr")

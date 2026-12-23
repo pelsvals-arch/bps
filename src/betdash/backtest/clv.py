@@ -77,10 +77,20 @@ def clv_split(
     return {"clv": total, "margin": margin, "movement": movement}
 
 
-def backfill_clv(repo: Repository) -> int:
+_CLV_WRITE_CHUNK = 1000
+
+
+def backfill_clv(repo: Repository, *, chunk_size: int = _CLV_WRITE_CHUNK) -> int:
+    """Fill closing odds/CLV for predictions whose closing line changed.
+
+    Only predictions with a missing CLV or a different stored closing price are
+    candidates, and updates are committed in chunks. Keeping each transaction
+    short means the collector and trainer wait seconds instead of minutes for
+    SQLite's single write lock.
+    """
     with repo.connection() as conn:
         rows = conn.execute("""
-            SELECT p.prediction_id,p.odds_decimal,
+            SELECT p.prediction_id,p.odds_decimal,p.closing_odds,
                    c.odds_closing
             FROM predictions p
             LEFT JOIN closing_lines c
@@ -88,20 +98,23 @@ def backfill_clv(repo: Repository) -> int:
              AND (c.line=p.line OR (c.line IS NULL AND p.line IS NULL))
              AND c.outcome=p.outcome
             WHERE p.odds_decimal IS NOT NULL
+              AND (p.clv IS NULL OR p.closing_odds IS NOT c.odds_closing)
         """).fetchall()
     updates = [
         (row["odds_closing"], clv, row["prediction_id"])
         for row in rows
         if (clv := compute_clv(row["odds_decimal"], row["odds_closing"])) is not None
     ]
-    with repo.connection() as conn:
-        conn.executemany(
-            "UPDATE predictions SET closing_odds=?, clv=? WHERE prediction_id=?", updates
-        )
-        conn.commit()
-    filled = sum(1 for u in updates if u[1] is not None)
-    logger.info("Backfilled CLV for %d/%d predictions", filled, len(updates))
-    return filled
+    step = max(1, int(chunk_size))
+    for start in range(0, len(updates), step):
+        with repo.connection() as conn:
+            conn.executemany(
+                "UPDATE predictions SET closing_odds=?, clv=? WHERE prediction_id=?",
+                updates[start : start + step],
+            )
+            conn.commit()
+    logger.info("Backfilled CLV for %d predictions", len(updates))
+    return len(updates)
 
 
 def _pct(values, p):

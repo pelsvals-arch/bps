@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from betdash.markets.de_vig import implied_probs
+from betdash.markets.de_vig import implied_probs, is_sane_book
 from betdash.tennis.live import (
     LiveState,
     handicap_probability,
@@ -186,6 +186,8 @@ def value_signals(
     signals: list[ValueSignal] = []
     for quote in quotes:
         if live_only and not quote.live:
+            continue
+        if not is_sane_book([quote.odds1, quote.odds2]):
             continue
         model = probabilities.get(quote.key) or probabilities.get(quote.market)
         if not model:

@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timedelta, timezone
 
+from _sqlite import sqlite_connection
 from betdash.db.repository import Repository, Snapshot
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
 
 
 def history(db_path, event_uid="e1"):
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_connection(db_path) as conn:
         return conn.execute(
             "SELECT odds_decimal, observed_at FROM odds_snapshots WHERE event_uid = ? ORDER BY id",
             (event_uid,),

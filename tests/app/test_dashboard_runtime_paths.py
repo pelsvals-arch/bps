@@ -111,6 +111,14 @@ def test_default_adapters_skips_adapters_that_fail_to_construct(monkeypatch):
     monkeypatch.setitem(sys.modules, "betdash.adapters.json_family", json_family)
     monkeypatch.setitem(sys.modules, "betdash.adapters.marathon", marathon)
     monkeypatch.setitem(sys.modules, "betdash.adapters.winline", winline)
+    polymarket = ModuleType("betdash.adapters.polymarket")
+
+    class PolymarketAdapter:
+        def __init__(self, settings):
+            raise RuntimeError("broken polymarket adapter")
+
+    polymarket.PolymarketAdapter = PolymarketAdapter
+    monkeypatch.setitem(sys.modules, "betdash.adapters.polymarket", polymarket)
 
     adapters = dashboard.default_adapters(object())
 
@@ -123,6 +131,7 @@ def test_default_adapters_survives_missing_json_family_symbol(monkeypatch):
     monkeypatch.setitem(sys.modules, "betdash.adapters.json_family", broken)
     monkeypatch.setitem(sys.modules, "betdash.adapters.marathon", None)
     monkeypatch.setitem(sys.modules, "betdash.adapters.winline", None)
+    monkeypatch.setitem(sys.modules, "betdash.adapters.polymarket", None)
 
     assert dashboard.default_adapters(object()) == []
 

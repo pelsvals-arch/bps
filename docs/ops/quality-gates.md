@@ -16,5 +16,8 @@ Notes:
 - `pytest` enforces coverage (`--cov=betdash --cov-fail-under=60`, see `pyproject.toml`).
 - `pyright` uses `typeCheckingMode=basic` over `src/`.
 - `pip-audit` may report vulnerabilities in the local toolchain environment (e.g. `setuptools`); fix by upgrading the affected tool/package in the environment and re-running.
+- `uv run pip check` is clean for the project venv. Non-project tools that pin older transitive deps (`tabpfn-client`, `browser-use`, `browser-harness`) are kept in `~/.venvs/betdash-tools` (see `docs/ops/tools-venv.md`).
 
 Model/backtest sanity review checklist: `docs/ops/backtest-sanity-checklist.md`.
+
+SQLite audit/repair/recovery runbook: `docs/ops/db-maintenance.md` (commands `db-audit`, `repair-db`, `rebuild-db`, `compact-snapshots`, `prune-artifacts`).

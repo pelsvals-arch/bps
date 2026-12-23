@@ -98,6 +98,7 @@ class Collector:
         self.adapters = adapters
         self.registry = registry
         self._scheduler: BackgroundScheduler | None = None
+        self._executor: ThreadPoolExecutor | None = None
         self._lock = Lock()
         self._adapter_locks: dict[int, Lock] = {}
         self._adapter_locks_guard = Lock()
@@ -380,31 +381,40 @@ class Collector:
             lock.release()
 
     def _fetch_all_adapters(
-        self, timeout: float = 120.0
+        self, timeout: float = 90.0
     ) -> list[tuple[Any, str, list[RawOdd] | None, str | None]]:
-        """Fetch all adapters concurrently, preserving submission order."""
+        """Fetch all adapters concurrently, preserving submission order.
+
+        Reuses a single ThreadPoolExecutor across polls instead of creating
+        and tearing one down on every call.
+        """
         if not self.adapters:
             return []
 
-        pool = ThreadPoolExecutor(max_workers=min(4, len(self.adapters)))
-        try:
-            future_map = {
-                pool.submit(self._fetch_with_retry, adapter): adapter for adapter in self.adapters
-            }
-            done, not_done = wait(future_map.keys(), timeout=timeout)
-            results: list[tuple[Any, str, list[RawOdd] | None, str | None]] = []
-            for future, adapter in future_map.items():
-                bookmaker = self._bookmaker(adapter)
-                if future in done:
-                    try:
-                        results.append(future.result())
-                    except Exception as exc:
-                        results.append((adapter, bookmaker, None, f"{type(exc).__name__}: {exc}"))
-                else:
-                    results.append((adapter, bookmaker, None, "fetch_timeout"))
-            return results
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=min(4, len(self.adapters)))
+        pool = self._executor
+
+        future_map: dict[Any, Any] = {}
+        results: list[tuple[Any, str, list[RawOdd] | None, str | None]] = []
+        for adapter in self.adapters:
+            bookmaker = self._bookmaker(adapter)
+            lock = self._adapter_lock(adapter)
+            if lock.locked():
+                results.append((adapter, bookmaker, None, "fetch_in_progress"))
+                continue
+            future_map[pool.submit(self._fetch_with_retry, adapter)] = adapter
+        done, not_done = wait(future_map.keys(), timeout=timeout)
+        for future, adapter in future_map.items():
+            bookmaker = self._bookmaker(adapter)
+            if future in done:
+                try:
+                    results.append(future.result())
+                except Exception as exc:
+                    results.append((adapter, bookmaker, None, f"{type(exc).__name__}: {exc}"))
+            else:
+                results.append((adapter, bookmaker, None, "fetch_timeout"))
+        return results
 
     def _normalize_fetched(
         self, adapter: Any, raw_odds: list[RawOdd], run_id: str | None = None
@@ -480,8 +490,10 @@ class Collector:
                 "source_event_id": str(getattr(r, "source_event_id", "") or ""),
                 "market": str(getattr(r, "market", "") or ""),
                 "outcome": str(getattr(r, "outcome", "") or ""),
-                "line": (None if getattr(r, "line", None) is None else float(getattr(r, "line"))),
-                "odds_decimal": float(getattr(r, "odds_decimal", 0.0)),
+                "line": (
+                    None if (line_value := getattr(r, "line", None)) is None else float(line_value)
+                ),
+                "odds_decimal": float(getattr(r, "odds_decimal", None) or 0.0),
             }
             for r in raw_odds[:500]
         ]
@@ -550,8 +562,12 @@ class Collector:
         with self._lock:
             scheduler = self._scheduler
             self._scheduler = None
+            executor = self._executor
+            self._executor = None
         if scheduler is not None:
             scheduler.shutdown(wait=False)
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
 
     def health(self) -> list[AdapterHealth]:
         """Return current adapter health known to collector/repository."""

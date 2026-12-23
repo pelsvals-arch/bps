@@ -3,7 +3,11 @@ import math
 
 import pytest
 
-from betdash.analytics.forecast_quality import _market_pairs, forecast_quality_report
+from betdash.analytics.forecast_quality import (
+    _closing_pairs,
+    _market_pairs,
+    forecast_quality_report,
+)
 from betdash.db.repository import Repository, init_db
 
 
@@ -63,6 +67,79 @@ def test_forecast_quality_report_scores_model_and_market(tmp_path):
     assert math.isclose(report["model"]["brier"], 0.36)
     assert report["market"]["n"] == 2
     assert math.isclose(report["market"]["brier_market"], 0.25)
+
+
+def test_forecast_quality_report_compares_model_with_closing_line(tmp_path):
+    repo = _seed(tmp_path / "closing.db")
+    with repo.connection() as conn:
+        conn.execute("UPDATE predictions SET closing_odds=3.0 WHERE prediction_id='q1'")
+        conn.execute("UPDATE predictions SET closing_odds=1.4 WHERE prediction_id='q2'")
+
+    report = forecast_quality_report(repo)
+
+    closing = report["closing"]
+    assert closing["n"] == 2
+    # 3.0/1.4 -> fair p1=0.318, p2=0.682; model (0.4/0.6) is closer to the
+    # actual result (p1 won), so it beats the closing line on log-loss.
+    assert closing["beats_closing_log_loss"] is True
+    assert closing["delta_log_loss"] > 0
+    fair_p1 = (1.0 / 3.0) / (1.0 / 3.0 + 1.0 / 1.4)
+    assert closing["log_loss_market"] == pytest.approx(-math.log(fair_p1), abs=1e-9)
+
+
+def test_closing_pairs_skips_incomplete_and_implausible_quotes():
+    rows = [
+        # complete sane closing pair
+        {
+            "event_uid": "e1",
+            "market": "match_winner",
+            "outcome": "p1",
+            "closing_odds": 1.8,
+            "actual": 1,
+            "model_prob": 0.6,
+        },
+        {
+            "event_uid": "e1",
+            "market": "match_winner",
+            "outcome": "p2",
+            "closing_odds": 2.2,
+            "actual": 0,
+            "model_prob": 0.4,
+        },
+        # one-sided closing quote
+        {
+            "event_uid": "e2",
+            "market": "match_winner",
+            "outcome": "p1",
+            "closing_odds": 1.9,
+            "actual": 1,
+            "model_prob": 0.5,
+        },
+        # implausible (stale/mismatched) closing pair
+        {
+            "event_uid": "e3",
+            "market": "match_winner",
+            "outcome": "p1",
+            "closing_odds": 2.5,
+            "actual": 1,
+            "model_prob": 0.5,
+        },
+        {
+            "event_uid": "e3",
+            "market": "match_winner",
+            "outcome": "p2",
+            "closing_odds": 2.5,
+            "actual": 0,
+            "model_prob": 0.5,
+        },
+    ]
+
+    pairs = _closing_pairs(rows)
+
+    assert len(pairs) == 2
+    assert pairs[0][0] == pytest.approx(0.6)
+    assert pairs[0][1] == pytest.approx(0.55)
+    assert pairs[0][2] == 1
 
 
 def test_forecast_quality_report_reports_coverage_by_market(tmp_path):

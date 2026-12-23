@@ -113,13 +113,73 @@ def test_backfill_clv_is_idempotent(tmp_path):
         )
 
     assert backfill_clv(repo) == 1
-    assert backfill_clv(repo) == 1
+    # Unchanged closing prices are not rewritten on the next hourly pass.
+    assert backfill_clv(repo) == 0
     with repo.connection() as conn:
         row = conn.execute(
             "SELECT closing_odds, clv FROM predictions WHERE prediction_id='p1'"
         ).fetchone()
     assert row["closing_odds"] == pytest.approx(1.8)
     assert row["clv"] == pytest.approx(compute_clv(2.0, 1.8))
+
+
+def test_backfill_clv_recomputes_moved_closing_line(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()
+    with repo.connection() as conn:
+        conn.execute(
+            "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,"
+            "odds_decimal,observed_at,created_at) VALUES "
+            "('p1','e1','match_winner','p1',0.6,2.0,?,?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO closing_lines(event_uid,market,line,outcome,odds_closing,bookmaker,"
+            "captured_at) VALUES ('e1','match_winner',NULL,'p1',1.8,'bk',?)",
+            (now,),
+        )
+        conn.commit()
+
+    assert backfill_clv(repo) == 1
+    with repo.connection() as conn:
+        conn.execute(
+            "UPDATE closing_lines SET odds_closing=1.9 "
+            "WHERE event_uid='e1' AND market='match_winner' AND outcome='p1'"
+        )
+        conn.commit()
+
+    assert backfill_clv(repo) == 1
+    with repo.connection() as conn:
+        row = conn.execute(
+            "SELECT closing_odds, clv FROM predictions WHERE prediction_id='p1'"
+        ).fetchone()
+    assert row["closing_odds"] == pytest.approx(1.9)
+    assert row["clv"] == pytest.approx(compute_clv(2.0, 1.9))
+
+
+def test_backfill_clv_chunks_writes_without_losing_rows(tmp_path):
+    repo = Repository(str(tmp_path / "b.sqlite"))
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()
+    with repo.connection() as conn:
+        for index in range(3):
+            conn.execute(
+                "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,"
+                "odds_decimal,observed_at,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (f"p{index}", "e1", "match_winner", "p1", 0.6, 2.0, now, now),
+            )
+        conn.execute(
+            "INSERT INTO closing_lines(event_uid,market,line,outcome,odds_closing,bookmaker,"
+            "captured_at) VALUES ('e1','match_winner',NULL,'p1',1.8,'bk',?)",
+            (now,),
+        )
+        conn.commit()
+
+    assert backfill_clv(repo, chunk_size=1) == 3
+    with repo.connection() as conn:
+        filled = conn.execute("SELECT COUNT(*) FROM predictions WHERE clv IS NOT NULL").fetchone()[
+            0
+        ]
+    assert filled == 3
 
 
 def test_clv_split_with_fair_probs():

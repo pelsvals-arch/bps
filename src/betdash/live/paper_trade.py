@@ -200,16 +200,47 @@ def settle_records(
     return settled
 
 
+def _match_clusters(settled: list[PaperSignal]) -> list[list[PaperSignal]] | None:
+    """Group settled signals by match for clustered resampling.
+
+    Several signals from one match share the same players, score path and
+    price feed, so treating them as independent rows makes confidence
+    intervals overconfident. Returns None when fewer than two distinct matches
+    exist (the only sensible fallback there is per-signal resampling).
+    """
+    clusters: dict[str, list[PaperSignal]] = {}
+    for index, item in enumerate(settled):
+        key = item.match_id or f"__signal__{index}"
+        clusters.setdefault(key, []).append(item)
+    if len(clusters) < 2 or all(len(cluster) == 1 for cluster in clusters.values()):
+        return None
+    return list(clusters.values())
+
+
+def _bootstrap_samples(
+    settled: list[PaperSignal], *, samples: int, seed: int
+) -> list[list[PaperSignal]]:
+    """Draw deterministic bootstrap replicates, whole matches when available."""
+    rng = random.Random(seed)
+    clusters = _match_clusters(settled)
+    draws: list[list[PaperSignal]] = []
+    for _ in range(samples):
+        if clusters is not None:
+            chosen = [clusters[rng.randrange(len(clusters))] for _ in clusters]
+            draws.append([item for cluster in chosen for item in cluster])
+        else:
+            draws.append([settled[rng.randrange(len(settled))] for _ in settled])
+    return draws
+
+
 def _bootstrap_roi_ci(
     settled: list[PaperSignal], bankroll: float, *, samples: int = 2000, seed: int = 7
 ) -> tuple[float, float] | None:
-    """Percentile CI for ROI, resampling settled signals with a fixed seed."""
+    """Percentile CI for ROI, resampling whole matches when possible."""
     if not settled:
         return None
-    rng = random.Random(seed)
     values: list[float] = []
-    for _ in range(samples):
-        sample = [settled[rng.randrange(len(settled))] for _ in settled]
+    for sample in _bootstrap_samples(settled, samples=samples, seed=seed):
         staked = sum(item.kelly_fraction * bankroll for item in sample)
         pnl = sum(
             item.kelly_fraction * bankroll * (item.odds - 1.0)
@@ -225,16 +256,44 @@ def _bootstrap_roi_ci(
 def _bootstrap_hit_rate_ci(
     settled: list[PaperSignal], *, samples: int = 2000, seed: int = 7
 ) -> tuple[float, float] | None:
-    """Percentile CI for hit rate, resampling settled signals with a fixed seed."""
+    """Percentile CI for hit rate, resampling whole matches when possible."""
     if not settled:
         return None
-    rng = random.Random(seed)
     values: list[float] = []
-    for _ in range(samples):
-        sample = [settled[rng.randrange(len(settled))] for _ in settled]
+    for sample in _bootstrap_samples(settled, samples=samples, seed=seed):
         values.append(sum(1 for item in sample if item.status == "won") / len(sample))
     values.sort()
     return values[int(0.025 * samples)], values[min(samples - 1, int(0.975 * samples))]
+
+
+def _kelly_compounded(settled: list[PaperSignal], bankroll: float) -> dict[str, Any]:
+    """Fractional-Kelly bankroll path (stake is ``kelly_fraction * balance``)."""
+    start = max(float(bankroll), 0.0)
+    balance = start
+    peak = start
+    max_drawdown_pct = 0.0
+    bets = 0
+    for item in settled:
+        if balance <= 0.0:
+            break
+        bets += 1
+        fraction = min(max(float(item.kelly_fraction), 0.0), 1.0)
+        stake = balance * fraction
+        if item.status == "won":
+            balance += stake * (float(item.odds) - 1.0)
+        else:
+            balance -= stake
+        peak = max(peak, balance)
+        if peak > 0.0:
+            max_drawdown_pct = max(max_drawdown_pct, (peak - balance) / peak)
+    return {
+        "bets": bets,
+        "bankroll_start": round(start, 2),
+        "final_bankroll": round(balance, 2),
+        "growth_x": (balance / start) if start > 0.0 else None,
+        "max_drawdown_pct": max_drawdown_pct,
+        "busted": bool(start > 0.0 and balance <= 0.0),
+    }
 
 
 def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[str, Any]:
@@ -357,6 +416,8 @@ def summarize(records: Iterable[PaperSignal], bankroll: float = 1000.0) -> dict[
         "roi": pnl / staked if staked else None,
         "roi_ci95": _bootstrap_roi_ci(settled, bankroll),
         "hit_rate_ci95": _bootstrap_hit_rate_ci(settled),
+        "bootstrap_unit": "match" if _match_clusters(settled) is not None else "signal",
+        "kelly_compounded": _kelly_compounded(settled, bankroll),
         "by_market": by_market,
         "by_edge": by_edge,
         "by_prior_source": by_prior_source,

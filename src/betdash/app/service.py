@@ -57,15 +57,15 @@ def render_unit() -> str:
     log_dir = logs_dir()
     db_path = _db_path()
     dashboard_page = root / "src/betdash/app/dashboard_page.py"
-    # systemd: WorkingDirectory/StandardOutput append paths are quoted to
-    # handle spaces in project paths; ExecStart already quotes its arguments.
+    # systemd path settings consume the rest of the line, so quoting would make
+    # the quotes part of the path (and break paths with spaces). Leave them bare.
     return f"""[Unit]
 Description=BetDash dashboard (background worker is separate)
 After=network-online.target
 Wants=network-online.target
 [Service]
 Type=simple
-WorkingDirectory="{root}"
+WorkingDirectory={root}
 Environment="PYTHONPATH={src}"
 Environment="DB_PATH={db_path}"
 Environment=PYTHONUNBUFFERED=1
@@ -73,8 +73,8 @@ Environment=DASHBOARD_WORKERS_ENABLED=0
 ExecStart="{py}" -m streamlit run "{dashboard_page}" --server.headless true --server.address 127.0.0.1 --server.port 8501
 Restart=always
 RestartSec=10
-StandardOutput=append:"{log_dir / "betdash-service.log"}"
-StandardError=append:"{log_dir / "betdash-service.err.log"}"
+StandardOutput=append:{log_dir / "betdash-service.log"}
+StandardError=append:{log_dir / "betdash-service.err.log"}
 [Install]
 WantedBy=default.target
 """
@@ -283,7 +283,9 @@ def service_status() -> dict[str, object]:
 
     # Get status of main service
     main_status = _systemctl(
-        "show", SERVICE_NAME, "--property=ActiveState,SubState,Description,EnabledState"
+        "show",
+        SERVICE_NAME,
+        "--property=LoadState,ActiveState,SubState,Description,EnabledState,UnitFileState",
     )
 
     # Get status of worker service
@@ -309,7 +311,7 @@ def service_status() -> dict[str, object]:
                 key, value = line.split("=", 1)
                 parsed_props[key] = value
 
-    # Проверим, что ActiveState возвращается как строка, а не булево значение
+    # ActiveState is a string, not a boolean.
     active_state = "inactive"
     if main_status.stdout:
         for line in main_status.stdout.split("\n"):
@@ -317,7 +319,7 @@ def service_status() -> dict[str, object]:
                 active_state = line.split("=", 1)[1]
                 break
 
-    # Проверим, что EnabledState возвращается как строка, а не булево значение
+    # EnabledState is a string, not a boolean.
     enabled_state = "disabled"
     if main_status.stdout:
         for line in main_status.stdout.split("\n"):
@@ -325,24 +327,33 @@ def service_status() -> dict[str, object]:
                 enabled_state = line.split("=", 1)[1]
                 break
 
-    # Если EnabledState не найден, проверим через systemctl is-enabled
+    # If EnabledState is missing, fall back to systemctl is-enabled.
     if enabled_state == "disabled" and main_status.stdout:
-        # Вызовем systemctl is-enabled для получения реального значения
+        # Ask systemd for the real enabled state.
         is_enabled_result = _systemctl("is-enabled", SERVICE_NAME)
         if is_enabled_result.stdout and "enabled" in is_enabled_result.stdout.lower():
             enabled_state = "enabled"
 
+    load_state = parsed_props.get("LoadState", "unknown")
+    unit_file_state = parsed_props.get("UnitFileState", "unknown")
+    service_ok = load_state == "loaded" and active_state == "active"
+
     return {
-        "ok": True,
+        "ok": service_ok,
         "systemctl": True,
         "installed": service_installed,
-        "active": active_state,  # Возвращаем строку, а не булево значение
-        "enabled": enabled_state,  # Возвращаем строку, а не булево значение
+        "active": active_state,
+        "enabled": enabled_state,
+        "load_state": load_state,
+        "unit_file_state": unit_file_state,
         "props": parsed_props,
         "rc": {"active": 0, "enabled": 0, "show": main_status.returncode},
         "service": {
             "installed": service_installed,
-            "active": active_state,  # Возвращаем строку, а не булево значение
+            "active": active_state,
+            "load_state": load_state,
+            "unit_file_state": unit_file_state,
+            "ok": service_ok,
             "status": main_status.stdout.strip() if main_status.stdout else "unknown",
             "props": parsed_props,
             "rc": {"active": 0, "enabled": 0, "show": main_status.returncode},

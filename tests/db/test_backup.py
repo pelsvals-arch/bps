@@ -60,3 +60,27 @@ def test_backup_cli_non_destructive(tmp_path):
     payload = json.loads(r.stdout)
     assert payload["ok"] is True
     assert Path(payload["backup_path"]).exists()
+
+
+def test_backup_keep_prunes_old_timestamped_backups(tmp_path):
+    db = tmp_path / "src.sqlite"
+    sqlite3.connect(db).close()
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    for i in range(3):
+        path = backups / f"src-2026010{i + 1}T000000Z.sqlite"
+        path.write_bytes(b"old")
+        os.utime(path, (1_700_000_000 + i, 1_700_000_000 + i))
+
+    res = backup_sqlite(db, keep=2)
+
+    assert res["ok"] is True
+    assert len(res["pruned"]) == 2
+    assert len(list(backups.glob("src-*.sqlite"))) == 2
+
+
+def test_backup_keep_rejects_non_positive(tmp_path):
+    res = backup_sqlite(tmp_path / "src.sqlite", keep=0)
+
+    assert res["ok"] is False
+    assert res["error"] == "keep_must_be_positive"

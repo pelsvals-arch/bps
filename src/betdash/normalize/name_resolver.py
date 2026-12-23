@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,8 @@ def _clean_name(value: str) -> str:
     return text
 
 
-def _norm_forms(text: str) -> list[str]:
+@lru_cache(maxsize=512)
+def _norm_forms(text: str) -> tuple[str, ...]:
     t = normalize_name(text)
     t = translit_cyrillic(t)
     t = re.sub(r"[^a-z0-9 ]+", " ", t)
@@ -100,7 +102,7 @@ def _norm_forms(text: str) -> list[str]:
         forms.add(base.replace(a, b))
     # second pass
     f2 = set()
-    for f in list(forms):
+    for f in forms:
         f2.add(f.replace("c", "k").replace("z", "s").replace("v", "f"))
         f2.add(f.replace("j", "i").replace("y", "i"))
         f2.add(f.replace("dzh", "dj").replace("kh", "h").replace("ch", "c"))
@@ -114,7 +116,7 @@ def _norm_forms(text: str) -> list[str]:
         if f and f not in seen:
             seen.add(f)
             out.append(f)
-    return out
+    return tuple(out)
 
 
 def norm_tokens(text: str) -> list[str]:

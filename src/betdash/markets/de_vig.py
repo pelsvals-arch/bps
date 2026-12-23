@@ -9,6 +9,14 @@ from __future__ import annotations
 import math
 from typing import Sequence
 
+# A single two-way book normally sums to ~1.02-1.12 implied probability.
+# Values below the floor are stale/mismatched sides (or an arbitrage), while
+# values above the ceiling are corrupt prices; both would de-vig into a fake
+# market probability. The window is deliberately wide so 3-way markets
+# (~1.05-1.08) and generous tennis prices still pass.
+MIN_SANE_BOOK_SUM = 0.98
+MAX_SANE_BOOK_SUM = 1.25
+
 
 def _validate_odds(odds: Sequence[float]) -> list[float]:
     values = [float(o) for o in odds]
@@ -41,6 +49,29 @@ def implied_probs(odds: list[float]) -> list[float]:
     if total <= 0:
         raise ValueError("invalid odds total")
     return [inv / total for inv in inverses]
+
+
+def is_sane_book(
+    odds: Sequence[float],
+    *,
+    min_sum: float = MIN_SANE_BOOK_SUM,
+    max_sum: float = MAX_SANE_BOOK_SUM,
+) -> bool:
+    """Return whether quoted odds form a plausible bookmaker market.
+
+    The raw implied-probability sum (``1 + overround``) must be finite and
+    inside ``[min_sum, max_sum]``. Invalid odds, empty input or wildly
+    out-of-band prices return False so stale/mismatched sides do not produce
+    fake de-vigged probabilities or value edges.
+    """
+    try:
+        values = _validate_odds(odds)
+    except TypeError, ValueError:
+        return False
+    if len(values) < 2:
+        return False
+    implied_sum = sum(1.0 / value for value in values)
+    return math.isfinite(implied_sum) and min_sum <= implied_sum <= max_sum
 
 
 def proportional(odds: Sequence[float]) -> list[float]:
