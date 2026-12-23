@@ -152,6 +152,16 @@ def export_sqlite(
     league_label_counts_by_source: dict[str, Counter[str]] = {}
 
     for row in rows:
+        # Count source labels before any row-level exclusion so the manifest
+        # describes the raw joined source population, not only exportable rows.
+        source = str(row["source"] or "unknown")
+        result_league = str(row["result_league"] or "").strip()
+        canonical_league = str(row["canonical_league"] or "").strip()
+        league = result_league or canonical_league
+        league_label = league or "<empty>"
+        league_label_counts[league_label] += 1
+        league_label_counts_by_source.setdefault(source, Counter())[league_label] += 1
+
         comment_and_score = f"{row['comment'] or ''} {row['score'] or ''}"
         if _NON_MATCH_RE.search(comment_and_score):
             skipped["retirement_walkover_or_non_played_match"] += 1
@@ -220,14 +230,7 @@ def export_sqlite(
         if duplicate_event_ids[match_id] > 1:
             skipped["duplicate_event_uid_ambiguous"] += 1
             continue
-        result_league = str(row["result_league"] or "").strip()
-        canonical_league = str(row["canonical_league"] or "").strip()
-        league = result_league or canonical_league
         tour, best_of = _tour_and_best_of(result_league, canonical_league)
-        source = str(row["source"] or "unknown")
-        league_label = league or "<empty>"
-        league_label_counts[league_label] += 1
-        league_label_counts_by_source.setdefault(source, Counter())[league_label] += 1
         # Player orientation must be independent of the outcome. Putting the
         # winner in slot 1 would make every exported target equal to one.
         player_1_id, player_2_id = sorted(candidates)
