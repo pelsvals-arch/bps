@@ -110,3 +110,15 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - **Hypothesis:** the manifest will now expose source classification coverage even when records are excluded for ambiguous IDs, missing participants, or non-played results.
 - **Risk:** manifest counts will be larger than exported rows and may include records later excluded; consumers must interpret them as raw joined-source diagnostics, not model cohort counts.
 - **Acceptance:** a duplicate-event fixture verifies that both excluded source rows remain represented in overall and per-source league-label counts; isolated CI must pass. No forecast-quality claim is made.
+
+## EXP-008 — Conservative semantic reconciliation of duplicate event IDs
+
+**Status:** implemented in the isolated candidate; synthetic regression coverage added; CI validation pending.
+
+- **Root cause:** ADR 0001 quarantined every repeated event UID, including duplicate observations that independently resolve to the same match and outcome. This avoids label contamination but can discard safe cross-provider coverage.
+- **Hypothesis:** exact semantic duplicates can be collapsed without introducing source-precedence bias when every row independently resolves to the same date, recognized tour, best-of, canonical participant pair, winner, and non-empty normalized score.
+- **Alternatives:** keep quarantining every duplicate; choose a preferred provider; reconcile only by event ID and winner. The latter two are rejected because they can hide identity, score, or competition conflicts.
+- **Change:** duplicates are grouped before export. Identical, fully valid semantic rows emit one match with sorted source provenance and a source count. Any invalid copy, unresolved tour, empty score, or signature mismatch quarantines the entire group. Raw provenance counts remain pre-filter; exported source counts count unique accepted matches contributed by each source.
+- **Risks:** a reused event ID with identical participant pair, date, score and winner could still represent a different event; this is mitigated by requiring a recognized tour and complete score, but a verified tournament key would strengthen the identity contract. This change does not invent a tournament ID or match start time.
+- **Validation:** synthetic fixtures cover safe cross-source duplicates, a valid + invalid copy, differing scores with the same winner, and conflicting winners. Snapshot read-only and source-hash invariants remain required.
+- **Acceptance:** no target is selected by source order; ambiguous groups never enter the candidate; safe duplicate groups count once while preserving every contributing source; isolated CI passes. No forecast-quality improvement is claimed until a real snapshot is re-exported and backtested.

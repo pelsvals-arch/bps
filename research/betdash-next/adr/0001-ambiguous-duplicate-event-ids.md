@@ -1,6 +1,6 @@
 # ADR 0001: Exclude ambiguous duplicate event identifiers
 
-- **Status:** Accepted for research export; conservative policy.
+- **Status:** Superseded by ADR 0002; the original all-duplicates quarantine remains the fallback for uncertain groups.
 - **Date:** 2026-12-23
 
 ## Context

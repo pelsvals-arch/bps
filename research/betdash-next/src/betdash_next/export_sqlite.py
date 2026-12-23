@@ -71,6 +71,110 @@ def _tour_and_best_of(*league_labels: str) -> tuple[str, int]:
     return tour, best_of
 
 
+
+def _prepare_export_row(
+    row: sqlite3.Row, participants: dict[str, str]
+) -> tuple[dict[str, object] | None, str | None]:
+    """Convert one source row into an identity-safe canonical outcome."""
+    try:
+        participant_ids = json.loads(row["participant_ids"])
+    except (TypeError, ValueError):
+        return None, "invalid_participant_ids_json"
+    if not isinstance(participant_ids, list) or len(participant_ids) != 2:
+        return None, "participant_count_not_two"
+
+    candidates: dict[str, str] = {}
+    for participant_id in participant_ids:
+        pid = str(participant_id)
+        display_name = participants.get(pid)
+        if display_name:
+            candidates[pid] = _normalise_name(display_name)
+        elif pid.startswith("name:"):
+            candidates[pid] = _normalise_name(pid[5:])
+    if len(candidates) != 2 or len(set(candidates.values())) != 2:
+        return None, "participant_identity_unresolved"
+
+    winner_name = _normalise_name(row["participant_a"])
+    loser_name = _normalise_name(row["participant_b"])
+    winner_ids = [pid for pid, name in candidates.items() if name == winner_name]
+    loser_ids = [pid for pid, name in candidates.items() if name == loser_name]
+    if len(winner_ids) != 1 or len(loser_ids) != 1 or winner_ids[0] == loser_ids[0]:
+        return None, "result_names_do_not_match_canonical_ids"
+
+    raw_date = str(row["event_date"])
+    try:
+        match_day = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            match_day = datetime.strptime(raw_date, "%d/%m/%Y")
+        except ValueError:
+            return None, "invalid_event_date"
+    if match_day.tzinfo is not None:
+        match_day = match_day.astimezone(UTC)
+    day = match_day.date().isoformat()
+
+    result_league = str(row["result_league"] or "").strip()
+    canonical_league = str(row["canonical_league"] or "").strip()
+    tour, best_of = _tour_and_best_of(result_league, canonical_league)
+    player_1_id, player_2_id = sorted(candidates)
+    source = str(row["source"] or "unknown")
+    score_fingerprint = re.sub(r"\s+", "", str(row["score"] or "").casefold())
+
+    return {
+        "match_id": str(row["event_uid"]),
+        "match_start_at": day,
+        "time_precision": "date",
+        "tour": tour,
+        "surface": "unknown",
+        "best_of": best_of,
+        "player_1_id": player_1_id,
+        "player_2_id": player_2_id,
+        "winner_id": winner_ids[0],
+        "tournament_id": "",
+        "source": source,
+        "sources": source,
+        "source_count": 1,
+        "result_league": result_league,
+        "canonical_league": canonical_league,
+        "_score_fingerprint": score_fingerprint,
+    }, None
+
+
+def _duplicate_signature(record: dict[str, object]) -> tuple[str, ...]:
+    return (
+        str(record["match_start_at"]),
+        str(record["tour"]),
+        str(record["best_of"]),
+        str(record["player_1_id"]),
+        str(record["player_2_id"]),
+        str(record["winner_id"]),
+        str(record["_score_fingerprint"]),
+    )
+
+
+def _merge_provenance(records: list[dict[str, object]]) -> dict[str, object]:
+    """Merge provenance only after every record has the same safe outcome key."""
+    merged = records[0].copy()
+    sources = sorted({str(record["source"]) for record in records})
+    merged["source"] = sources[0] if len(sources) == 1 else "multiple"
+    merged["sources"] = "|".join(sources)
+    merged["source_count"] = len(sources)
+    for field in ("result_league", "canonical_league"):
+        labels = sorted({str(record[field]) for record in records if record[field]})
+        merged[field] = " | ".join(labels)
+    merged.pop("_score_fingerprint", None)
+    return merged
+
+
+def _can_reconcile_duplicates(records: list[dict[str, object]]) -> bool:
+    """Require a recognized tour, a non-empty score, and identical match outcomes."""
+    if not records:
+        return False
+    if any(record["tour"] == "OTHER" or not record["_score_fingerprint"] for record in records):
+        return False
+    return len({_duplicate_signature(record) for record in records}) == 1
+
+
 def export_sqlite(
     db_path: str | Path,
     output_csv: str | Path,
@@ -138,18 +242,20 @@ def export_sqlite(
         "winner_id",
         "tournament_id",
         "source",
+        "sources",
+        "source_count",
         "result_league",
         "canonical_league",
     ]
     accepted = []
     skipped = Counter()
-    duplicate_event_ids = Counter(
-        str(row["event_uid"]) for row in rows if row["event_uid"] is not None
-    )
+    duplicate_reconciliation = Counter()
+    invalid_duplicate_reasons: Counter[str] = Counter()
     source_counts = Counter(str(row["source"] or "unknown") for row in rows)
     exported_source_counts: Counter[str] = Counter()
     league_label_counts: Counter[str] = Counter()
     league_label_counts_by_source: dict[str, Counter[str]] = {}
+    grouped_rows: dict[str, list[tuple[dict[str, object] | None, str | None]]] = {}
 
     for row in rows:
         # Count source labels before any row-level exclusion so the manifest
@@ -162,98 +268,53 @@ def export_sqlite(
         league_label_counts[league_label] += 1
         league_label_counts_by_source.setdefault(source, Counter())[league_label] += 1
 
+        match_id = str(row["event_uid"] or "")
+        if not match_id:
+            skipped["missing_event_uid"] += 1
+            continue
         comment_and_score = f"{row['comment'] or ''} {row['score'] or ''}"
         if _NON_MATCH_RE.search(comment_and_score):
-            skipped["retirement_walkover_or_non_played_match"] += 1
-            continue
-        try:
-            participant_ids = json.loads(row["participant_ids"])
-        except (TypeError, ValueError):
-            skipped["invalid_participant_ids_json"] += 1
-            continue
-        if (
-            not isinstance(participant_ids, list)
-            or len(participant_ids) != 2
-            or participant_ids[0] == participant_ids[1]
-        ):
-            skipped["participant_count_not_two"] += 1
-            continue
+            prepared, error = None, "retirement_walkover_or_non_played_match"
+        else:
+            prepared, error = _prepare_export_row(row, participants)
+        grouped_rows.setdefault(match_id, []).append((prepared, error))
 
-        candidates = {}
-        for participant_id in participant_ids:
-            pid = str(participant_id)
-            display_name = participants.get(pid)
-            if display_name:
-                candidates[pid] = _normalise_name(display_name)
-            elif pid.startswith("name:"):
-                candidates[pid] = _normalise_name(pid[5:])
-        if len(candidates) != 2 or len(set(candidates.values())) != 2:
-            skipped["participant_identity_unresolved"] += 1
-            continue
-
-        winner_name = _normalise_name(row["participant_a"])
-        loser_name = _normalise_name(row["participant_b"])
-        winner_ids = [
-            pid for pid, name in candidates.items() if name == winner_name
-        ]
-        loser_ids = [
-            pid for pid, name in candidates.items() if name == loser_name
-        ]
-        if (
-            len(winner_ids) != 1
-            or len(loser_ids) != 1
-            or winner_ids[0] == loser_ids[0]
-        ):
-            skipped["result_names_do_not_match_canonical_ids"] += 1
-            continue
-
-        raw_date = str(row["event_date"])
-        try:
-            match_day = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
-        except ValueError:
-            try:
-                match_day = datetime.strptime(raw_date, "%d/%m/%Y")
-            except ValueError:
-                skipped["invalid_event_date"] += 1
+    for match_id, entries in sorted(grouped_rows.items()):
+        if len(entries) == 1:
+            record, error = entries[0]
+            if record is None:
+                skipped[error or "invalid_row"] += 1
                 continue
-
-        # Offset-aware timestamps must be bucketed by UTC day. Naive/date-only
-        # values retain their calendar day because the source has no timezone.
-        if match_day.tzinfo is not None:
-            match_day = match_day.astimezone(UTC)
-        day = match_day.date().isoformat()
-        match_id = str(row["event_uid"])
-        # Multiple source rows for one event_uid are ambiguous unless a
-        # separate reconciliation policy proves they describe the same match.
-        # Exclude every copy rather than silently selecting the alphabetically
-        # first source (which can bias the target and provenance).
-        if duplicate_event_ids[match_id] > 1:
-            skipped["duplicate_event_uid_ambiguous"] += 1
+            record.pop("_score_fingerprint", None)
+            accepted.append(record)
+            exported_source_counts[str(record["source"])] += 1
             continue
-        tour, best_of = _tour_and_best_of(result_league, canonical_league)
-        # Player orientation must be independent of the outcome. Putting the
-        # winner in slot 1 would make every exported target equal to one.
-        player_1_id, player_2_id = sorted(candidates)
-        accepted.append(
-            {
-                "match_id": match_id,
-                "match_start_at": day,
-                "time_precision": "date",
-                "tour": tour,
-                "surface": "unknown",
-                "best_of": best_of,
-                "player_1_id": player_1_id,
-                "player_2_id": player_2_id,
-                "winner_id": winner_ids[0],
-                # event_uid identifies a match, not its tournament. Leave this
-                # blank until a verified tournament identifier is available.
-                "tournament_id": "",
-                "source": source,
-                "result_league": result_league,
-                "canonical_league": canonical_league,
-            }
-        )
-        exported_source_counts[str(row["source"] or "unknown")] += 1
+
+        records = [record for record, _ in entries if record is not None]
+        errors = [error for record, error in entries if record is None]
+        duplicate_reconciliation["duplicate_groups"] += 1
+        if errors:
+            # One bad copy makes the full group unsafe: do not cherry-pick the
+            # valid-looking row while an identity/result conflict is unresolved.
+            skipped["duplicate_event_uid_invalid_group"] += len(entries)
+            duplicate_reconciliation["invalid_groups"] += 1
+            duplicate_reconciliation["quarantined_rows"] += len(entries)
+            invalid_duplicate_reasons.update(error for error in errors if error)
+            continue
+
+        if _can_reconcile_duplicates(records):
+            merged = _merge_provenance(records)
+            accepted.append(merged)
+            for source in str(merged["sources"]).split("|"):
+                exported_source_counts[source] += 1
+            extra_rows = len(entries) - 1
+            skipped["duplicate_event_uid_reconciled_extra_rows"] += extra_rows
+            duplicate_reconciliation["reconciled_groups"] += 1
+            duplicate_reconciliation["reconciled_extra_rows"] += extra_rows
+        else:
+            skipped["duplicate_event_uid_conflicting"] += len(entries)
+            duplicate_reconciliation["conflicting_groups"] += 1
+            duplicate_reconciliation["quarantined_rows"] += len(entries)
 
     accepted.sort(key=lambda item: (item["match_start_at"], item["match_id"]))
     with output.open("w", encoding="utf-8", newline="") as handle:
@@ -267,7 +328,7 @@ def export_sqlite(
         for item in accepted
     )
     manifest = {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "created_at_utc": datetime.now(UTC).isoformat(),
         "source_database": database.name,
         "source_database_sha256": database_hash,
@@ -282,6 +343,11 @@ def export_sqlite(
         "output_csv_sha256": _sha256_file(output),
         "rows_exported": len(accepted),
         "rows_skipped": dict(skipped),
+        "duplicate_reconciliation": {
+            **dict(duplicate_reconciliation),
+            "invalid_row_reasons": dict(invalid_duplicate_reasons),
+            "policy": "same_event_day_tour_best_of_players_winner_and_nonempty_score_v1",
+        },
         "tour_counts": dict(tour_counts),
         "target_counts": {
             "player_1_wins": target_counts["player_1_wins"],
@@ -299,6 +365,7 @@ def export_sqlite(
             "Rows with ambiguous participant identities or retirement/walkover/non-played markers are excluded.",
             "This export does not prove complete coverage of ATP/WTA/Challenger/ITF.",
             "Raw source and canonical league labels are retained for classification diagnostics.",
+            "Duplicate event IDs are merged only when every row is valid and the day, recognized tour, best-of, participants, winner, and non-empty normalized score match; all other duplicate groups are quarantined.",
             "tournament_id is blank because event_uid is a match identifier, not a verified tournament identifier.",
         ],
     }

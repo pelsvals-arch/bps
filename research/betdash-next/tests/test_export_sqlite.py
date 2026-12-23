@@ -418,7 +418,8 @@ def test_exporter_excludes_all_rows_for_ambiguous_duplicate_event_uid(tmp_path) 
     manifest = export_sqlite(database, output)
 
     assert manifest["rows_exported"] == 0
-    assert manifest["rows_skipped"]["duplicate_event_uid_ambiguous"] == 2
+    assert manifest["rows_skipped"]["duplicate_event_uid_conflicting"] == 2
+    assert manifest["duplicate_reconciliation"]["conflicting_groups"] == 1
     # Raw provenance diagnostics must include excluded rows too.
     assert manifest["league_label_counts"] == {"ATP": 2}
     assert manifest["league_label_counts_by_source"] == {
@@ -427,4 +428,130 @@ def test_exporter_excludes_all_rows_for_ambiguous_duplicate_event_uid(tmp_path) 
     }
     with output.open(encoding="utf-8", newline="") as handle:
         assert list(csv.DictReader(handle)) == []
+
+
+def test_exporter_reconciles_identical_cross_source_duplicates_and_keeps_provenance(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute("INSERT INTO canonical_events VALUES (?, ?, ?)",
+                       ("same-1", "ATP", '["player-a", "player-b"]'))
+    connection.executemany("INSERT INTO participants VALUES (?, ?, ?)",
+                           [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")])
+    connection.executemany(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("same-1", "Alice", "Bob", "6-3 6-4", "", "ATP", "2024-01-02", "espn"),
+            ("same-1", "Alice", "Bob", "6-3 6-4", "", "ATP Tour", "2024-01-02", "tennis-data"),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    output = tmp_path / "matches.csv"
+    manifest = export_sqlite(database, output)
+
+    assert manifest["rows_exported"] == 1
+    assert manifest["rows_skipped"]["duplicate_event_uid_reconciled_extra_rows"] == 1
+    assert manifest["duplicate_reconciliation"]["reconciled_groups"] == 1
+    assert manifest["source_counts"] == {"espn": 1, "tennis-data": 1}
+    assert manifest["exported_source_counts"] == {"espn": 1, "tennis-data": 1}
+    with output.open(encoding="utf-8", newline="") as handle:
+        row = next(csv.DictReader(handle))
+    assert row["winner_id"] == "player-a"
+    assert row["source"] == "multiple"
+    assert row["sources"] == "espn|tennis-data"
+    assert row["source_count"] == "2"
+    assert row["result_league"] == "ATP | ATP Tour"
+
+
+def test_exporter_quarantines_duplicate_group_when_one_copy_has_invalid_identity(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute("INSERT INTO canonical_events VALUES (?, ?, ?)",
+                       ("same-2", "ATP", '["player-a", "player-b"]'))
+    connection.executemany("INSERT INTO participants VALUES (?, ?, ?)",
+                           [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")])
+    connection.executemany(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("same-2", "Alice", "Bob", "6-3 6-4", "", "ATP", "2024-01-02", "espn"),
+            ("same-2", "Alice", "Unknown", "6-3 6-4", "", "ATP", "2024-01-02", "other"),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    manifest = export_sqlite(database, tmp_path / "matches.csv")
+
+    assert manifest["rows_exported"] == 0
+    assert manifest["rows_skipped"]["duplicate_event_uid_invalid_group"] == 2
+    assert manifest["duplicate_reconciliation"]["invalid_row_reasons"] == {
+        "result_names_do_not_match_canonical_ids": 1
+    }
+
+
+def test_exporter_does_not_reconcile_same_winner_with_different_scores(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute("INSERT INTO canonical_events VALUES (?, ?, ?)",
+                       ("same-3", "ATP", '["player-a", "player-b"]'))
+    connection.executemany("INSERT INTO participants VALUES (?, ?, ?)",
+                           [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")])
+    connection.executemany(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("same-3", "Alice", "Bob", "6-3 6-4", "", "ATP", "2024-01-02", "espn"),
+            ("same-3", "Alice", "Bob", "6-4 6-3", "", "ATP", "2024-01-02", "other"),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    manifest = export_sqlite(database, tmp_path / "matches.csv")
+
+    assert manifest["rows_exported"] == 0
+    assert manifest["rows_skipped"]["duplicate_event_uid_conflicting"] == 2
+    assert manifest["duplicate_reconciliation"]["conflicting_groups"] == 1
 
