@@ -3,6 +3,7 @@
 PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
 VENV ?= .venv
+PIP_AUDIT ?= $(shell test -x $(VENV)/bin/pip-audit && echo $(VENV)/bin/pip-audit || echo pip-audit)
 
 setup:
 	python3 -m venv $(VENV)
@@ -23,7 +24,13 @@ typecheck:
 	$(VENV)/bin/pyright
 
 audit:
-	$(VENV)/bin/pip-audit
+	# --skip-editable: local editable project; --timeout: avoid flaky PyPI read timeouts.
+	# Ignored (no fix versions as of 2026-12-23; low relevance for local-only BetDash):
+	#   CVE-2026-92786 (lightgbm<no-fix): OOB write via crafted malicious text model during SHAP prediction.
+	#   CVE-2026-137940 (pillow<no-fix): ImageMath INT32_MIN div/mod overflow on crafted mode-I TIFF.
+	$(PIP_AUDIT) --timeout 60 --progress-spinner off --skip-editable \
+		--ignore-vuln CVE-2026-92786 \
+		--ignore-vuln CVE-2026-137940
 
 test:
 	PYTHONPATH=src $(PYTHON) -m pytest -q
