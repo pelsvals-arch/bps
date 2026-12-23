@@ -365,7 +365,9 @@ def export_sqlite(
             "Rows with ambiguous participant identities or retirement/walkover/non-played markers are excluded.",
             "This export does not prove complete coverage of ATP/WTA/Challenger/ITF.",
             "Raw source and canonical league labels are retained for classification diagnostics.",
-            "Duplicate event IDs are merged only when every row is valid and the day, recognized tour, best-of, participants, winner, and non-empty normalized score match; all other duplicate groups are quarantined.",
+            "Duplicate event IDs are merged only when every row is valid and the day, recognized tour, "
+            "best-of, participants, winner, and non-empty normalized score match; all other duplicate "
+            "groups are quarantined.",
             "tournament_id is blank because event_uid is a match identifier, not a verified tournament identifier.",
         ],
     }
