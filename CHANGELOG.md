@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- Read-only FastAPI research API (`src/betdash/app/api.py`) with `/health`, `/status`, `/adapters`, `/predictions`, `/signals`, `/runs`, `/metrics`; CLI `python -m betdash.app api` (uses `--db-path`/`DB_PATH`).
+- Read-only Polymarket tennis reference adapter (`polymarket`, CLOB API) wired into dashboard default adapters.
+- Hot-contour cheap OOF metrics (bounded pre-result Elo/Glicko) and top feature-importance summary in trainer light metrics.
 - Paper-trading/live-odds analytics improvements from comparable open-source study (`docs/research/similar-projects-complexity-2026-12.md`): `paper_trade.summarize()` now resamples whole matches for ROI/hit-rate bootstrap CIs (falling back to signal-level when matches are unique), reports `bootstrap_unit` and compounded fractional-Kelly `kelly_compounded` (bankroll path, drawdown, bust guard), and an `is_sane_book` overround guard (`0.98..1.25` implied sum) drops stale/corrupt two-way quotes in consensus, live value signals, live-forecast market priors, and `scripts/paper_trade.py` while leaving raw quote parsing intact.
 - SQLite audit/repair tooling: read-only `db-audit`, `rebuild-db` (FK-enforced snapshot from a read-only source, `schema_rebuild.sql`; production now runs this FK schema with `predictions -> model_runs`, `prediction_outcomes -> predictions`, `score_distributions -> model_runs`), `prune-artifacts`, and `--source` on maintenance commands for safe snapshot work. `PREDICTION_ARTIFACT_KEEP_DAYS` (default 90) separates settled outcome/score-distribution retention from `PREDICTION_KEEP_DAYS` (21). `backup --keep N` prunes older timestamped backups. Canonical-event dedup is now a reusable `betdash.db.canonical_dedup` module with a `dedup-events` CLI command and runs in the worker's daily maintenance (`DEDUP_AUTO_APPLY`, default true).
 - Line-market settlement: `total_games` and `game_handicap` predictions are now scored from completed final scores (pushes/retirements/walkovers/match tiebreaks stay unsettled), so 5,700+ previously unmeasured predictions gain Brier/log-loss/CLV history. `set_handicap` stays unsettled until its bookmaker line scale is confirmed.
@@ -44,6 +47,8 @@
 - Sackmann feature extraction memoizes name/date parsing and indexes surface records in a single pass (about 2x faster per event).
 
 ### Fixed
+- Research API `--db-path` now maps to `DB_PATH` (the actual pydantic setting name), so custom DB paths are honored by the API/CLI.
+- Python exception handlers normalized to `except (TypeError, ValueError):` form in affected modules (prevents incorrect Python 3 exception-binding behavior).
 - `python -m betdash.app <subcommand>` no longer drops options that the legacy argparse wrapper also declares (`--keep-days`, `--dry-run`, `--no-start-now`, ...): the typer app now receives the original argv instead of the remainder, so `prune-snapshots --keep-days 60 --dry-run` really keeps 60 days and stays read-only instead of silently pruning with defaults.
 - Maintenance no longer loads the whole `score_distributions` table while fitting the score-blend weight: only events with a settled result are scanned, rows are streamed one at a time, and candidate weights use scalar masses instead of building blended distributions. This removes the ~12 GB peak RSS and ~45 s scan that made maintenance hit the systemd memory limit.
 - Outcome linking no longer holds SQLite's write lock while resolving player names: `link_prediction_results` now pre-filters candidate results by date and computes all pending links before writing in 500-row chunks, so the hourly `:35` backfill (previously ~4 minutes, with `database is locked` collector failures at 10:36–10:38) releases the lock between short commits.
