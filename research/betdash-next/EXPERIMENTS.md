@@ -89,3 +89,13 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - **Change:** classify using both labels. A single recognised tour across the available labels is accepted; conflicting recognised labels remain OTHER instead of being guessed. Tournament title text is retained for conservative ATP Grand Slam best-of inference.
 - **Acceptance:** regression tests cover tournament-name + canonical-tour recovery and explicit source-label conflict. Existing raw labels remain in CSV and manifest for audit.
 - **Limitation:** if both stored labels are generic or empty, classification remains unresolved; surface still requires a trusted upstream source.
+
+## 2026-12-23 — ambiguous duplicate event provenance
+
+- **Root cause:** the SQLite exporter previously kept the first row for a repeated `event_uid`; source ordering could silently choose one provider's outcome when another provider disagreed.
+- **Hypothesis:** excluding every copy of a repeated event identifier is safer than deterministic-but-arbitrary source precedence until a verified reconciliation key and source-priority policy exist.
+- **Alternatives:** select a preferred provider; collapse byte-identical rows; reconcile by participants/date/score. These require explicit provider quality evidence and conflict semantics not currently present in the contract.
+- **Risks:** conservative exclusion reduces coverage, including benign duplicate copies; duplicate IDs may represent separate source observations rather than distinct matches.
+- **Experiment design:** synthetic SQLite fixture with two sources and opposite winner orientations; assert neither row is exported and both are counted as ambiguous. Re-run isolated BetDash Next CI.
+- **Acceptance criteria:** duplicate event IDs never contribute an arbitrary target; source counts remain auditable; read-only snapshot invariant remains intact; full candidate CI passes. No probability improvement is claimed by this data-integrity change.
+
