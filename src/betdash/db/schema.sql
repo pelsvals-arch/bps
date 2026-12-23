@@ -1,5 +1,6 @@
 -- SQLite schema for the local betting-research dashboard.
--- odds_snapshots is append-only: rows are never updated or deleted.
+-- odds_snapshots stores observed prices. Rows are append-only in normal ingest;
+-- maintenance/compaction may dedupe identical repeated prematch prices and prune old rows.
 
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -12,7 +13,7 @@ CREATE TABLE IF NOT EXISTS events (
     start_at TEXT,
     market_close_at TEXT,
     mapping_confidence REAL NOT NULL DEFAULT 0.0,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS canonical_events (
@@ -81,7 +82,7 @@ CREATE TABLE IF NOT EXISTS results (
     event_date TEXT,
     source TEXT,
     comment TEXT,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')),
     UNIQUE (event_uid, source)
 );
 
@@ -109,7 +110,7 @@ CREATE TABLE IF NOT EXISTS predictions (
     observed_at TEXT NOT NULL,
     decision_observed_at TEXT,
     event_start_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')),
     closing_odds REAL,
     clv REAL,
     actual_outcome INTEGER,
@@ -137,6 +138,11 @@ CREATE TABLE IF NOT EXISTS prediction_outcomes (
 
 CREATE INDEX IF NOT EXISTS idx_prediction_outcomes_event ON prediction_outcomes(event_uid);
 
+CREATE INDEX IF NOT EXISTS idx_predictions_event ON predictions(event_uid);
+CREATE INDEX IF NOT EXISTS idx_predictions_model_run ON predictions(model_run_id);
+CREATE INDEX IF NOT EXISTS idx_predictions_clv ON predictions(clv) WHERE clv IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_results_source_date ON results(source, event_date);
+
 CREATE TABLE IF NOT EXISTS prediction_result_links (
     prediction_event_uid TEXT NOT NULL,
     result_event_uid TEXT NOT NULL,
@@ -155,7 +161,8 @@ CREATE TABLE IF NOT EXISTS score_distributions (
     PRIMARY KEY (event_uid, model_run_id, provider)
 );
 
-CREATE INDEX IF NOT EXISTS idx_score_distributions_event ON score_distributions(event_uid);
+CREATE INDEX IF NOT EXISTS idx_score_distributions_run ON score_distributions(model_run_id);
+
 
 CREATE TABLE IF NOT EXISTS model_runs (
     run_id TEXT PRIMARY KEY,
@@ -190,7 +197,6 @@ CREATE TABLE IF NOT EXISTS closing_lines (
     captured_at TEXT NOT NULL,
     PRIMARY KEY (event_uid, market, line, outcome)
 );
-CREATE INDEX IF NOT EXISTS idx_closing_event ON closing_lines(event_uid);
 
 -- Per-bookmaker closing lines. CLV must compare the same book's decision and
 -- closing price; a cross-book max is not comparable when books list the
@@ -205,7 +211,6 @@ CREATE TABLE IF NOT EXISTS closing_lines_book (
     captured_at TEXT NOT NULL,
     PRIMARY KEY (event_uid, market, line, outcome, bookmaker)
 );
-CREATE INDEX IF NOT EXISTS idx_closing_book_event ON closing_lines_book(event_uid);
 
 -- Personal bet journal
 CREATE TABLE IF NOT EXISTS bets (
@@ -236,7 +241,7 @@ CREATE TABLE IF NOT EXISTS bankroll (
     amount REAL NOT NULL,
     updated_at TEXT NOT NULL
 );
-INSERT OR IGNORE INTO bankroll(id, amount, updated_at) VALUES (1, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+INSERT OR IGNORE INTO bankroll(id, amount, updated_at) VALUES (1, 0, strftime('%Y-%m-%dT%H:%M:%f+00:00','now'));
 
 CREATE TABLE IF NOT EXISTS tournaments (
     tournament_key TEXT PRIMARY KEY,

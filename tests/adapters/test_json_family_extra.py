@@ -78,7 +78,7 @@ def test_parse_fixture_skips_malformed_events() -> None:
     assert _adapter().parse_fixture(payload) == []
 
 
-def test_fetch_snapshot_with_own_client_closes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_snapshot_keeps_own_client_for_reuse(monkeypatch: pytest.MonkeyPatch) -> None:
     discovery = {"line": ["//line-x.example.test"]}
     client = _Client([_Response(discovery), _Response({"events": []})])
 
@@ -89,7 +89,8 @@ def test_fetch_snapshot_with_own_client_closes_it(monkeypatch: pytest.MonkeyPatc
     rows = _adapter().fetch_snapshot()
 
     assert rows == []
-    assert client.closed is True
+    # Successful polls keep the client so the next poll reuses the connection.
+    assert client.closed is False
 
 
 def test_fetch_snapshot_reports_when_no_discovered_host_responds() -> None:

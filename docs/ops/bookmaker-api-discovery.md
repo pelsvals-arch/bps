@@ -70,10 +70,17 @@ contains redacted request/response/WS metadata and small relevant bodies.
 
 Engines:
 
-- `patchright` (default, recommended): Chromium-based Playwright fork.
+- `patchright` (default, recommended): Chromium-based Playwright fork
+  (project `discovery` extra; install Chromium with
+  `.venv/bin/patchright install chromium`).
 - `playwright`: plain Playwright, if installed.
-- `camoufox`: Firefox-based anti-detect engine, only if plain capture is
-  blocked; install separately.
+- `camoucat` (new name of `camoufox` since 0.5.10): Firefox-based anti-detect
+  engine, only if plain capture is blocked; run with the scraping venv:
+  `~/.venvs/betdash-scraping/bin/python scripts/browser_capture.py --engine camoucat ...`.
+- `camoufox`: legacy pre-0.5.10 package API, kept for compatibility.
+
+See `docs/ops/tools-venv.md` for the scraping tool venv and optional
+`curl-cffi` / direct WebSocket workflow.
 
 ## Bookmaker notes
 

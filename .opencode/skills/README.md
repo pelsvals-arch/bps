@@ -16,6 +16,28 @@ available in this OpenCode environment were not duplicated.
 | `architecture-diagram` | [Cocoon-AI/architecture-diagram-generator](https://github.com/Cocoon-AI/architecture-diagram-generator) | Generates self-contained HTML/SVG architecture diagrams for `docs/` and review packages. MIT. |
 | `contextual-commits` | [berserkdisruptors/contextual-commits](https://github.com/berserkdisruptors/contextual-commits) | Preserves intent, decisions, rejected alternatives and constraints in commit bodies, so later sessions do not re-litigate them. MIT. |
 
+## Batch 2: opencodeskills.dev (2026-12-21)
+
+Installed from <https://opencodeskills.dev/#skills> (project scope,
+`.opencode/skills/`), matching the actual BetDash stack:
+
+| Skill | Source | Why |
+|---|---|---|
+| `sqlite-patterns` | [opencodeskills.dev](https://opencodeskills.dev/skills/databases/sqlite-patterns/) | Core DB: WAL/pragmas, busy_timeout, FK, backups (`VACUUM INTO`), migrations, `EXPLAIN QUERY PLAN`. |
+| `database-backups` | [opencodeskills.dev](https://opencodeskills.dev/skills/databases/database-backups/) | Backup/restore drills, RPO/RTO, retention for the 2.2 GB SQLite DB. |
+| `schema-migrations` | [opencodeskills.dev](https://opencodeskills.dev/skills/databases/schema-migrations/) | Safe schema changes and expand/contract for the append-only DB. |
+| `sql-optimization` | [opencodeskills.dev](https://opencodeskills.dev/skills/databases/sql-optimization/) | Query/index tuning on large snapshot tables. |
+| `python-type-checking` | [opencodeskills.dev](https://opencodeskills.dev/skills/code-quality/python-type-checking/) | Project gates on `pyright` (0 errors). |
+| `ruff-linter` | [opencodeskills.dev](https://opencodeskills.dev/skills/code-quality/ruff-linter/) | Project lints/formats with `ruff`. |
+| `pre-commit-hooks` | [opencodeskills.dev](https://opencodeskills.dev/skills/code-quality/pre-commit-hooks/) | Repo has `.pre-commit-config.yaml` and `make pre-commit`. |
+| `pytest-patterns` | [opencodeskills.dev](https://opencodeskills.dev/skills/testing/pytest-patterns/) | Large pytest suite (96%+ coverage, 15k lines). |
+| `streamlit` | [opencodeskills.dev](https://opencodeskills.dev/skills/data/streamlit/) | Dashboard is a Streamlit app (`dashboard_page.py`). |
+| `scikit-learn` | [opencodeskills.dev](https://opencodeskills.dev/skills/ai-ml/scikit-learn/) | Model pipeline uses scikit-learn estimators/pipelines. |
+| `mcp-development` | [opencodeskills.dev](https://opencodeskills.dev/skills/ai-ml/mcp-development/) | Repo ships a read-only MCP server (`betdash.app mcp`). |
+| `systemd` | [opencodeskills.dev](https://opencodeskills.dev/skills/devops/systemd/) | Worker/dashboard/flashscore run as user systemd services. |
+| `python-performance` | [opencodeskills.dev](https://opencodeskills.dev/skills/performance/python-performance/) | Hot worker/trainer path and memory limits. |
+| `uv-python` | [opencodeskills.dev](https://opencodeskills.dev/skills/devops/uv-python/) | Repo is managed with `uv` / `uv.lock`. |
+
 ## Reviewed and skipped
 
 | Candidate | Reason |

@@ -12,7 +12,7 @@ from betdash.models.trainer_helpers import barnett_clarke_hold_rates
 from betdash.tennis.blend import blend_score_distributions
 from betdash.tennis.distribution import condition_distribution_on_win_prob
 from betdash.tennis.dp import exact_score_distribution
-from betdash.tennis.evaluation import simulation_markets_report
+from betdash.tennis.evaluation import SimulationMarketsAccumulator
 from betdash.tennis.markets import ScoreAtom
 from betdash.tennis.markov import markov_score_distribution, point_probability_from_hold
 
@@ -182,32 +182,76 @@ def compare_backends_by_simulation(
     simulations: int = 2000,
     seed: int = 7,
 ) -> dict[str, dict[str, Any]]:
-    """Return per-backend simulation metrics across score engines and markets."""
-    base_by_row: dict[str, dict[str, dict[ScoreAtom, float]]] = {}
-    dist_cache: dict[tuple[Any, ...], dict[ScoreAtom, float]] = {}
+    """Return per-backend simulation metrics across score engines and markets.
+
+    Rows are processed one at a time and each conditioned distribution is
+    discarded after its losses are accumulated. Keeping every row's score
+    distribution in memory grew peak RSS into gigabytes on the maintenance run.
+    """
+    seed_by_row: dict[str, int] = {}
+    row_by_id: dict[str, Mapping[str, Any]] = {}
+    entries_by_row: dict[str, list[tuple[str, float, int]]] = {}
+    sample_counts: dict[str, int] = {}
+    key_cache: dict[int, str] = {}
     row_index = 0
-    for rows in oof_by_backend.values():
-        for _, _, row in rows:
-            row_id = _row_key(row)
-            if row_id not in base_by_row:
-                base_by_row[row_id] = _base_distributions(
-                    row,
-                    repo=repo,
-                    blend_weight=blend_weight,
-                    simulations=simulations,
-                    seed=int(seed) + row_index,
-                    dist_cache=dist_cache,
-                )
+    for backend, rows in oof_by_backend.items():
+        backend_name = str(backend)
+        sample_counts[backend_name] = len(rows)
+        for probability, actual, row in rows:
+            row_id = key_cache.get(id(row))
+            if row_id is None:
+                row_id = _row_key(row)
+                key_cache[id(row)] = row_id
+            if row_id not in seed_by_row:
+                seed_by_row[row_id] = int(seed) + row_index
+                row_by_id[row_id] = row
+            entries_by_row.setdefault(row_id, []).append(
+                (backend_name, float(probability), int(actual))
+            )
             row_index += 1
 
+    accumulators: dict[str, dict[str, SimulationMarketsAccumulator]] = {
+        backend_name: {} for backend_name in sample_counts
+    }
+    for row_id, row in row_by_id.items():
+        base = _base_distributions(
+            row,
+            repo=repo,
+            blend_weight=blend_weight,
+            simulations=simulations,
+            seed=seed_by_row[row_id],
+        )
+        if not base:
+            continue
+        for backend_name, probability, actual in entries_by_row[row_id]:
+            engines = accumulators[backend_name]
+            for engine, distribution in base.items():
+                try:
+                    conditioned = condition_distribution_on_win_prob(distribution, probability)
+                except Exception:
+                    continue
+                if not conditioned:
+                    continue
+                accumulator = engines.get(engine)
+                if accumulator is None:
+                    accumulator = SimulationMarketsAccumulator()
+                    engines[engine] = accumulator
+                accumulator.add(
+                    {
+                        "distribution": conditioned,
+                        "actual": actual,
+                        "actual_score": row.get("actual_score") or row.get("score"),
+                        "observed_at": row.get("event_start_at") or row.get("observed_at"),
+                        "event_uid": row.get("event_uid"),
+                    }
+                )
+
     report: dict[str, dict[str, Any]] = {}
-    for backend, rows in oof_by_backend.items():
-        by_engine = _conditioned_pairs(rows, base_by_row)
-        report[str(backend)] = {
-            "samples": len(rows),
+    for backend_name, engines in accumulators.items():
+        report[backend_name] = {
+            "samples": sample_counts[backend_name],
             "engines": {
-                engine: simulation_markets_report(pairs)
-                for engine, pairs in sorted(by_engine.items())
+                engine: accumulator.report() for engine, accumulator in sorted(engines.items())
             },
         }
     return report

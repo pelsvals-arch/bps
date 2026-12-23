@@ -138,6 +138,74 @@ def test_day_parses_iso_and_slash_dates_and_rejects_garbage():
     assert _day("garbage") is None
 
 
+def test_link_prediction_results_ignores_results_outside_window(tmp_path):
+    db = tmp_path / "links.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    with repo._connect() as conn:
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "windowed",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Andrey Rublev", "name:Daniil Medvedev"]),
+                "2026-01-02T10:00:00Z",
+                1.0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p1", "windowed", "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+        )
+        # Same players months away: outside the ±1 day window, must not link.
+        conn.execute(
+            "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("espn:far", "Rublev A.", "Medvedev D.", "2-0", "ATP", "2026-05-01", "tennis-data"),
+        )
+
+    report = link_prediction_results(repo)
+
+    assert report == {"linked": 0, "skipped": 1}
+    with repo._connect() as conn:
+        n = conn.execute("SELECT COUNT(*) AS n FROM prediction_result_links").fetchone()["n"]
+    assert n == 0
+
+
+def test_link_prediction_results_still_matches_legacy_slash_dates(tmp_path):
+    db = tmp_path / "links.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    with repo._connect() as conn:
+        conn.execute(
+            "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "legacy-date",
+                "tennis",
+                "ATP",
+                json.dumps(["name:Andrey Rublev", "name:Daniil Medvedev"]),
+                "2026-01-02T10:00:00Z",
+                1.0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("p1", "legacy-date", "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+        )
+        conn.execute(
+            "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("espn:old", "Rublev A.", "Medvedev D.", "2-0", "ATP", "02/01/2026", "tennis-data"),
+        )
+
+    assert link_prediction_results(repo)["linked"] == 1
+
+
 def test_link_prediction_results_tolerates_day_offset(tmp_path):
     db = tmp_path / "links.db"
     init_db(str(db))
@@ -358,3 +426,68 @@ def test_resolved_key_returns_cached_value():
 
     assert _resolved_key("Roger Federer", Boom(), cache) == "roger federer"
     assert called == []
+
+
+def test_link_prediction_results_does_not_hold_write_lock_while_resolving(tmp_path, monkeypatch):
+    import sqlite3
+
+    from betdash.analytics import prediction_links
+
+    db = tmp_path / "links.db"
+    init_db(str(db))
+    repo = Repository(str(db))
+    pairs = [
+        ("Alpha One", "Bravo Two", "event-a"),
+        ("Charlie Three", "Delta Four", "event-b"),
+    ]
+    with repo._connect() as conn:
+        conn.execute("CREATE TABLE concurrency_probe (n INTEGER)")
+        for index, (player_a, player_b, uid) in enumerate(pairs, 1):
+            conn.execute(
+                "INSERT INTO canonical_events (event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
+                "VALUES (?,?,?,?,?,?)",
+                (
+                    uid,
+                    "tennis",
+                    "ATP",
+                    json.dumps([f"name:{player_a}", f"name:{player_b}"]),
+                    "2026-01-02T10:00:00Z",
+                    1.0,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO predictions (prediction_id,event_uid,market,outcome,model_prob,observed_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (f"p{index}", uid, "match_winner", "p1", 0.6, "2026-01-02T09:00:00Z"),
+            )
+            conn.execute(
+                "INSERT INTO results (event_uid,participant_a,participant_b,score,league,event_date,source) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (f"result-{index}", player_a, player_b, "2-0", "ATP", "2026-01-02", "tennis-data"),
+            )
+
+    original_resolved_key = prediction_links._resolved_key
+    lock_errors: list[str] = []
+    probe_calls = 0
+
+    def probing_resolved_key(value, resolver, cache):
+        nonlocal probe_calls
+        probe_calls += 1
+        side = sqlite3.connect(str(db), timeout=0)
+        try:
+            side.execute("PRAGMA busy_timeout=0")
+            side.execute("INSERT INTO concurrency_probe (n) VALUES (?)", (probe_calls,))
+            side.commit()
+        except sqlite3.OperationalError as exc:
+            lock_errors.append(str(exc))
+        finally:
+            side.close()
+        return original_resolved_key(value, resolver, cache)
+
+    monkeypatch.setattr(prediction_links, "_resolved_key", probing_resolved_key)
+
+    report = link_prediction_results(repo)
+
+    assert report["linked"] == 2
+    assert probe_calls > 0
+    assert lock_errors == []

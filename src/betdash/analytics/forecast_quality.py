@@ -9,6 +9,7 @@ from typing import Any
 from betdash.analytics.calibration import calibration_report, market_comparison
 from betdash.analytics.prediction_links import link_prediction_results
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes, prediction_outcomes
+from betdash.markets.de_vig import implied_probs, is_sane_book
 
 
 def _finite_odds(value: Any) -> float | None:
@@ -21,7 +22,9 @@ def _finite_odds(value: Any) -> float | None:
     return odds
 
 
-def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
+def _pairs_for_odds_field(
+    rows: list[dict[str, Any]], odds_field: str, *, require_sane: bool = False
+) -> list[tuple[float, float, int]]:
     by_event: dict[tuple[str, str, Any], dict[str, dict[str, Any]]] = defaultdict(dict)
     for row in rows:
         if row.get("outcome") in {"p1", "p2"}:
@@ -31,14 +34,15 @@ def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
     for outcomes in by_event.values():
         if set(outcomes) != {"p1", "p2"}:
             continue
-        raw_odds = {side: _finite_odds(outcomes[side].get("odds_decimal")) for side in ("p1", "p2")}
+        raw_odds = {side: _finite_odds(outcomes[side].get(odds_field)) for side in ("p1", "p2")}
         if raw_odds["p1"] is None or raw_odds["p2"] is None:
             continue
         odds_p1 = float(raw_odds["p1"])
         odds_p2 = float(raw_odds["p2"])
-        inverse = {"p1": 1.0 / odds_p1, "p2": 1.0 / odds_p2}
-        total = inverse["p1"] + inverse["p2"]
-        for side in ("p1", "p2"):
+        if require_sane and not is_sane_book([odds_p1, odds_p2]):
+            continue
+        fair = implied_probs([odds_p1, odds_p2])
+        for side, fair_prob in zip(("p1", "p2"), fair):
             row = outcomes[side]
             try:
                 actual = int(row["actual"])
@@ -46,8 +50,17 @@ def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
                 continue
             if actual not in (0, 1):
                 continue
-            pairs.append((float(row["model_prob"]), inverse[side] / total, actual))
+            pairs.append((float(row["model_prob"]), float(fair_prob), actual))
     return pairs
+
+
+def _market_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
+    return _pairs_for_odds_field(rows, "odds_decimal")
+
+
+def _closing_pairs(rows: list[dict[str, Any]]) -> list[tuple[float, float, int]]:
+    """Model vs de-vigged closing line pairs (the honest closing benchmark)."""
+    return _pairs_for_odds_field(rows, "closing_odds", require_sane=True)
 
 
 def _coverage(repo: Any, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -168,6 +181,12 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
     match_rows = [row for row in scored_rows if str(row.get("market")) == "match_winner"]
     calibration = calibration_report([(row["model_prob"], row["actual"]) for row in match_rows])
     comparison = market_comparison(_market_pairs(match_rows))
+    closing = market_comparison(_closing_pairs(match_rows))
+    closing["beats_closing_log_loss"] = (
+        None
+        if closing["n"] == 0 or closing["delta_log_loss"] is None
+        else bool(closing["delta_log_loss"] > 0)
+    )
     by_year = {
         year: market_comparison(pairs)
         for year, pairs in market_pairs_by_year(match_rows).items()
@@ -205,6 +224,7 @@ def forecast_quality_report(repo: Any) -> dict[str, Any]:
             "bins": calibration["bins"],
         },
         "market": comparison,
+        "closing": closing,
         "by_year": by_year,
         "by_market": by_market,
     }

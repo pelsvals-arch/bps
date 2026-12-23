@@ -52,7 +52,7 @@ def test_parse_fixture_skips_empty_event_ids_and_duplicate_prices() -> None:
     ]
 
 
-def test_fetch_snapshot_closes_an_internally_created_client(
+def test_fetch_snapshot_keeps_an_internally_created_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     closed: list[bool] = []
@@ -76,7 +76,8 @@ def test_fetch_snapshot_closes_an_internally_created_client(
     adapter = MarathonAdapter(Settings())
     assert adapter.fetch_snapshot() == []
     assert adapter.health().status == "ok"
-    assert closed == [True]
+    # Persistent client: kept open for the next poll instead of closed per fetch.
+    assert closed == []
 
 
 def test_fetch_json_rejects_payloads_without_items() -> None:

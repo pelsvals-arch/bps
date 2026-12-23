@@ -587,7 +587,7 @@ def build_features(
     # median of their de-vigged probabilities instead: that is the benchmark
     # the dashboard reports and the one the model should learn from.
     from betdash.db.repository import Snapshot
-    from betdash.markets.consensus import consensus_prob
+    from betdash.markets.consensus import CONSENSUS_MAX_AGE_HOURS, consensus_prob
 
     winner_markets = {"match_winner", "moneyline", "winner"}
     consensus_snaps: list[Snapshot] = []
@@ -618,7 +618,12 @@ def build_features(
                 line=line,
             )
         )
-    consensus_p1, coverage = consensus_prob(consensus_snaps, "p1")
+    consensus_p1, coverage = consensus_prob(
+        consensus_snaps,
+        "p1",
+        max_age_hours=CONSENSUS_MAX_AGE_HOURS,
+        reference_time=start_at,
+    )
     if coverage >= 1 and 0.0 < consensus_p1 < 1.0:
         p1_consensus = float(consensus_p1)
 

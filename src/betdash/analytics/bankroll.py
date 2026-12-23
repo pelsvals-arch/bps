@@ -33,7 +33,7 @@ class BankrollTracker:
         """
         if stake <= 0:
             raise ValueError("Stake must be positive")
-        if not 1.0 < odds_decimal:
+        if odds_decimal <= 1.0:
             raise ValueError("Odds must be > 1.0")
 
         if won:

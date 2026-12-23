@@ -212,7 +212,7 @@ class WinlineAdapter:
                 # Read a bounded number of frames; callers control polling cadence.
                 for _ in range(32):
                     try:
-                        message = client.recv(timeout=10)
+                        message = client.recv(timeout=3)
                     except TimeoutError:
                         break
                     if not isinstance(message, (bytes, bytearray)):

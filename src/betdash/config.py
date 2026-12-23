@@ -16,6 +16,14 @@ DEFAULT_BOOKMAKER_HOSTS: dict[str, str] = {
 }
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def default_env_file() -> Path:
+    """Return the project-local .env path, independent of the current directory."""
+    return PROJECT_ROOT / ".env"
+
+
 class Settings(BaseSettings):
     """Application settings.
 
@@ -24,8 +32,9 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=default_env_file(),
         env_file_encoding="utf-8",
+        env_ignore_empty=True,
         extra="ignore",
     )
 
@@ -51,6 +60,12 @@ class Settings(BaseSettings):
     max_daily_loss: float = float("inf")
     max_predictions: int = 1500
     prediction_keep_days: int = 21
+    # Settled outcomes / score distributions power calibration and CLV reports,
+    # so keep them far longer than transient prediction rows.
+    prediction_artifact_keep_days: int = 90
+    # Merge duplicate canonical events (same participants + start hour) during
+    # daily maintenance. Disable to keep dedup a manual, reviewed step.
+    dedup_auto_apply: bool = True
     # Tighter budget keeps hot path responsive under memory pressure.
     prediction_refresh_budget_seconds: float = 45.0
     tennis_prediction_horizon_hours: int = 72
@@ -67,7 +82,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _resolve_paths(self) -> "Settings":
-        root = Path(__file__).resolve().parents[2]
+        root = PROJECT_ROOT
         for name in ("db_path", "checkpoint_dir"):
             value = Path(getattr(self, name)).expanduser()
             if not value.is_absolute():

@@ -473,9 +473,9 @@ def test_start_registers_jobs_once(tmp_path: Path) -> None:
     assert trainer.started == 1
     triggers = [(trigger, kwargs.get("max_instances")) for _, trigger, kwargs in scheduler.jobs]
     assert triggers == [
-        ("interval", 1),
-        ("interval", 1),
-        ("interval", 1),
+        ("cron", 1),
+        ("cron", 1),
+        ("cron", 1),
         ("interval", 1),
         ("interval", 1),
         ("cron", 1),
