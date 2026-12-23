@@ -21,9 +21,11 @@ def _observed_datetime(row: Any) -> datetime | None:
         return None
 
 
-def list_signals(repo: Repository, limit: int = 20, min_edge: float = 0.03) -> list[dict[str, Any]]:
+def list_signals(
+    repo: Repository, limit: int = 20, min_edge: float = 0.03, *, read_only: bool = False
+) -> list[dict[str, Any]]:
     """Return deduplicated model-vs-market edges, newest market observation first."""
-    with repo.connection() as conn:
+    with repo.connection(ensure_schema=not read_only, read_only=read_only) as conn:
         rows = conn.execute(
             """
             SELECT p.prediction_id, p.event_uid, p.market, p.line, p.outcome,
