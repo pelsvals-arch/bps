@@ -392,11 +392,6 @@ class BacktestEngine:
             return "left" if left_total > right_total else "right"
         return "left" if left_wins > right_wins else "right"
 
-    @staticmethod
-    def _winner_side_from_score(score: str) -> str | None:
-        # Backward-compatible alias for internal callers/tests.
-        return winner_side_with_source_fallback(score)
-
     def _clv(self, row: dict[str, Any], snapshots: list[Snapshot]) -> float | None:
         close_at = row.get("market_close_at")
         if close_at is None:
