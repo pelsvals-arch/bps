@@ -1,4 +1,5 @@
 """Strict canonical match contracts for leakage-safe experiments."""
+
 from __future__ import annotations
 
 import csv
@@ -9,8 +10,14 @@ from pathlib import Path
 from typing import Iterable
 
 REQUIRED = {
-    "match_id", "match_start_at", "tour", "surface", "best_of",
-    "player_1_id", "player_2_id", "winner_id",
+    "match_id",
+    "match_start_at",
+    "tour",
+    "surface",
+    "best_of",
+    "player_1_id",
+    "player_2_id",
+    "winner_id",
 }
 ODDS = {"odds_p1", "odds_p2", "odds_observed_at"}
 
@@ -27,9 +34,7 @@ def parse_time(value: str, field: str, row: int, precision: str = "exact") -> da
                 raise ValueError("date precision requires YYYY-MM-DD")
             parsed_date = date.fromisoformat(raw)
         except ValueError as exc:
-            raise DataContractError(
-                f"row {row}: {field} must be YYYY-MM-DD for date precision"
-            ) from exc
+            raise DataContractError(f"row {row}: {field} must be YYYY-MM-DD for date precision") from exc
         return datetime.combine(parsed_date, datetime.min.time(), tzinfo=UTC)
     if precision != "exact":
         raise DataContractError(f"row {row}: time_precision must be exact or date")
@@ -58,8 +63,12 @@ def normalise_tour(value: str) -> str:
 def normalise_surface(value: str) -> str:
     value = str(value).strip().lower()
     aliases = {
-        "hard court": "hard", "indoor hard": "hard", "outdoor hard": "hard",
-        "red clay": "clay", "green clay": "clay", "lawn": "grass",
+        "hard court": "hard",
+        "indoor hard": "hard",
+        "outdoor hard": "hard",
+        "red clay": "clay",
+        "green clay": "clay",
+        "lawn": "grass",
     }
     value = aliases.get(value, value)
     return value if value in {"hard", "clay", "grass", "carpet"} else "unknown"
@@ -138,33 +147,20 @@ def validate(matches: Iterable[Match]) -> list[Match]:
             raise DataContractError(f"{match.match_id}: invalid tour")
         if match.surface not in {"hard", "clay", "grass", "carpet", "unknown"}:
             raise DataContractError(f"{match.match_id}: invalid surface")
-        have_odds = (
-            match.odds_p1 is not None or match.odds_p2 is not None or match.odds_at is not None
-        )
+        have_odds = match.odds_p1 is not None or match.odds_p2 is not None or match.odds_at is not None
         if match.time_precision == "date" and have_odds:
             raise DataContractError(
                 f"{match.match_id}: date-only matches cannot carry market odds without exact timing"
             )
         if have_odds and None in (match.odds_p1, match.odds_p2, match.odds_at):
-            raise DataContractError(
-                f"{match.match_id}: odds and odds timestamp must be supplied together"
-            )
+            raise DataContractError(f"{match.match_id}: odds and odds timestamp must be supplied together")
         if have_odds:
-            if not all(
-                math.isfinite(float(odds)) and float(odds) > 1
-                for odds in (match.odds_p1, match.odds_p2)
-            ):
-                raise DataContractError(
-                    f"{match.match_id}: odds must be finite decimal odds above 1"
-                )
+            if not all(math.isfinite(float(odds)) and float(odds) > 1 for odds in (match.odds_p1, match.odds_p2)):
+                raise DataContractError(f"{match.match_id}: odds must be finite decimal odds above 1")
             if match.odds_at.tzinfo is None or match.odds_at.utcoffset() is None:
-                raise DataContractError(
-                    f"{match.match_id}: odds timestamp must be timezone-aware"
-                )
+                raise DataContractError(f"{match.match_id}: odds timestamp must be timezone-aware")
             if match.odds_at.astimezone(UTC) >= match.start.astimezone(UTC):
-                raise DataContractError(
-                    f"{match.match_id}: odds timestamp must precede match start"
-                )
+                raise DataContractError(f"{match.match_id}: odds timestamp must precede match start")
     return ordered
 
 
@@ -178,17 +174,12 @@ def load_csv(path: str | Path) -> list[Match]:
             raise DataContractError(f"missing columns: {', '.join(sorted(missing))}")
         odds_cols = columns & ODDS
         if odds_cols and odds_cols != ODDS:
-            raise DataContractError(
-                "odds_p1, odds_p2 and odds_observed_at must appear together"
-            )
+            raise DataContractError("odds_p1, odds_p2 and odds_observed_at must appear together")
         result = []
         for number, row in enumerate(reader, 2):
             try:
                 precision = str(row.get("time_precision") or "exact").strip().lower()
-                odds_values = [
-                    str(row.get(key) or "").strip()
-                    for key in ("odds_p1", "odds_p2", "odds_observed_at")
-                ]
+                odds_values = [str(row.get(key) or "").strip() for key in ("odds_p1", "odds_p2", "odds_observed_at")]
                 if odds_cols and any(odds_values) and not all(odds_values):
                     raise DataContractError(f"row {number}: partial odds record")
                 odds = (
@@ -203,9 +194,7 @@ def load_csv(path: str | Path) -> list[Match]:
                 result.append(
                     Match(
                         match_id=str(row.get("match_id") or "").strip(),
-                        start=parse_time(
-                            row.get("match_start_at", ""), "match_start_at", number, precision
-                        ),
+                        start=parse_time(row.get("match_start_at", ""), "match_start_at", number, precision),
                         tour=normalise_tour(row.get("tour", "")),
                         surface=normalise_surface(row.get("surface", "")),
                         best_of=int(row.get("best_of", "")),
