@@ -38,7 +38,7 @@ def model_edge(
     if implied_prob is not None:
         try:
             value = float(implied_prob)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             value = 0.0
         if math.isfinite(value) and value > 0:
             max_odds = 1.0 / value
@@ -150,7 +150,7 @@ def prediction_edge_lookup(
         if odds is not None:
             try:
                 value = float(odds)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 value = 0.0
             if math.isfinite(value) and value > 0:
                 implied = 1.0 / value

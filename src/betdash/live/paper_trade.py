@@ -99,7 +99,7 @@ def load_signals(path: str | Path) -> list[PaperSignal]:
             continue
         try:
             signals.append(PaperSignal.from_dict(json.loads(line)))
-        except json.JSONDecodeError, TypeError, ValueError:
+        except (json.JSONDecodeError, TypeError, ValueError):
             continue
     return signals
 
@@ -118,14 +118,14 @@ def final_match_from_entry(entry: Mapping[str, Any]) -> FinalMatch | None:
             continue
         try:
             scores.append((int(period.get("home") or 0), int(period.get("away") or 0)))
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
     if not scores:
         return None
     try:
         sets_p1 = int(entry.get("home_score") or 0)
         sets_p2 = int(entry.get("away_score") or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         sets_p1 = sum(1 for a, b in scores if a > b)
         sets_p2 = sum(1 for a, b in scores if b > a)
     return FinalMatch(sets_p1, sets_p2, tuple(scores))

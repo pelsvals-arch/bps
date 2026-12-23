@@ -23,7 +23,7 @@ ELO_PER_RANK_UNIT = 15.0
 def _safe_best_of(features: Mapping[str, Any]) -> int:
     try:
         value = int(features.get("best_of") or 3)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         value = 3
     return 5 if value == 5 else 3
 
@@ -291,7 +291,7 @@ def summarize_backend_simulation(
                     value = value.get(key)
                 try:
                     numeric = float(value)
-                except TypeError, ValueError:
+                except (TypeError, ValueError):
                     continue
                 if not math.isfinite(numeric):
                     continue
@@ -301,7 +301,7 @@ def summarize_backend_simulation(
                         raw_samples = parent.get("samples")
                         try:
                             samples = int(raw_samples) if raw_samples is not None else None
-                        except TypeError, ValueError:
+                        except (TypeError, ValueError):
                             samples = None
                     best = {
                         "backend": str(backend),

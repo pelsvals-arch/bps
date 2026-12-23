@@ -25,6 +25,9 @@
 - Maintenance runs append a compact model-selection record to `data/checkpoints/model_trials.jsonl` (backend, blend, selection reason, comparison scores, gate verdict, runtime and peak RSS) so model-selection attempts are kept as a history instead of being overwritten each night.
 
 ### Changed
+- Python 3 syntax: multi-type `except A, B` clauses across the package are parenthesized, so `betdash` imports again.
+- Trainer hot-path caps come from `betdash.models.limits` (1200 / 120 / 64 / 600). The score-distribution cache drops its oldest entry instead of clearing the whole cache at the cap.
+
 - Bookmaker HTTP adapters (`JsonFamilyAdapter`, `MarathonAdapter`, `PolymarketAdapter`) keep one persistent `httpx.Client` across polls instead of opening a fresh TLS connection every 2-minute poll, and replace it only after a transport error. `JsonFamilyAdapter` also remembers the last working line-host set, so repeat polls skip the `/urls.json` discovery handshake; a failed attempt clears the cache and rediscovers within the same poll. Motivated by the 2026-12-22 latency probe (`docs/research/2026-12-22-bookmaker-access-latency.md`): TLS handshakes, not payloads, dominate bookmaker latency and intermittently stall for every client.
 - Blend-weight fitting now also uses settled results linked through `prediction_result_links` (`Repository.linked_result_actuals()` / `linked_result_rows()`). Before this, bookmaker-feed score distributions never joined results by uid, so the weight stayed at the 0.5 default even when settled matches were available; on the current database it now fits from 555 settled matches instead of 0.
 - Consensus benchmark exposes `consensus_detail()` with the probability, the number of independent sources and the number of fresh bookmaker labels behind them; backtest signal rows store the book count as `book_count` next to `coverage_count`.

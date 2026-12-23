@@ -61,7 +61,7 @@ def _finite_setting(setting: Any, explicit: float) -> float:
         return explicit
     try:
         value = float(setting)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return explicit
     if math.isfinite(value):
         return value
@@ -139,7 +139,7 @@ class RiskEngine:
         raw_stake = _get(signal, "stake", 0.0)
         try:
             stake_f = float(raw_stake)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             stake_f = float("nan")
         stake_invalid = not math.isfinite(stake_f) or stake_f < 0
         stake = 0.0 if stake_invalid else stake_f
@@ -158,7 +158,7 @@ class RiskEngine:
         odds = _get(signal, "odds_decimal", None)
         try:
             odds_f = float(odds) if odds is not None else None
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             odds_f = None
         if odds_f is not None and (
             not math.isfinite(odds_f)

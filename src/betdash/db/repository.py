@@ -451,7 +451,7 @@ class Repository:
         for row in rows:
             try:
                 metrics = json.loads(row["metrics_json"] or "{}")
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 metrics = {}
             runs.append(
                 {

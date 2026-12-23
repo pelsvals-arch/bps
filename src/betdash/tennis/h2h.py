@@ -33,7 +33,7 @@ def _side_winner(match: Mapping[str, Any]) -> str | None:
     try:
         home = int(match.get("home_score"))  # type: ignore[arg-type]
         away = int(match.get("away_score"))  # type: ignore[arg-type]
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     if home == away:
         return None
