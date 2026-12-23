@@ -87,33 +87,34 @@ it won fewer than half of the folds, so the evidence is not clear. Decision:
 **keep isotonic calibration**. Platt scaling looked better on the holdout as
 a check, but that is not selection evidence and was not adopted.
 
-## TabPFN (v2 history; current default is v3.5-fast)
+## TabPFN (current default: v3.5-fast)
 
-Historical v2 decision (kept for the numbers): **disabled**
-(`ENABLE_TABPFN_V2=false` in that release).
+TabPFN is a loaded, optional backend. The project keeps local weights in
+`TABPFN_MODEL_PATH`; the 334 MB `v3.5-fast` safetensors file is usable on this
+host with PyTorch/ROCm. The A/B script passes the configured weight path and
+version to `collect_backend_holdout`, and starts TabPFN before native backends
+so mixed A/B runs do not hit the AMD native-library load conflict.
 
 Enable TabPFN only when `scripts/ab_backends.py` shows the holdout 95% CI for
-its delta log-loss (baseline − tabpfn) excluding zero in its favour
-(`ci_lo > 0`). A CI that includes zero, or that favours the baseline, keeps it
-disabled. Current code uses `ENABLE_TABPFN` with `TABPFN_MODEL_VERSION=v3.5-fast`
-and local weights.
+its delta log-loss (baseline - tabpfn) excluding zero in TabPFN's favour
+(`ci_lo > 0`). A CI that includes zero, or favours the baseline, keeps it
+disabled.
 
-Current decision: **keep disabled**. Run on 2026-12-07 against the trainer
-checkpoint with a 68-day window (the default 60 yielded no holdout rows): no
-`tabpfn_v2` holdout predictions were produced on this host, so there is no CI
-that excludes zero in its favour. The remaining A/B (1074 of 1200 rows):
+Current 400-row 60-day holdout run (2026-12-23):
 
-| backend    | n    | log-loss | Brier  | Δlog-loss vs hist_gb | 95% CI             |
-|------------|------|----------|--------|----------------------|--------------------|
-| blend_top2 | 1072 | 0.8063   | 0.2958 | -0.0330              | [-0.0597, -0.0072] |
-| hist_gb    | 1072 | 0.7732   | 0.2756 | 0 (baseline)         | -                  |
-| logreg     | 1072 | 1.4884   | 0.3832 | -0.7151              | [-0.8467, -0.5985] |
+| backend    | n   | log-loss | Brier  | delta-log-loss mean vs logreg | 95% CI |
+|------------|-----|----------|--------|-------------------------------|--------|
+| tabpfn     | 400 | 0.5615   | 0.1921 | +0.0198                       | [-0.0070, 0.0456] |
+| logreg     | 400 | 0.5813   | 0.1994 | 0 (baseline)                  | -      |
+| catboost   | 400 | 0.5834   | 0.1985 | -0.0020                       | [-0.0240, 0.0227] |
+| blend_top2 | 400 | 0.5754   | 0.1959 | +0.0059                       | [-0.0054, 0.0189] |
 
-The blend's CI excludes zero but in the wrong direction (it is worse), so it
-is not adopted. No holdout row had two-book market coverage, so the market
-delta is still not computable. Re-run `scripts/ab_backends.py --days <N>` on a
-host where TabPFN can load and update this section with the resulting CI
-before flipping `ENABLE_TABPFN`.
+TabPFN has the best point estimates, but its bootstrap CI includes zero, so the
+configured gate keeps it disabled. The current 24/7 default remains `auto`, and
+TabPFN remains opt-in; no API token is needed after local license acceptance and
+weight download. Re-run this A/B after SQLite remediation or material feature
+changes. Update this section only if `ci_lo > 0` and the project edge/CLV gates
+also pass.
 
 ## Backend blend
 

@@ -1558,6 +1558,7 @@ class Trainer:
             "hist_gb",
             "xgboost",
             "lightgbm",
+            "catboost",
             "tabpfn",
         }:
             names = model["features"]

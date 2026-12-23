@@ -304,6 +304,9 @@ def collect_backend_holdout(
     train_rows: list[dict[str, Any]],
     holdout_rows: list[dict[str, Any]],
     names: list[BackendName],
+    *,
+    model_path: str | None = None,
+    model_version: str = "v3.5-fast",
 ) -> dict[str, list[tuple[float, int, dict[str, Any]]]]:
     """Fit each backend on the pre-holdout rows and predict the holdout.
 
@@ -319,7 +322,13 @@ def collect_backend_holdout(
     y_train = [int(row.get("actual") or 0) for row in train_rows]
     for name in usable:
         try:
-            model = fit_backend(name, X_train, y_train)
+            model = fit_backend(
+                name,
+                X_train,
+                y_train,
+                model_path=model_path if name == "tabpfn" else None,
+                model_version=model_version,
+            )
         except Exception:
             logger.debug("estimators: failed to fit %s on holdout train", name, exc_info=True)
             continue

@@ -576,6 +576,18 @@ def test_build_metrics_records_tabpfn_backend_metadata(tmp_path, monkeypatch):
     assert metrics["model_type"] == "tabpfn"
 
 
+def test_trainer_predict_with_model_returns_catboost_probability(tmp_path):
+    trainer = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+
+    class FakeCatBoostModel:
+        def predict_proba(self, X):
+            return [[0.35, 0.65]]
+
+    model = {"type": "catboost", "model": FakeCatBoostModel(), "features": ["a", "b"]}
+
+    assert trainer._predict_with_model(model, {"a": 1.0, "b": 0.0}) == 0.65
+
+
 def test_trainer_predict_with_model_returns_tabpfn_probability(tmp_path):
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
 

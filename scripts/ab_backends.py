@@ -3,7 +3,7 @@
 """A/B model backends on the honest time holdout.
 
 Backends are fitted on the pre-holdout rows only and scored on the newest
-``--days`` of resolved rows. TabPFN v2 is recommended for enablement only
+``--days`` of resolved rows. TabPFN is recommended for enablement only
 when the holdout CI for its delta log-loss excludes zero in its favour.
 """
 
@@ -98,7 +98,7 @@ def _blend_entry(
 
 
 def tabpfn_decision(report: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Enable TabPFN v2 only when the holdout CI clearly favours it."""
+    """Enable TabPFN only when the holdout CI clearly favours it."""
     entry = report.get("tabpfn") or {}
     ci = (entry.get("ci") or {}).get("delta_log_loss") or {}
     lo = ci.get("lo")
@@ -149,15 +149,29 @@ def build_report(
     names: list[BackendName],
     resamples: int = 1000,
     seed: int = 7,
+    *,
+    model_path: str | None = None,
+    model_version: str = "v3.5-fast",
 ) -> dict[str, Any]:
     train_rows, holdout_rows = time_holdout(rows, days=days)
     split_mode = f"last_{int(days)}_days"
     if not holdout_rows:
         train_rows, holdout_rows = _fallback_holdout(rows)
         split_mode = "fraction_20pct_fallback"
+    ordered_names = (
+        ["tabpfn", *[name for name in names if name != "tabpfn"]]
+        if "tabpfn" in names
+        else list(names)
+    )
     predictions = {
         name: pairs
-        for name, pairs in collect_backend_holdout(train_rows, holdout_rows, names).items()
+        for name, pairs in collect_backend_holdout(
+            train_rows,
+            holdout_rows,
+            ordered_names,
+            model_path=model_path,
+            model_version=model_version,
+        ).items()
         if pairs
     }
     scores = {name: _scores(pairs) for name, pairs in predictions.items()}
@@ -217,7 +231,7 @@ def render_report(payload: dict[str, Any]) -> str:
         )
     tabpfn = payload["tabpfn_decision"]
     lines.append(
-        f"TabPFN v2: {'ENABLE' if tabpfn['enable'] else 'keep disabled'} - {tabpfn['reason']}"
+        f"TabPFN: {'ENABLE' if tabpfn['enable'] else 'keep disabled'} - {tabpfn['reason']}"
     )
     blend = payload["blend_decision"]
     lines.append(f"Backend pick: {blend['backend'] or 'none'} - {blend['reason']}")
@@ -249,7 +263,15 @@ def main() -> int:
     names: list[BackendName] = available_backends()
     if args.no_tabpfn:
         names = [name for name in names if name != "tabpfn"]
-    payload = build_report(rows, days, names, args.bootstrap, args.seed)
+    payload = build_report(
+        rows,
+        days,
+        names,
+        args.bootstrap,
+        args.seed,
+        model_path=settings.tabpfn_model_path,
+        model_version=settings.tabpfn_model_version,
+    )
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
     else:

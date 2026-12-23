@@ -25,6 +25,15 @@ def test_lightgbm_is_declared_as_optional_dependency():
     assert "lightgbm = [" in text
 
 
+def test_catboost_is_declared_as_optional_dependency():
+    with (ROOT / "pyproject.toml").open("rb") as fh:
+        project = tomllib.load(fh)
+
+    extras = project["project"]["optional-dependencies"]
+    assert "catboost" in extras
+    assert any(dep.startswith("catboost") for dep in extras["catboost"])
+
+
 def test_release_version_is_1_0():
     from betdash import __version__
 
