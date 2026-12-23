@@ -154,6 +154,33 @@ def test_value_signal_as_dict_rounds_floats() -> None:
     }
 
 
+def test_value_signals_skips_quotes_with_implausible_overround() -> None:
+    payload = _payload(
+        _market("HOME_AWAY", "FULL_TIME", [_selection("home", 2.5), _selection("away", 2.5)]),
+        _market("HOME_AWAY", "FULL_TIME", [_selection("home", 1.01), _selection("away", 1.01)]),
+        _market("HOME_AWAY", "FULL_TIME", [_selection("home", 1.8), _selection("away", 2.1)]),
+    )
+    # Raw parsing keeps every quote for informational/arbitrage tooling.
+    quotes = normalize_odds(payload)
+    assert [(q.odds1, q.odds2) for q in quotes] == [
+        (2.5, 2.5),
+        (1.01, 1.01),
+        (1.8, 2.1),
+    ]
+    # De-vig/value evaluation drops the stale and corrupt books.
+    probabilities = {"match_winner": {"p1": 0.6, "p2": 0.4}}
+    signals = value_signals(quotes, probabilities)
+    assert [signal.bookmaker for signal in signals] == ["TestBook"]
+    assert signals[0].odds == pytest.approx(1.8)
+
+
+def test_value_signals_rejects_directly_constructed_implausible_quotes() -> None:
+    stale = OddsQuote("Book", "match_winner", "FULL_TIME", None, 2.5, 2.5, True)
+    corrupt = OddsQuote("Book", "match_winner", "FULL_TIME", None, 1.01, 1.01, True)
+    probabilities = {"match_winner": {"p1": 0.6, "p2": 0.4}}
+    assert value_signals([stale, corrupt], probabilities) == []
+
+
 def test_normalize_skips_non_mapping_market_entries() -> None:
     assert normalize_odds({"markets": [42, None]}) == []
 

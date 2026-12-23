@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import logging
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -54,6 +55,14 @@ from betdash.tennis.evaluation import (  # noqa: E402
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# Rerun-level cache for expensive read models. The runtime object survives
+# Streamlit reruns (st.cache_resource), so a short TTL removes repeated
+# full-table reads within one browsing session without hiding worker updates
+# for longer than one poll cycle (POLL_SECONDS default is 120s).
+READ_CACHE_TTL_SEC = 30.0
+READ_CACHE_MAX_ENTRIES = 32
 
 
 def format_msk(value: Any) -> str:
@@ -129,6 +138,12 @@ def default_adapters(settings: Settings) -> list[Any]:
         adapters.append(WinlineAdapter(settings=settings))
     except Exception:
         logger.debug("dashboard: failed to load WinlineAdapter", exc_info=True)
+    try:
+        from betdash.adapters.polymarket import PolymarketAdapter
+
+        adapters.append(PolymarketAdapter(settings=settings))
+    except Exception:
+        logger.debug("dashboard: failed to load PolymarketAdapter", exc_info=True)
     return adapters
 
 
@@ -148,6 +163,7 @@ class StreamlitRuntime:
     _atexit_registered: bool = field(default=False, repr=False)
     _worker_lock_path: Path | None = field(default=None, repr=False)
     _worker_lock_held: bool = field(default=False, repr=False)
+    _read_cache: dict[Any, tuple[float, Any]] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if self.repository is None:
@@ -160,6 +176,34 @@ class StreamlitRuntime:
             self.collector = Collector(self.settings, self.repository, self.adapters, self.registry)
         if self.trainer is None:
             self.trainer = Trainer(self.repository, self.settings, heavy_work=False)
+
+    def clear_read_cache(self) -> None:
+        """Drop cached read-model results (used by tests and after imports)."""
+        cache = getattr(self, "_read_cache", None)
+        if cache is not None:
+            cache.clear()
+
+    def _cached_read(self, key: Any, compute: Any) -> Any:
+        """Return ``compute()`` behind a short TTL cache.
+
+        Feed data is already up to one poll cycle stale by design, so a small
+        TTL only avoids recomputing the same aggregation on every rerun.
+        Uses ``getattr`` so runtimes built without ``__post_init__`` (tests)
+        still work.
+        """
+        now = time.monotonic()
+        cache = getattr(self, "_read_cache", None)
+        if cache is None:
+            cache = {}
+            self._read_cache = cache
+        entry = cache.get(key)
+        if entry is not None and now - entry[0] < READ_CACHE_TTL_SEC:
+            return entry[1]
+        value = compute()
+        if len(cache) >= READ_CACHE_MAX_ENTRIES:
+            cache.clear()
+        cache[key] = (now, value)
+        return value
 
     def _acquire_worker_lock(self) -> bool:
         # Local import: the worker module imports default_adapters from here.
@@ -451,6 +495,10 @@ class StreamlitRuntime:
                 logger.debug("dashboard: failed to compute movement metrics", exc_info=True)
 
     def opportunity_feed(self) -> list[dict[str, Any]]:
+        cached = self._cached_read("opportunity_feed", self._opportunity_feed_uncached)
+        return list(cached)
+
+    def _opportunity_feed_uncached(self) -> list[dict[str, Any]]:
         repo = self.repository
         if repo is None:
             return []
@@ -649,6 +697,12 @@ class StreamlitRuntime:
         return feed
 
     def market_depth(self, event_uid: str | None = None) -> list[dict[str, Any]]:
+        cached = self._cached_read(
+            ("market_depth", event_uid), lambda: self._market_depth_uncached(event_uid)
+        )
+        return list(cached)
+
+    def _market_depth_uncached(self, event_uid: str | None = None) -> list[dict[str, Any]]:
         repo = self.repository
         if repo is None:
             return []
@@ -732,6 +786,12 @@ class StreamlitRuntime:
         return rows
 
     def model_predictions(self, limit: int = 200) -> list[dict[str, Any]]:
+        cached = self._cached_read(
+            ("model_predictions", limit), lambda: self._model_predictions_uncached(limit)
+        )
+        return list(cached)
+
+    def _model_predictions_uncached(self, limit: int = 200) -> list[dict[str, Any]]:
         repo = self.repository
         if repo is None or not hasattr(repo, "predictions"):
             return []
@@ -2141,6 +2201,10 @@ def get_runtime() -> StreamlitRuntime:
 def _reset_runtime_for_tests() -> None:
     global _RUNTIME
     with _RUNTIME_LOCK:
+        current = _RUNTIME
+        clear = getattr(current, "clear_read_cache", None)
+        if callable(clear):
+            clear()
         _RUNTIME = None
 
 

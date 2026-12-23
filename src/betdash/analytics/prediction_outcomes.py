@@ -15,6 +15,9 @@ from betdash.tennis.score import parse_tennis_score, winner_side_with_source_fal
 _LINE_MARKETS = {"total_games", "game_handicap"}
 
 _PROB_EPS = 1e-12
+# Settle in short transactions so the hourly backfill does not hold SQLite's
+# write lock for the whole table while the collector and trainer try to write.
+_OUTCOME_COMMIT_CHUNK = 500
 
 
 def _norm_pid(value: str) -> str:
@@ -284,14 +287,20 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
                     (p - actual) ** 2,
                     -(math.log(p) if actual else math.log(1.0 - p)),
                     clv,
-                    datetime.now(timezone.utc).isoformat(),
+                    datetime.now(timezone.utc).isoformat(timespec="microseconds"),
                 ),
             )
             connection.execute(
-                "UPDATE predictions SET actual_outcome = ? WHERE prediction_id = ?",
-                (actual, row["prediction_id"]),
+                "UPDATE predictions SET actual_outcome = ?, settled_at = COALESCE(settled_at, ?) WHERE prediction_id = ?",
+                (
+                    actual,
+                    datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                    row["prediction_id"],
+                ),
             )
             report["settled"] += 1
+            if report["settled"] % _OUTCOME_COMMIT_CHUNK == 0:
+                connection.commit()
     return report
 
 
@@ -304,7 +313,8 @@ def prediction_outcomes(repo: Any) -> list[dict[str, Any]]:
                 COALESCE(p.event_start_at, c.start_at) AS event_start_at,
                 p.raw_model_prob,
                 p.market_prob AS prediction_market_prob,
-                p.market_coverage
+                p.market_coverage,
+                p.closing_odds
             FROM prediction_outcomes o
             LEFT JOIN predictions p ON p.prediction_id = o.prediction_id
             LEFT JOIN canonical_events c ON c.event_uid = o.event_uid

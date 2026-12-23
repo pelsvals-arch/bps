@@ -296,3 +296,64 @@ def test_bootstrap_intervals_are_none_without_settled_signals() -> None:
 
     assert _bootstrap_roi_ci([], 1000.0) is None
     assert _bootstrap_hit_rate_ci([]) is None
+
+
+def test_bootstrap_resamples_whole_matches_for_correlated_signals() -> None:
+    from betdash.live.paper_trade import _bootstrap_hit_rate_ci, _bootstrap_roi_ci
+
+    # Nine winning signals from one match plus one loss from another: signals
+    # within a match are correlated, so the interval must allow "match B only".
+    records = [
+        _signal(match_id="A", status="won", odds=2.0, kelly_fraction=0.1) for _ in range(9)
+    ] + [_signal(match_id="B", status="lost", odds=2.0, kelly_fraction=0.1)]
+
+    roi_ci = _bootstrap_roi_ci(records, 1000.0)
+    hit_ci = _bootstrap_hit_rate_ci(records)
+    summary = summarize(records, bankroll=1000.0)
+
+    assert roi_ci is not None and hit_ci is not None
+    assert summary["bootstrap_unit"] == "match"
+    assert roi_ci[0] == pytest.approx(-1.0)
+    assert hit_ci[0] == pytest.approx(0.0)
+
+
+def test_summarize_falls_back_to_signal_bootstrap_for_one_match() -> None:
+    records = [_signal(match_id="A", status="won"), _signal(match_id="A", status="lost")]
+    assert summarize(records, bankroll=1000.0)["bootstrap_unit"] == "signal"
+
+
+def test_summarize_uses_signal_bootstrap_when_matches_are_singletons() -> None:
+    records = [
+        _signal(match_id="A", status="won"),
+        _signal(match_id="B", status="lost"),
+    ]
+    assert summarize(records, bankroll=1000.0)["bootstrap_unit"] == "signal"
+
+
+def test_summarize_reports_compounded_kelly_curve() -> None:
+    records = [
+        _signal(match_id="A", status="won", odds=2.0, kelly_fraction=0.1),
+        _signal(match_id="A", status="lost", odds=2.0, kelly_fraction=0.2),
+        _signal(match_id="A", status="won", odds=3.0, kelly_fraction=0.1),
+    ]
+    curve = summarize(records, bankroll=1000.0)["kelly_compounded"]
+    # 1000 -> win 10% at 2.0 (+100) -> 1100
+    # 1100 -> lose 20% (-220) -> 880
+    # 880 -> win 10% at 3.0 (+176) -> 1056
+    assert curve["bets"] == 3
+    assert curve["bankroll_start"] == pytest.approx(1000.0)
+    assert curve["final_bankroll"] == pytest.approx(1056.0)
+    assert curve["growth_x"] == pytest.approx(1.056)
+    assert curve["max_drawdown_pct"] == pytest.approx(220.0 / 1100.0)
+    assert curve["busted"] is False
+
+
+def test_summarize_kelly_curve_marks_busted_bankroll() -> None:
+    records = [
+        _signal(match_id="A", status="lost", kelly_fraction=1.0),
+        _signal(match_id="A", status="won", odds=2.0, kelly_fraction=1.0),
+    ]
+    curve = summarize(records, bankroll=1000.0)["kelly_compounded"]
+    assert curve["bets"] == 1
+    assert curve["final_bankroll"] == pytest.approx(0.0)
+    assert curve["busted"] is True

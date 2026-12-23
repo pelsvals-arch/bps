@@ -8,6 +8,7 @@ from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.logging_setup import configure_logging
 from betdash.models.trainer import Trainer
+from betdash.models.trial_log import append_trial_record
 
 
 def run_maintenance(settings: Settings | None = None) -> dict[str, Any]:
@@ -16,4 +17,7 @@ def run_maintenance(settings: Settings | None = None) -> dict[str, Any]:
     settings = settings or Settings()
     repository = Repository(settings.db_path, init=False)
     trainer = Trainer(repository, settings, heavy_work=True)
-    return trainer.run_maintenance()
+    report = trainer.run_maintenance()
+    if isinstance(report, dict):
+        append_trial_record(settings.checkpoint_dir, report)
+    return report

@@ -187,6 +187,24 @@ def test_build_server_registers_tools_with_fake_fastmcp(tmp_path, monkeypatch) -
     assert json.loads(server.tools["betdash_report"]())["count"] == 2
 
 
+def test_load_server_class_falls_back_to_mcp2(monkeypatch) -> None:
+    import types
+
+    monkeypatch.setitem(sys.modules, "mcp", types.ModuleType("mcp"))
+    monkeypatch.setitem(sys.modules, "mcp.server", types.ModuleType("mcp.server"))
+    monkeypatch.delitem(sys.modules, "mcp.server.fastmcp", raising=False)
+    monkeypatch.delitem(sys.modules, "mcp.server.mcpserver", raising=False)
+
+    class FakeMCPServer:
+        pass
+
+    mcp2 = types.ModuleType("mcp.server.mcpserver")
+    mcp2.MCPServer = FakeMCPServer  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mcp.server.mcpserver", mcp2)
+
+    assert mcp_server._load_server_class() is FakeMCPServer
+
+
 def test_main_runs_the_server(monkeypatch) -> None:
     calls: list[bool] = []
 

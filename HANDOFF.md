@@ -1,8 +1,30 @@
 # Betdash — состояние проекта
 
-Снимок: **2026-12-09**. Основание: текущий репозиторий, `docs/ops/background-worker.md`, исходники, проверки и история этой сессии.
+> **Текущая ветка (2026-12-20):** `grok/perf-improvements` с hot-path defaults `POLL_SECONDS=120`, `SNAPSHOT_KEEP_DAYS=60`, `SNAPSHOT_PRUNE_INTERVAL_HOURS=12`, `PREDICTION_KEEP_DAYS=21`, `PREDICTION_REFRESH_BUDGET_SECONDS=45`, `MAX_PREDICTIONS=1500`. Сюда выборочно перенесены безопасные правки из `feat/worker-24-7-split` (systemd status/health, stale adapters, абсолютный `.env`, CLI help, hermetic sqlite tests) и `optimize/auto-2026-12-19` (exception chaining, генераторы, `r.line`, name resolver). Research-ветка `betdash-next-sandbox` остаётся изолированным экспериментом и в продакшн не мержится. Нижеприведённый блок 2026-12-19 описывает feat-ветку как историю; для текущих значений настроек сверяйтесь с `src/betdash/config.py` и `.env.example`.
 
-## 1. Git и коммиты
+> **SQLite remediation 2026-12-21.** Production DB `data/betdash.sqlite` прошла in-place ремонт: `repair-db --apply` (timestamps, orphan cleanup, `settled_missing_outcome`), удалены избыточные индексы (`idx_odds_snapshots_unique_key` и др.), `VACUUM`/`ANALYZE`. Итог: `integrity_check=ok`, `foreign_key_check` чисто, drift `{}`, orphan-счётчики `0`, размер ~2.44 GB → ~2.19 GB. Бэкапы: `data/backups/betdash.pre-repair.20261221-*.sqlite`. Добавлены `rebuild-db` (FK-rebuild из read-only snapshot, `schema_rebuild.sql`), `db-audit` (read-only health/audit), `prune-artifacts`, `--source` у maintenance-команд. Live-схема переведена на FK-enforced snapshot (predictions→model_runs SET NULL, prediction_outcomes→predictions CASCADE, score_distributions→model_runs CASCADE), core write paths покрыты тестами `tests/db/test_schema_rebuild_fk.py`; `trainer._write_model_run` переведён на upsert, чтобы не каскадить удаление score distributions. Canonical dedup доведён: 36/36 групп слиты, dry-run после apply — `mergeable_groups 0`. В worker добавлен weekly `prune_prediction_artifacts` с отдельным `PREDICTION_ARTIFACT_KEEP_DAYS=90` (не `PREDICTION_KEEP_DAYS=21`). Исправлены: `_ensure_odds_snapshot_columns` (не создаёт/не удаляет 223 MB индекс на каждом старте), явный `created_at` в `save_predictions`/`results` (drift не возвращается), поддержка MCP SDK 2.x (`MCPServer`), ResourceWarning в тестах maintenance. Проверки: `ruff check`, `ruff format --check`, `pyright` 0 errors, полный `pytest` — exit 0, `pip-audit` clean, `pip check` — `No broken requirements found` (непроектные `tabpfn-client`/`browser-use`/`browser-harness` вынесены в `~/.venvs/betdash-tools`, см. `docs/ops/tools-venv.md`); сервисы worker/dashboard/flashscore перезапущены и active.
+
+> **Актуальный статус 2026-12-19 (главный источник истины).** Ветка `feat/worker-24-7-split`, базовый HEAD `87dc9ec`; правки 2026-12-19 закоммичены коммитами `04a21cf` и `2c935dd` и отправлены на origin. Проверки: ruff/format/pyright clean; `pytest` — 2003 passed, coverage 97.34% (гейт 60%); `pytest -W error` тоже проходит в project и clean venv; pip-audit без известных уязвимостей; чистое lock-окружение (`/tmp/bd-clean`, `uv sync --frozen`) тоже проходит 2003 теста. Runtime: worker active (NRestarts=0, RSS ~1.7 ГБ / peak ~2.0 ГБ), maintenance timer active, paper-trade timer active (последний цикл успешен), flashscore active, `betdash.service` исправлен и запущен (health ok). Default poll — 300 с (не 90), maintenance лимиты 8G/12G/4G, `FEATURES_VERSION=baseline-v3`. `ENABLE_TABPFN=false` в `.env`, но auto-выбор бэкендов TabPFN исключает (reference-only), текущий артефакт — `hist_gb`. Ограничения среды: в `.venv` стоят непроектные пакеты (tabpfn-client, browser-use, browser-harness, ROCm torch), из-за которых `pip check` показывает 8 конфликтов; проектные зависимости согласованы, чистое lock-окружение проходит `pip check`. Ниже — исторический снимок 2026-12-09 и дополнения 12-13/14; их коммиты/цифры могут быть устарели, сверяйтесь с блоком выше и `git log`.
+
+## 0. Правки 2026-12-19 (закоммичены)
+
+- `service.render_unit()`: убраны кавычки в `WorkingDirectory`/`StandardOutput` — systemd включал их в путь, из-за чего unit не стартовал; тест обновлён.
+- `service_status()` проверяет `LoadState=loaded` + `ActiveState=active` и отдаёт `ok`/`load_state`/`unit_file_state`; `doctor` считает `ok=false`, если сервис не loaded/active, и предупреждает `stale_adapters=N (names)`.
+- `repository.status()` пересчитывает свежесть адаптеров по `last_success` (`ADAPTER_STALE_AFTER_SEC=6h`) и возвращает `stale_adapters`/`stale_adapter_names`; `pari`/`bettery` остаются историческими старыми строками (warning, не ошибка).
+- `config.py`: `.env` ищется абсолютным путём `PROJECT_ROOT/.env` (`default_env_file()`), `env_ignore_empty=True`; пустой `MAX_DAILY_LOSS` → `inf`; добавлены тесты.
+- `cli.install-service` help: только дашборд (collector+trainer+maintenance — `install-worker`); `mcp` help: `--extra mcp`.
+- `.env`: mode `600`, `ENABLE_TABPFN=false`, `TABPFN_TOKEN`/`LANGSMITH_*` удалены (если они были в других местах — ротировать).
+- Тесты: `tests/test_config.py`, `tests/app/test_service_extra.py`, `tests/db/test_repository_extra_coverage.py`, `tests/app/test_cli_extra.py` (2003 всего).
+- `tests/db/test_snapshot_collapse.py` использует общий `sqlite_connection` helper; полный прогон с `-W error` проходит без ResourceWarning.
+- docs/`.env.example`: `background-worker.md` — `pari`/`bettery` исторические дубли и `stale_adapters`; poll 300, marathon `new.marathonbet.ru`, missing Settings keys, TabPFN defaults; maintenance 8G/12G/4G; CHANGELOG worker memory 3700M/4G/1G; `FEATURES_VERSION=baseline-v3`, `uv.lock`.
+- `betdash.service`/worker перезапущены с новым кодом: оба active, `LoadState=loaded`, `ActiveState=active`, doctor ok, Streamlit `/_stcore/health` 200, в журналах нет новых traceback; health warnings — ожидаемые `degraded_adapters=2` и `stale_adapters=2 (bettery, pari)`.
+- Логи: старые err-логи обнулены; `/etc/logrotate.d/betdash` проходит `logrotate --debug`, timer активен, последняя ротация 13:00.
+- Карантин (не tracked): `analyze_match.py`, `src/betdash/app/service.py.backup` → `/tmp/kilo/quarantine/`.
+- `betdash.service` переустановлен и запущен, health `ok`.
+
+Снимок: **2026-12-09 (исторический)**. Основание: текущий репозиторий, `docs/ops/background-worker.md`, исходники, проверки и история этой сессии.
+
+## 1. Git и коммиты (исторический снимок 2026-12-09)
 
 - **Каталог:** `/home/bfg/Документы/betdash`
 - **Пакет:** `betdash` `1.0.0`
@@ -16,7 +38,7 @@
 - **PR:** создание Pull Request не подтверждено; `gh` CLI недоступен. Условный URL: `https://github.com/pelsvals-arch/bps/pull/new/feat/worker-24-7-split`.
 - Ничего из исходного дерева не удалялось и не откатывалось. Контекст проекта отделён от Git-истории: старая история разговора может быть очищена/сжата без влияния на код.
 
-## 2. Проверка
+## 2. Проверка (исторический снимок)
 
 На **коммите `9ee46fe`**, до добавления `HANDOFF.md`, выполнены полные проверки:
 
@@ -40,8 +62,8 @@ git diff --check
 - Сделать **betdash работоспособным 24/7** в рамках памяти/CPU; не переписывать модели предсказания, не менять публичный API без отдельного запроса и не ослаблять проверки.
 - **Прогнозы завершённых и начавшихся матчей нельзя терять.** Дашборд скрывает завершённые матчи из активных видов, но сохраняет прогнозы и результаты для проверки результативности.
 - Сохранять пользовательские изменения. `git reset --hard`, `git clean`, force-push, переписывание опубликованной истории и удаление веток без отдельного явного разрешения не допускаются.
-- Модель **Python `>=3.12,<3.15`**; Ruff/Pyright `pythonVersion = 3.12`; project formatter/linter target `py312`.
-- Стиль проекта: TDD, `ruff check src tests`, полный `pytest`, **100% coverage gate**; форматирование и документация согласованы с существующим кодом. Проектный `AGENTS.md` в корне не найден.
+- Модель **Python `>=3.14,<3.15`**; Ruff/Pyright `pythonVersion = 3.14`; formatter/linter target `py314` (`pyproject.toml`).
+- Стиль проекта: TDD, `ruff check src tests`, полный `pytest`; coverage gate 60% (фактический прогресс 97.34% на 2026-12-19); форматирование и документация согласованы с существующим кодом. Проектный `AGENTS.md` в корне не найден.
 
 ## 4. Архитектура
 
@@ -63,7 +85,7 @@ git diff --check
 **`betdash-maintenance.service` + `betdash-maintenance.timer`.**
 
 - Timer: `OnCalendar=*-*-* 04:30:00`, `Persistent=true`, `RandomizedDelaySec=600`, `WantedBy=timers.target`; checked active/enabled.
-- Service `Type=oneshot`, `Nice=10`, `MemoryHigh=4G`, `MemoryMax=6G`, `MemorySwapMax=2G`.
+- Service `Type=oneshot`, `Nice=10`, `MemoryHigh=8G`, `MemoryMax=12G`, `MemorySwapMax=4G`.
 - `src/betdash/app/maintenance.py::run_maintenance(settings)`.
 - `Trainer.run_maintenance()`: walk-forward OOF, полное обучение, backend comparison, metrics; пишет **только** model artifact + metadata + maintenance report; **не пишет** DB, checkpoint или прогнозы.
 - Защита race: повторно читает on-disk checkpoint digest перед artifact write; изменившийся checkpoint запрещает запись; `artifact_written=False` означает backend не считается сохранённым; errors/report сохраняются, ошибки artifact-save содержатся; отсутствие checkpoint на digest-check считается unchanged, повреждённый checkpoint — changed.
@@ -119,7 +141,7 @@ Current worker snapshot at check time: `MemoryCurrent=3488641024`, `MemoryPeak=3
 
 После проверки всех 72 файлов в `9ee46fe` подтверждены дополнительные безопасные fixes/refactors/tests, не меняющие записанные инварианты. Основные области: adapters, analytics, app, backtest, db, live, markets, models, normalize, results, risk, tennis; `mcp_server`; calibration/logreg scaling; name resolution; score/calibration guards; safe clamping; retry cleanup; `fair_odds`; `pyproject`. Никакие тесты не удалены/пропущены, требования не ослаблены; `git diff --check`, Ruff, full coverage green.
 
-## 6. Ключевые инварианты для сверки с чатами
+## 6. Ключевые инварианты для сверки с чатами (исторические; актуальные — в блоке выше и разделе 0)
 
 1. `feat/worker-24-7-split`, не `main`; последний проверенный source commit `9ee46fe`, local +1 relative cached `origin`; local commit `9ee46fe` not pushed.
 2. **Full test + Ruff + 100% coverage** at `9ee46fe`: `12538`, `0 missed`.
@@ -235,8 +257,8 @@ tail -f data/logs/betdash-worker.log data/logs/betdash-worker.err.log
 
 Сверяйте каждое утверждение с метками **verified**, **committed**, **pushed**, **runtime checked**, **tested**, **known unresolved**. В частности:
 
-- `committed` `9ee46fe` ≠ `pushed`; only cached remote at `1ac7d4f`, local ahead 1 before adding `HANDOFF.md`.
-- `full checks passed` applies to source commit `9ee46fe`, not automatically to any later working-tree edits.
+- Current HEAD `87dc9ec` is in sync with `origin/feat/worker-24-7-split` (0 ahead/behind) as of 2026-12-19; the old `9ee46fe`/ahead-1 note is historical.
+- `full checks passed` applies to the tree they were run on; the 2026-12-19 run includes the uncommitted fixes in section 0 (not committed).
 - `active` services is current runtime check, not proof there are no historic restarts; checked `NRestarts=1`, `MemoryPeak`, restarts and logs separately.
 - `full coverage` = `12538 statements, 0 missed, 100.00%`, not proof of real-world quality.
 - `results preserved` ≠ `results matched`; check `prediction_result_links`, `prediction_outcomes`, `results`, and event id/name/date matching separately.

@@ -259,14 +259,31 @@ def report_payload(settings: Settings | None = None) -> dict[str, Any]:
     }
 
 
+def _load_server_class() -> Any:
+    """Return FastMCP (mcp 1.x) or MCPServer (mcp 2.x).
+
+    The SDK renamed ``FastMCP`` to ``MCPServer`` in 2.0 while keeping the same
+    decorator surface we use here, so accept whichever is installed.
+    """
+    import importlib
+
+    for module_name, attr in (
+        ("mcp.server.fastmcp", "FastMCP"),
+        ("mcp.server.mcpserver", "MCPServer"),
+    ):
+        try:
+            module = importlib.import_module(module_name)
+        except Exception:
+            continue
+        candidate = getattr(module, attr, None)
+        if candidate is not None:
+            return candidate
+    raise RuntimeError("MCP support is not installed. Install with: pip install -e '.[mcp]'")
+
+
 def build_server(settings: Settings | None = None):
     """Create a FastMCP server. Import is lazy so base install stays lightweight."""
-    try:
-        from mcp.server.fastmcp import FastMCP
-    except Exception as exc:  # pragma: no cover - exercised via CLI message
-        raise RuntimeError(
-            "MCP support is not installed. Install with: pip install -e '.[mcp]'"
-        ) from exc
+    FastMCP = _load_server_class()
 
     settings = settings or Settings()
     mcp = FastMCP("betdash")

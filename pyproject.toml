@@ -43,6 +43,10 @@ discovery = [
 mcp = [
   "mcp>=1.2.0",
 ]
+api = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+]
 xgboost = ["xgboost>=2.0"]
 lightgbm = ["lightgbm>=4.0"]
 tabpfn = ["tabpfn>=10.3"]
@@ -65,6 +69,7 @@ markers = [
 target-version = "py314"
 line-length = 100
 src = ["src", "tests"]
+exclude = [".opencode"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

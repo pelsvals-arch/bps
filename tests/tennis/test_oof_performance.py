@@ -73,8 +73,8 @@ def test_step_does_not_run_a_second_walk_forward():
 def test_blend_repository_lookup_is_indexed_by_event_uid():
     text = Path("src/betdash/tennis/blend.py").read_text()
 
-    assert "by_event.setdefault(uid, [])" in text
-    assert "for run_id, distributions in by_event.get(uid, ())" in text
+    assert "by_event.setdefault(uid, {})" in text
+    assert "runs = by_event.get(uid)" in text
     assert "for (event_uid, run_id), distributions in grouped.items()" not in text
 
 

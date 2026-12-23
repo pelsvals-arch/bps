@@ -229,20 +229,50 @@ def test_malformed_json_endpoint_falls_back_to_ssr(make_adapter):
     assert adapter.health().status == "ok"
 
 
-def test_owned_client_is_closed_after_fetch(monkeypatch):
+def test_owned_client_is_reused_across_fetches(monkeypatch):
     real_client = httpx.Client
     clients: list[httpx.Client] = []
 
     def factory(*args, **kwargs) -> httpx.Client:
-        client = real_client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})))
+        client = real_client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"items": []}))
+        )
         clients.append(client)
         return client
 
     monkeypatch.setattr(marathon_mod.httpx, "Client", factory)
     adapter = MarathonAdapter(Settings(bookmaker_hosts={"marathon": HOST}))
-    assert adapter.fetch_snapshot() == []
+    adapter.fetch_snapshot()
+    adapter.fetch_snapshot()
     assert len(clients) == 1
+    assert clients[0].is_closed is False
+
+
+def test_owned_client_is_reset_after_failure(monkeypatch):
+    real_client = httpx.Client
+    clients: list[httpx.Client] = []
+    state = {"fail": False}
+
+    def factory(*args, **kwargs) -> httpx.Client:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if state["fail"]:
+                raise httpx.ConnectError("offline")
+            return httpx.Response(200, json={"items": []})
+
+        client = real_client(transport=httpx.MockTransport(handler))
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(marathon_mod.httpx, "Client", factory)
+    adapter = MarathonAdapter(Settings(bookmaker_hosts={"marathon": HOST}))
+    adapter.fetch_snapshot()
+    state["fail"] = True
+    adapter.fetch_snapshot()
     assert clients[0].is_closed is True
+    state["fail"] = False
+    adapter.fetch_snapshot()
+    assert len(clients) == 2
+    assert clients[1].is_closed is False
 
 
 # --- SSR parsing helpers ---------------------------------------------------

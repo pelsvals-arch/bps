@@ -48,11 +48,11 @@ PYTHONPATH=src .venv/bin/python -m pytest -q
   removed 0.15 edge heuristic. `match_winner` keeps using the calibrated
   model probability. `set_game_handicap` snapshots are priced from set 1 when
   no set index is supplied.
-- `FEATURES_VERSION` is `baseline-v2`. A checkpoint with any other version is
+- `FEATURES_VERSION` is `baseline-v3`. A checkpoint with any other version is
   discarded on load (ratings and history reset, retraining from local results).
   Checkpoints live in the untracked `data/checkpoints/` directory.
-- Dependencies have lower bounds only and there is no lock file; numpy, pandas
-  and scikit-learn versions can move research metrics. Markov sampling uses a
+- Runtime dependencies use lower bounds in `pyproject.toml`; a committed `uv.lock` allows reproducible installs with `uv sync --frozen`. numpy, pandas
+  and scikit-learn versions can still move research metrics. Markov sampling uses a
   fixed seed (7); other estimators rely on library defaults.
 - The archive branch has no common ancestor with `v1.0` — it is read-only
   archaeology, not a branch to merge.

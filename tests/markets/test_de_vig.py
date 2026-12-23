@@ -6,6 +6,7 @@ from betdash.markets.de_vig import (
     devig_probs,
     fair_odds,
     implied_probs,
+    is_sane_book,
     overround,
     power,
     proportional,
@@ -82,6 +83,21 @@ def test_shin_devig_favors_favorite_more_than_proportional():
 def test_shin_no_margin_falls_back_to_normalized():
     probs = shin([2.0, 2.0])
     assert probs == pytest.approx([0.5, 0.5])
+
+
+def test_is_sane_book_accepts_plausible_markets():
+    assert is_sane_book([1.9, 1.9]) is True
+    assert is_sane_book([1.5, 3.0]) is True  # sum exactly 1.0
+    assert is_sane_book([1.5, 3.5, 6.0]) is True  # 3-way book ~1.12
+
+
+def test_is_sane_book_rejects_corrupt_or_extreme_prices():
+    assert is_sane_book([2.5, 2.5]) is False  # sum 0.8: stale/mismatched sides
+    assert is_sane_book([1.01, 1.01]) is False  # sum ~1.98: absurd margin
+    assert is_sane_book([1.0, 2.0]) is False
+    assert is_sane_book([2.0, float("nan")]) is False
+    assert is_sane_book([2.0]) is False
+    assert is_sane_book([]) is False
 
 
 def test_devig_probs_dispatch_and_unknown_method():
