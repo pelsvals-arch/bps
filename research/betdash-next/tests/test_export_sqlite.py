@@ -378,3 +378,47 @@ def test_exporter_does_not_guess_when_source_tour_labels_conflict(tmp_path) -> N
 
     manifest = export_sqlite(database, tmp_path / "matches.csv")
     assert manifest["tour_counts"] == {"OTHER": 1}
+
+def test_exporter_excludes_all_rows_for_ambiguous_duplicate_event_uid(tmp_path) -> None:
+    database = tmp_path / "snapshot.sqlite"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE results (
+            event_uid TEXT, participant_a TEXT, participant_b TEXT, score TEXT,
+            comment TEXT, league TEXT, event_date TEXT, source TEXT
+        );
+        CREATE TABLE canonical_events (
+            event_uid TEXT, league TEXT, participant_ids TEXT
+        );
+        CREATE TABLE participants (
+            participant_id TEXT, display_name TEXT, sport TEXT
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO canonical_events VALUES (?, ?, ?)",
+        ("duplicate-1", "ATP", '["player-a", "player-b"]'),
+    )
+    connection.executemany(
+        "INSERT INTO participants VALUES (?, ?, ?)",
+        [("player-a", "Alice", "tennis"), ("player-b", "Bob", "tennis")],
+    )
+    connection.executemany(
+        "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("duplicate-1", "Alice", "Bob", "6-3 6-4", "", "ATP", "2024-01-02", "espn"),
+            ("duplicate-1", "Bob", "Alice", "6-4 6-3", "", "ATP", "2024-01-02", "tennis-data"),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    output = tmp_path / "matches.csv"
+    manifest = export_sqlite(database, output)
+
+    assert manifest["rows_exported"] == 0
+    assert manifest["rows_skipped"]["duplicate_event_uid_ambiguous"] == 2
+    with output.open(encoding="utf-8", newline="") as handle:
+        assert list(csv.DictReader(handle)) == []
+
