@@ -143,7 +143,9 @@ def export_sqlite(
     ]
     accepted = []
     skipped = Counter()
-    seen = set()
+    duplicate_event_ids = Counter(
+        str(row["event_uid"]) for row in rows if row["event_uid"] is not None
+    )
     source_counts = Counter(str(row["source"] or "unknown") for row in rows)
     exported_source_counts: Counter[str] = Counter()
     league_label_counts: Counter[str] = Counter()
@@ -211,10 +213,13 @@ def export_sqlite(
             match_day = match_day.astimezone(UTC)
         day = match_day.date().isoformat()
         match_id = str(row["event_uid"])
-        if match_id in seen:
-            skipped["duplicate_event_uid"] += 1
+        # Multiple source rows for one event_uid are ambiguous unless a
+        # separate reconciliation policy proves they describe the same match.
+        # Exclude every copy rather than silently selecting the alphabetically
+        # first source (which can bias the target and provenance).
+        if duplicate_event_ids[match_id] > 1:
+            skipped["duplicate_event_uid_ambiguous"] += 1
             continue
-        seen.add(match_id)
         result_league = str(row["result_league"] or "").strip()
         canonical_league = str(row["canonical_league"] or "").strip()
         league = result_league or canonical_league
