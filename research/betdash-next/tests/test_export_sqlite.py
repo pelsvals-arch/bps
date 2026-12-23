@@ -419,6 +419,12 @@ def test_exporter_excludes_all_rows_for_ambiguous_duplicate_event_uid(tmp_path) 
 
     assert manifest["rows_exported"] == 0
     assert manifest["rows_skipped"]["duplicate_event_uid_ambiguous"] == 2
+    # Raw provenance diagnostics must include excluded rows too.
+    assert manifest["league_label_counts"] == {"ATP": 2}
+    assert manifest["league_label_counts_by_source"] == {
+        "espn": {"ATP": 1},
+        "tennis-data": {"ATP": 1},
+    }
     with output.open(encoding="utf-8", newline="") as handle:
         assert list(csv.DictReader(handle)) == []
 
