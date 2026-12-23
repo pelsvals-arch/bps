@@ -1,21 +1,26 @@
+from __future__ import annotations
+
+import tomllib
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_supported_python_version_is_pinned():
-    text = Path("pyproject.toml").read_text()
+    text = (ROOT / "pyproject.toml").read_text()
 
     assert 'requires-python = ">=3.14,<3.15"' in text
 
 
 def test_pytest_is_not_a_runtime_dependency():
-    text = Path("pyproject.toml").read_text()
+    text = (ROOT / "pyproject.toml").read_text()
     runtime = text.split("dependencies = [", 1)[1].split("]", 1)[0]
 
     assert "pytest" not in runtime
 
 
 def test_lightgbm_is_declared_as_optional_dependency():
-    text = Path("pyproject.toml").read_text()
+    text = (ROOT / "pyproject.toml").read_text()
 
     assert "lightgbm = [" in text
 
@@ -23,12 +28,12 @@ def test_lightgbm_is_declared_as_optional_dependency():
 def test_release_version_is_1_0():
     from betdash import __version__
 
-    assert 'version = "1.0.0"' in Path("pyproject.toml").read_text()
+    assert 'version = "1.0.0"' in (ROOT / "pyproject.toml").read_text()
     assert __version__ == "1.0.0"
 
 
 def test_release_notes_describe_post_release_state():
-    text = Path("docs/RELEASE-1.0.md").read_text()
+    text = (ROOT / "docs/RELEASE-1.0.md").read_text()
 
     assert "point to a single root commit" not in text
     assert "annotated tag `v1.0` still points to `4791dc2`" in text
@@ -63,3 +68,17 @@ print("imported")
 
     assert result.returncode == 0, result.stderr
     assert "imported" in result.stdout
+
+
+def test_dev_extra_installs_api_test_dependencies() -> None:
+    with (ROOT / "pyproject.toml").open("rb") as fh:
+        project = tomllib.load(fh)
+
+    dev = project["project"]["optional-dependencies"]["dev"]
+    assert any(dep.startswith("fastapi") for dep in dev)
+    assert any(dep.startswith("uvicorn") for dep in dev)
+
+
+def test_ci_installs_api_dependencies_for_api_tests() -> None:
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert ci.count("pip install -e '.[dev,api]'") == 2
