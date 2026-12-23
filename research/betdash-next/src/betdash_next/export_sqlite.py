@@ -1,4 +1,5 @@
 """Read-only export of unambiguous settled tennis results from BetDash SQLite."""
+
 from __future__ import annotations
 
 import argparse
@@ -80,9 +81,7 @@ def export_sqlite(
     database = Path(db_path).expanduser().resolve()
     output = Path(output_csv).expanduser().resolve()
     manifest_file = (
-        Path(manifest_path).expanduser().resolve()
-        if manifest_path
-        else output.with_suffix(".manifest.json")
+        Path(manifest_path).expanduser().resolve() if manifest_path else output.with_suffix(".manifest.json")
     )
     if not database.is_file():
         raise FileNotFoundError(f"SQLite database not found: {database}")
@@ -143,9 +142,7 @@ def export_sqlite(
     ]
     accepted = []
     skipped = Counter()
-    duplicate_event_ids = Counter(
-        str(row["event_uid"]) for row in rows if row["event_uid"] is not None
-    )
+    duplicate_event_ids = Counter(str(row["event_uid"]) for row in rows if row["event_uid"] is not None)
     source_counts = Counter(str(row["source"] or "unknown") for row in rows)
     exported_source_counts: Counter[str] = Counter()
     league_label_counts: Counter[str] = Counter()
@@ -193,17 +190,9 @@ def export_sqlite(
 
         winner_name = _normalise_name(row["participant_a"])
         loser_name = _normalise_name(row["participant_b"])
-        winner_ids = [
-            pid for pid, name in candidates.items() if name == winner_name
-        ]
-        loser_ids = [
-            pid for pid, name in candidates.items() if name == loser_name
-        ]
-        if (
-            len(winner_ids) != 1
-            or len(loser_ids) != 1
-            or winner_ids[0] == loser_ids[0]
-        ):
+        winner_ids = [pid for pid, name in candidates.items() if name == winner_name]
+        loser_ids = [pid for pid, name in candidates.items() if name == loser_name]
+        if len(winner_ids) != 1 or len(loser_ids) != 1 or winner_ids[0] == loser_ids[0]:
             skipped["result_names_do_not_match_canonical_ids"] += 1
             continue
 
@@ -263,8 +252,7 @@ def export_sqlite(
 
     tour_counts = Counter(item["tour"] for item in accepted)
     target_counts = Counter(
-        "player_1_wins" if item["winner_id"] == item["player_1_id"] else "player_2_wins"
-        for item in accepted
+        "player_1_wins" if item["winner_id"] == item["player_1_id"] else "player_2_wins" for item in accepted
     )
     manifest = {
         "schema_version": "1.1",
