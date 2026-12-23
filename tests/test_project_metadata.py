@@ -82,3 +82,10 @@ def test_dev_extra_installs_api_test_dependencies() -> None:
 def test_ci_installs_api_dependencies_for_api_tests() -> None:
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     assert ci.count("pip install -e '.[dev,api]'") == 2
+    assert "make audit PIP_AUDIT=pip-audit" in ci
+
+
+def test_audit_target_supports_local_and_ci_environments() -> None:
+    makefile = (ROOT / "Makefile").read_text()
+    assert "PIP_AUDIT ?=" in makefile
+    assert "$(PIP_AUDIT)" in makefile

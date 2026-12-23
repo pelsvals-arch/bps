@@ -35,7 +35,7 @@ jobs:
       - name: Pytest + coverage
         run: pytest -q -m "not slow"
       - name: Pip audit
-        run: make audit
+        run: make audit PIP_AUDIT=pip-audit
 
   slow:
     # Optional job for tests marked @pytest.mark.slow. The suite may contain none:
