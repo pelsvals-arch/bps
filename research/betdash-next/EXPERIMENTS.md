@@ -113,7 +113,7 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 
 ## EXP-008 — Conservative semantic reconciliation of duplicate event IDs
 
-**Status:** implemented in the isolated candidate; synthetic regression coverage added; CI validation pending.
+**Status:** implemented in the isolated candidate; synthetic regression coverage and isolated GitHub Actions passed on commit `d01c309f7dd4a953cddebe949ceefc7194170498` (Ruff, pytest, CLI help; run 51373304011). Real-snapshot coverage impact remains unmeasured.
 
 - **Root cause:** ADR 0001 quarantined every repeated event UID, including duplicate observations that independently resolve to the same match and outcome. This avoids label contamination but can discard safe cross-provider coverage.
 - **Hypothesis:** exact semantic duplicates can be collapsed without introducing source-precedence bias when every row independently resolves to the same date, recognized tour, best-of, canonical participant pair, winner, and non-empty normalized score.
