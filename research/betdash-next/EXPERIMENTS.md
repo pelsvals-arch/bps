@@ -99,3 +99,14 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - **Experiment design:** synthetic SQLite fixture with two sources and opposite winner orientations; assert neither row is exported and both are counted as ambiguous. Re-run isolated BetDash Next CI.
 - **Acceptance criteria:** duplicate event IDs never contribute an arbitrary target; source counts remain auditable; read-only snapshot invariant remains intact; full candidate CI passes. No probability improvement is claimed by this data-integrity change.
 
+
+
+## EXP-007 — Count raw league provenance before row exclusions
+
+**Status:** implementation and regression test committed to the research sandbox; isolated CI validation pending.
+
+- **Root cause:** league label counts were incremented only after identity resolution, non-played filtering, and duplicate-event exclusion. The manifest therefore described only rows that survived export filters, despite being presented as raw source-label diagnostics.
+- **Change:** count the selected result/canonical league label for every joined source row before any row-level exclusion. Keep exportable-row counts and tour counts separate.
+- **Hypothesis:** the manifest will now expose source classification coverage even when records are excluded for ambiguous IDs, missing participants, or non-played results.
+- **Risk:** manifest counts will be larger than exported rows and may include records later excluded; consumers must interpret them as raw joined-source diagnostics, not model cohort counts.
+- **Acceptance:** a duplicate-event fixture verifies that both excluded source rows remain represented in overall and per-source league-label counts; isolated CI must pass. No forecast-quality claim is made.
