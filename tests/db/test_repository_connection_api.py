@@ -47,3 +47,16 @@ def test_connection_bounds_sqlite_memory(tmp_path):
     assert cache_pages * page_size == 8 * 1024 * 1024
     assert mmap_size == 0
     assert temp_store == 1  # FILE
+
+
+def test_connection_bounds_wal(tmp_path):
+    repo = Repository(str(tmp_path / "wal.sqlite"))
+    with repo.connection() as connection:
+        mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+        synchronous = int(connection.execute("PRAGMA synchronous").fetchone()[0])
+        journal_limit = int(connection.execute("PRAGMA journal_size_limit").fetchone()[0])
+        autocheckpoint = int(connection.execute("PRAGMA wal_autocheckpoint").fetchone()[0])
+    assert str(mode).lower() == "wal"
+    assert synchronous == 1  # NORMAL
+    assert journal_limit == 32 * 1024 * 1024
+    assert autocheckpoint == 1000

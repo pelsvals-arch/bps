@@ -434,12 +434,24 @@ logger = logging.getLogger(__name__)
 # mmap_size=0 keeps the database out of the process address space (those
 # pages count toward MemoryMax). temp_store=FILE keeps big sorts on disk.
 _SQLITE_CACHE_KIB = 8192
+# Truncate the WAL back to this size after a checkpoint so the -wal file
+# cannot keep its high-water mark in the cgroup page cache.
+_SQLITE_WAL_BYTES = 32 * 1024 * 1024
+# Passive checkpoint after this many WAL pages (~4 MiB at the default page size).
+_SQLITE_WAL_AUTOCHECKPOINT_PAGES = 1000
 
 
 def _apply_sqlite_memory_pragmas(connection: sqlite3.Connection) -> None:
     connection.execute(f"PRAGMA cache_size = -{_SQLITE_CACHE_KIB}")
     connection.execute("PRAGMA mmap_size = 0")
     connection.execute("PRAGMA temp_store = FILE")
+
+
+def _apply_sqlite_wal_pragmas(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute("PRAGMA synchronous = NORMAL")
+    connection.execute(f"PRAGMA journal_size_limit = {_SQLITE_WAL_BYTES}")
+    connection.execute(f"PRAGMA wal_autocheckpoint = {_SQLITE_WAL_AUTOCHECKPOINT_PAGES}")
 
 
 class Repository:
@@ -668,8 +680,7 @@ class Repository:
             with suppress(sqlite3.OperationalError):
                 connection.execute("PRAGMA query_only = ON")
         else:
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = NORMAL")
+            _apply_sqlite_wal_pragmas(connection)
         ready = self._schema_ready() if (ensure_schema and not read_only) else True
         try:
             if ensure_schema and not read_only and not ready:
