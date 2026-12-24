@@ -32,7 +32,7 @@ def _name(team: dict[str, Any]) -> str:
 def _as_int(value: Any) -> int:
     try:
         return int(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
 
 
@@ -218,13 +218,13 @@ def _now_value(now: Any) -> float:
         if isinstance(value, (int, float, str)):
             try:
                 return float(value)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 return time.monotonic()
         return time.monotonic()
     if isinstance(now, (int, float, str)):
         try:
             return float(now)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return time.monotonic()
     return time.monotonic()
 

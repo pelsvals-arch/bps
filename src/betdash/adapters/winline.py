@@ -557,7 +557,7 @@ def _maybe_decompress(data: bytes) -> bytes:
     if len(data) >= 2 and data[0] == 0x1F and data[1] == 0x8B:
         try:
             return gzip.decompress(data)
-        except OSError, EOFError, zlib.error:
+        except (OSError, EOFError, zlib.error):
             return b""
     return data
 
@@ -611,5 +611,5 @@ def _parse_start_ts(value: int) -> datetime | None:
         return None
     try:
         return datetime.fromtimestamp(value, UTC)
-    except OverflowError, OSError, ValueError:
+    except (OverflowError, OSError, ValueError):
         return None

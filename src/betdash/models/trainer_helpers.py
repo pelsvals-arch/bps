@@ -18,7 +18,7 @@ def _numeric_features(features: Mapping[str, Any]) -> dict[str, float]:
             continue
         try:
             out[key] = float(value)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
     return out
 
@@ -34,7 +34,7 @@ def real_market_blend_pairs(
             continue
         try:
             market_p = float(raw_market)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
         if math.isfinite(market_p) and 0.0 < market_p < 1.0:
             out.append((p, market_p, actual))
@@ -47,7 +47,7 @@ def stake_probability(model_p: Any, market_p: Any = None) -> float:
         return 0.0
     try:
         p = float(model_p)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0.0
     if not math.isfinite(p):
         return 0.0

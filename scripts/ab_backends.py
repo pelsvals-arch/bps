@@ -35,7 +35,7 @@ def load_checkpoint_rows(checkpoint_dir: str | Path) -> list[dict[str, Any]]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return []
     rows = data.get("processed_rows") if isinstance(data, dict) else None
     return [
@@ -210,7 +210,7 @@ def _fmt(value: Any) -> str:
         return "n/a"
     try:
         return f"{float(value):.4f}"
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return str(value)
 
 

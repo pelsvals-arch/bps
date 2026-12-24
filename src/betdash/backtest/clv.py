@@ -16,7 +16,7 @@ def _safe_odds(v):
     try:
         f = float(v)
         return f if math.isfinite(f) and f > 1.0 else None
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
 
 
@@ -56,14 +56,14 @@ def clv_split(
             p_dec = float(fair_prob_at_decision)
             if not (math.isfinite(p_dec) and 0.0 < p_dec < 1.0):
                 p_dec = None
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         p_dec = None
     try:
         if fair_prob_at_close is not None:
             p_close = float(fair_prob_at_close)
             if not (math.isfinite(p_close) and 0.0 < p_close < 1.0):
                 p_close = None
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         p_close = None
 
     total = None

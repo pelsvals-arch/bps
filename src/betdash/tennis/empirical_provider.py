@@ -34,7 +34,7 @@ def _p1_first(score: str, winner_is_p1: bool) -> str:
 def _as_int(value: Any) -> int | None:
     try:
         return int(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
 
 

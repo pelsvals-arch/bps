@@ -32,7 +32,7 @@ def to_datetime(value: Any) -> datetime | None:
     else:
         try:
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
@@ -85,7 +85,7 @@ def _valid_row(row: Row) -> tuple[float, float | None, int] | None:
     try:
         prob = float(row["model_prob"])
         actual = int(row["actual"])
-    except KeyError, TypeError, ValueError:
+    except (KeyError, TypeError, ValueError):
         return None
     if not math.isfinite(prob) or actual not in (0, 1):
         return None
@@ -93,7 +93,7 @@ def _valid_row(row: Row) -> tuple[float, float | None, int] | None:
     market: float | None
     try:
         market = float(row["market_prob"])
-    except KeyError, TypeError, ValueError:
+    except (KeyError, TypeError, ValueError):
         market = None
     if market is not None and (not math.isfinite(market) or not 0.0 < market < 1.0):
         market = None
@@ -316,7 +316,7 @@ def _segment_summary(rows: Sequence[Row]) -> dict[str, Any]:
 def _coverage(row: Row) -> int:
     try:
         return int(row.get("coverage") or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
 
 
@@ -328,7 +328,7 @@ def _odds(row: Row) -> float | None:
         return None
     try:
         odds = float(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     return odds if math.isfinite(odds) and odds > 1.0 else None
 

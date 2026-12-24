@@ -63,7 +63,7 @@ def _ece(rows) -> float | None:
         try:
             prob = float(row["model_prob"])
             actual = int(row["actual"])
-        except KeyError, TypeError, ValueError:
+        except (KeyError, TypeError, ValueError):
             continue
         if not math.isfinite(prob) or actual not in (0, 1):
             continue
@@ -130,7 +130,7 @@ def calibration_drift_report(
         if run is not None and run["metrics_json"]:
             try:
                 metrics = json.loads(run["metrics_json"])
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 metrics = {}
             if isinstance(metrics, dict):
                 for key in _STORED_ECE_KEYS:
@@ -139,7 +139,7 @@ def calibration_drift_report(
                         continue
                     try:
                         baseline_ece = float(value)
-                    except TypeError, ValueError:
+                    except (TypeError, ValueError):
                         continue
                     baseline_source = f"model_runs.{key}"
                     break
@@ -180,7 +180,7 @@ def _memory_usage_kb() -> tuple[int | None, int | None]:
                     values[key] = int(value.split()[0])
         if values.get("VmRSS") is not None:
             return values.get("VmRSS"), values.get("VmHWM")
-    except OSError, ValueError:
+    except (OSError, ValueError):
         logger.debug("worker: failed to read /proc/self/status", exc_info=True)
     try:
         import resource
@@ -228,7 +228,7 @@ def acquire_worker_lock(lock_path: Path) -> bool:
     except FileExistsError:
         try:
             pid = int(lock_path.read_text().strip())
-        except OSError, ValueError:
+        except (OSError, ValueError):
             # Corrupt/unparseable lock is treated as stale and discarded.
             lock_path.unlink(missing_ok=True)
             try:

@@ -67,7 +67,7 @@ _EPS = 1e-12
 def _dependency_present(name: str) -> bool:
     try:
         return importlib.util.find_spec(name) is not None
-    except ImportError, ValueError:
+    except (ImportError, ValueError):
         return False
 
 
@@ -355,7 +355,7 @@ def _vector(row: dict[str, Any], feature_names: list[str] | None = None) -> list
     for value in values:
         try:
             number = float(value)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             number = 0.0
         out.append(number if math.isfinite(number) else 0.0)
     return out or [0.0]
@@ -489,7 +489,7 @@ def blend_pairs(
 def score_has_value(value: object) -> bool:
     try:
         v = float(value)  # type: ignore[arg-type]
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return False
     return math.isfinite(v)
 

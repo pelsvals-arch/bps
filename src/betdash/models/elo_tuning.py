@@ -161,14 +161,14 @@ def load_elo_config(path: str | Path) -> EloConfig:
     """Read a tuned configuration, falling back to defaults when unusable."""
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return EloConfig()
     if not isinstance(payload, dict):
         return EloConfig()
     try:
         k = float(payload.get("k", DEFAULT_K))
         weight = float(payload.get("surface_weight", DEFAULT_SURFACE_WEIGHT))
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return EloConfig()
     if not math.isfinite(k) or k <= 0.0 or not 0.0 <= weight <= 1.0:
         return EloConfig()

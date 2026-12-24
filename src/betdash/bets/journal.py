@@ -168,7 +168,7 @@ class BetJournal:
                     continue
                 try:
                     value = float(raw)
-                except TypeError, ValueError:
+                except (TypeError, ValueError):
                     continue
                 if math.isfinite(value) and value > 0:
                     return value
