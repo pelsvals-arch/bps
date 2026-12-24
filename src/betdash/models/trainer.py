@@ -48,6 +48,12 @@ from betdash.analytics.oof_performance import (
     oof_performance_report,
 )
 from betdash.config import Settings
+from betdash.models.limits import (
+    MAX_NEW_ROWS_PER_STEP,
+    MAX_PENDING_PREDICTION_UIDS,
+    MAX_PROCESSED_ROWS,
+    MAX_SCORE_CACHE_ENTRIES,
+)
 from betdash.db.repository import Repository, Snapshot
 from betdash.markets.consensus import consensus_prob
 from betdash.models.backend_tuning import (
@@ -205,18 +211,7 @@ MIN_OOF_TRAIN_ROWS = int(os.getenv("BETDASH_MIN_OOF_TRAIN_ROWS", "500"))
 # step never scans the whole training history.
 CHEAP_OOF_ROWS = int(os.getenv("BETDASH_CHEAP_OOF_ROWS", "200"))
 BACKEND_COMPARISON_RUN_INTERVAL = 10
-# Keep the checkpoint bounded: only the most recent resolved events need
-# their full feature dicts for warm-start metrics. All processed event uids
-# are still remembered separately so nothing is trained twice.
-MAX_PROCESSED_ROWS = 2000
-# Bound one step's work when a large backlog of results arrives; the rest is
-# picked up on the next poll because processed uids are persisted.
-MAX_NEW_ROWS_PER_STEP = 200
-# In-process cache of score distributions; they only depend on the event, the
-# model probability and the run, not on the latest odds.
-MAX_SCORE_CACHE_ENTRIES = 128
-# Deferred events kept in the pending queue; farthest events are dropped first.
-MAX_PENDING_PREDICTION_UIDS = 1000
+# Hot-path caps are defined in betdash.models.limits and re-exported above.
 MIN_SETTLED_CLV_SAMPLES = 30
 MIN_POSITIVE_CLV_AVG = 0.0
 
@@ -2877,7 +2872,9 @@ class Trainer:
                         event, p1_prob, run_id, now, cached_results=all_results
                     )
                     if len(self._score_cache) >= MAX_SCORE_CACHE_ENTRIES:
-                        self._score_cache.clear()
+                        # Insertion-ordered dict: drop the oldest distribution
+                        # instead of throwing away the whole cache.
+                        self._score_cache.pop(next(iter(self._score_cache)), None)
                     self._score_cache[score_key] = [dict(row) for row in event_score_rows]
                     score_rows.extend(event_score_rows)
             except Exception:

@@ -1792,7 +1792,9 @@ def test_generate_predictions_reuses_and_bounds_score_cache(tmp_path, monkeypatc
     third = t._generate_predictions("run-2", None, {}, {}, now=now)
 
     assert len(calls) == 4
-    assert len(t._score_cache) == 2
+    real_keys = [key for key in t._score_cache if not isinstance(key, str)]
+    assert len(real_keys) == 2
+    assert len(t._score_cache) == MAX_SCORE_CACHE_ENTRIES
     assert third
 
 
