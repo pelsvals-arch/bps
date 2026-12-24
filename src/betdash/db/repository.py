@@ -434,9 +434,10 @@ logger = logging.getLogger(__name__)
 # mmap_size=0 keeps the database out of the process address space (those
 # pages count toward MemoryMax). temp_store=FILE keeps big sorts on disk.
 _SQLITE_CACHE_KIB = 8192
-# Truncate the WAL back to this size after a checkpoint so the -wal file
-# cannot keep its high-water mark in the cgroup page cache.
-_SQLITE_WAL_BYTES = 32 * 1024 * 1024
+# After a resetting checkpoint, keep the -wal file at most this big so its
+# high-water mark does not stay in the cgroup page cache. Autocheckpoint
+# fires around 4 MiB, so 8 MiB is one extra batch of headroom.
+_SQLITE_WAL_BYTES = 8 * 1024 * 1024
 # Passive checkpoint after this many WAL pages (~4 MiB at the default page size).
 _SQLITE_WAL_AUTOCHECKPOINT_PAGES = 1000
 

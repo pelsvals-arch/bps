@@ -330,7 +330,12 @@ class Worker:
 
 
     def _checkpoint_wal(self) -> None:
-        """Move WAL frames into the database without waiting on readers."""
+        """Move WAL frames into the database, then shrink the file if idle.
+
+        PASSIVE never waits on readers. TRUNCATE runs only when that call
+        reports busy=0, so the -wal file is cut back to the journal size
+        limit without blocking a live poll.
+        """
         try:
             row = checkpoint_wal(self.settings.db_path)
         except sqlite3.Error:
@@ -339,11 +344,20 @@ class Worker:
         if row is None:
             return
         busy, wal_pages, checkpointed = row
+        truncated = False
+        if busy == 0 and wal_pages > 0:
+            try:
+                truncated_row = checkpoint_wal(self.settings.db_path, mode="TRUNCATE")
+            except sqlite3.Error:
+                logger.exception("worker: WAL truncate failed")
+                truncated_row = None
+            truncated = truncated_row is not None and truncated_row[0] == 0
         logger.info(
-            "worker: WAL checkpoint passive busy=%s wal_pages=%s checkpointed=%s",
+            "worker: WAL checkpoint passive busy=%s wal_pages=%s checkpointed=%s truncated=%s",
             busy,
             wal_pages,
             checkpointed,
+            truncated,
         )
 
     def _vacuum_if_idle(self) -> bool:

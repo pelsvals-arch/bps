@@ -58,7 +58,7 @@ def test_connection_bounds_wal(tmp_path):
         autocheckpoint = int(connection.execute("PRAGMA wal_autocheckpoint").fetchone()[0])
     assert str(mode).lower() == "wal"
     assert synchronous == 1  # NORMAL
-    assert journal_limit == 32 * 1024 * 1024
+    assert journal_limit == 8 * 1024 * 1024
     assert autocheckpoint == 1000
 
 

@@ -25,8 +25,9 @@
 - Maintenance runs append a compact model-selection record to `data/checkpoints/model_trials.jsonl` (backend, blend, selection reason, comparison scores, gate verdict, runtime and peak RSS) so model-selection attempts are kept as a history instead of being overwritten each night.
 
 ### Changed
+- Hourly WAL maintenance truncates the -wal file only after a PASSIVE checkpoint reports busy=0, so the file shrinks to the 8 MiB journal limit without blocking readers.
 - Hot worker runs a PASSIVE WAL checkpoint hourly at minute 50. TRUNCATE remains only for idle VACUUM, so checkpointing does not block readers.
-- Writable SQLite connections keep WAL and synchronous=NORMAL, and now set journal_size_limit to 32 MiB with wal_autocheckpoint=1000.
+- Writable SQLite connections keep WAL and synchronous=NORMAL, and now set journal_size_limit to 8 MiB with wal_autocheckpoint=1000.
 - SQLite repository connections cap the pager at 8 MiB (`cache_size=-8192`), disable mmap, and keep temporary tables on disk.
 - Trainer hot-path caps now come from `betdash.models.limits` (1200 processed rows, 120 new rows per step, 64 score-cache entries, 600 pending prediction UIDs). Overflow drops the oldest score-cache entry instead of clearing the cache.
 - Bookmaker HTTP adapters (`JsonFamilyAdapter`, `MarathonAdapter`, `PolymarketAdapter`) keep one persistent `httpx.Client` across polls instead of opening a fresh TLS connection every 2-minute poll, and replace it only after a transport error. `JsonFamilyAdapter` also remembers the last working line-host set, so repeat polls skip the `/urls.json` discovery handshake; a failed attempt clears the cache and rediscovers within the same poll. Motivated by the 2026-12-22 latency probe (`docs/research/2026-12-22-bookmaker-access-latency.md`): TLS handshakes, not payloads, dominate bookmaker latency and intermittently stall for every client.
