@@ -1,7 +1,7 @@
 import math
 import sys
 import types
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -297,7 +297,7 @@ def test_predict_backend_falls_back_to_last_class_when_one_is_missing():
 def test_row_time_treats_naive_timestamps_as_utc():
     parsed = estimators._row_time({"event_start_at": "2026-01-02T03:04:05"})
 
-    assert parsed == datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    assert parsed == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
 
 def test_vector_derives_feature_names_and_accepts_plain_sequences():
@@ -404,9 +404,7 @@ def test_fit_backend_rejects_unknown_backend():
 
 
 def test_row_time_falls_back_for_unparseable_timestamps():
-    assert estimators._row_time({"event_start_at": "garbage"}) == datetime.min.replace(
-        tzinfo=timezone.utc
-    )
+    assert estimators._row_time({"event_start_at": "garbage"}) == datetime.min.replace(tzinfo=UTC)
 
 
 def test_blend_pairs_skips_rows_missing_on_the_right():

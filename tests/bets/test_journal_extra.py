@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -11,7 +11,7 @@ from betdash.db.repository import Repository
 
 def _setup(tmp_path) -> tuple[BetJournal, Repository]:
     repo = Repository(str(tmp_path / "journal_extra.sqlite"))
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute("UPDATE bankroll SET amount=?, updated_at=? WHERE id=1", (100.0, now))
         conn.execute(
@@ -163,7 +163,7 @@ def test_recommend_for_prediction_missing_id(tmp_path):
 
 def test_recommend_for_prediction_without_odds(tmp_path):
     journal, repo = _setup(tmp_path)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute(
             """

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from tests.models.test_trainer import _add_future_event, _seed_repo
 
@@ -47,7 +47,7 @@ def test_pending_survives_restart(tmp_path, monkeypatch):
 
 def test_keep_prediction_rows_keeps_deferred_future_event(tmp_path):
     t = _trainer(tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     existing = [
         {
             "prediction_id": "a",
@@ -166,7 +166,7 @@ def test_prediction_row_key_falls_back_without_id(tmp_path):
 
 def test_keep_prediction_rows_drops_resolved_and_keeps_started(tmp_path):
     t = _trainer(tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     existing = [
         {
             "prediction_id": "a",
@@ -201,7 +201,7 @@ def test_keep_prediction_rows_drops_resolved_and_keeps_started(tmp_path):
 
 def test_keep_prediction_rows_retires_started_rows_past_retention(tmp_path):
     t = _trainer(tmp_path, prediction_keep_days=30)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     existing = [
         {
             "prediction_id": "old",
@@ -249,7 +249,7 @@ def test_started_event_keeps_predictions_until_resolved(tmp_path, monkeypatch):
     with repo.connection() as conn:
         conn.execute(
             "UPDATE canonical_events SET start_at = ? WHERE event_uid = ?",
-            ((datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), "f1"),
+            ((datetime.now(UTC) - timedelta(hours=1)).isoformat(), "f1"),
         )
     second = Trainer(
         repo,
@@ -288,7 +288,7 @@ def test_resolved_link_drops_started_predictions(tmp_path, monkeypatch):
 
 def test_merge_deferred_rows_skips_regenerated_and_keeps_started(tmp_path):
     t = _trainer(tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     existing = [
         {
             "prediction_id": "a",
@@ -338,7 +338,7 @@ def test_merge_deferred_rows_skips_regenerated_and_keeps_started(tmp_path):
 
 def test_merge_deferred_rows_skips_undatable_and_retired_rows(tmp_path):
     t = _trainer(tmp_path, prediction_keep_days=30)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     existing = [
         {"prediction_id": "none", "event_uid": "none", "event_start_at": None},
         {

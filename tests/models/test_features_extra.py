@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -14,7 +14,7 @@ from betdash.models import features as features_module
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-START = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+START = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def _event(
@@ -104,7 +104,7 @@ def test_to_dt_normalizes_naive_datetimes_and_rejects_invalid_values():
     assert features_module._to_dt(None) is None
     assert features_module._to_dt("not-a-date") is None
     assert features_module._to_dt(datetime(2026, 1, 2, 3, 4)) == datetime(
-        2026, 1, 2, 3, 4, tzinfo=timezone.utc
+        2026, 1, 2, 3, 4, tzinfo=UTC
     )
 
 
@@ -117,18 +117,12 @@ def test_build_features_returns_empty_without_usable_start(tmp_path):
 
 def test_parse_result_date_supports_legacy_and_aware_formats():
     assert features_module._parse_result_date("") is None
-    assert features_module._parse_result_date("2026-01-02") == datetime(
-        2026, 1, 2, tzinfo=timezone.utc
-    )
+    assert features_module._parse_result_date("2026-01-02") == datetime(2026, 1, 2, tzinfo=UTC)
     assert features_module._parse_result_date("2026-01-02T03:04:05+02:00") == datetime(
-        2026, 1, 2, 1, 4, 5, tzinfo=timezone.utc
+        2026, 1, 2, 1, 4, 5, tzinfo=UTC
     )
-    assert features_module._parse_result_date("02/01/2026") == datetime(
-        2026, 1, 2, tzinfo=timezone.utc
-    )
-    assert features_module._parse_result_date("02.01.2026") == datetime(
-        2026, 1, 2, tzinfo=timezone.utc
-    )
+    assert features_module._parse_result_date("02/01/2026") == datetime(2026, 1, 2, tzinfo=UTC)
+    assert features_module._parse_result_date("02.01.2026") == datetime(2026, 1, 2, tzinfo=UTC)
     assert features_module._parse_result_date("garbage") is None
 
 

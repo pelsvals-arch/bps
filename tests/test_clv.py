@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.backtest.closing import refresh_closing_lines
 from betdash.backtest.clv import backfill_clv, clv_report, compute_clv
@@ -21,7 +21,7 @@ def test_clv_uses_cross_book_closing_line(tmp_path):
             event_uid="e1",
             sport="tennis",
             league="L",
-            start_at=datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc),
+            start_at=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
             participant_ids=("a", "b"),
             mapping_confidence=1.0,
         )
@@ -34,7 +34,7 @@ def test_clv_uses_cross_book_closing_line(tmp_path):
                 market="match_winner",
                 outcome="p1",
                 odds_decimal=2.0,
-                observed_at=datetime(2026, 1, 1, 11, 20, tzinfo=timezone.utc),
+                observed_at=datetime(2026, 1, 1, 11, 20, tzinfo=UTC),
                 source_event_id="e1",
                 adapter_version="t",
             ),
@@ -44,7 +44,7 @@ def test_clv_uses_cross_book_closing_line(tmp_path):
                 market="match_winner",
                 outcome="p1",
                 odds_decimal=1.8,
-                observed_at=datetime(2026, 1, 1, 11, 50, tzinfo=timezone.utc),
+                observed_at=datetime(2026, 1, 1, 11, 50, tzinfo=UTC),
                 source_event_id="e1",
                 adapter_version="t",
             ),
@@ -54,7 +54,7 @@ def test_clv_uses_cross_book_closing_line(tmp_path):
                 market="match_winner",
                 outcome="p1",
                 odds_decimal=5.0,
-                observed_at=datetime(2026, 1, 1, 11, 50, tzinfo=timezone.utc),
+                observed_at=datetime(2026, 1, 1, 11, 50, tzinfo=UTC),
                 source_event_id="e1",
                 adapter_version="t",
             ),
@@ -81,7 +81,7 @@ def test_clv_report_has_robust_stats(tmp_path):
             event_uid="e1",
             sport="tennis",
             league="L",
-            start_at=datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc),
+            start_at=datetime(2026, 1, 1, 10, 0, tzinfo=UTC),
             participant_ids=("a", "b"),
             mapping_confidence=1.0,
         )

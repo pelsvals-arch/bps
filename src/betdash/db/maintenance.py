@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -121,9 +121,7 @@ def prune_old_snapshots(
     path = Path(db_path)
     if not path.exists():
         return {"ok": False, "error": "db_not_found", "db_path": str(path)}
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(
-        timespec="microseconds"
-    )
+    cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat(timespec="microseconds")
     conn = _connect(path)
     try:
         candidates = 0
@@ -178,9 +176,7 @@ def prune_prediction_artifacts(
     path = Path(db_path)
     if not path.exists():
         return {"ok": False, "error": "db_not_found", "db_path": str(path)}
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(
-        timespec="microseconds"
-    )
+    cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat(timespec="microseconds")
     conn = _connect(path)
     report: dict[str, Any] = {
         "ok": True,

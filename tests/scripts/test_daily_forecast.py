@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,7 +28,7 @@ def test_sackmann_training_rows_uses_repository_path(monkeypatch):
 
     row = SimpleNamespace(
         event_uid="e1",
-        start_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        start_at=datetime(2026, 1, 1, tzinfo=UTC),
         p1="name:Player A",
         p2="name:Player B",
         actual=1,

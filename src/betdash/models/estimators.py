@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import numpy as np
@@ -117,7 +117,7 @@ def backend_probe_report(*, smoke: bool = True) -> dict[str, dict[str, Any]]:
                 )
                 predict_backend(model, [0.0, 0.0])
                 predict_backend(model, [2.0, 2.1])
-            except Exception as exc:  # noqa: BLE001 - probe must record any failure
+            except Exception as exc:
                 logger.warning("backend %s failed readiness smoke: %s", name, _error_text(exc))
                 report[name] = {"available": False, "smoke": False, "reason": _error_text(exc)}
             else:
@@ -328,9 +328,9 @@ def _row_time(row: dict[str, Any]) -> datetime:
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:
-        return datetime.min.replace(tzinfo=timezone.utc)
+        return datetime.min.replace(tzinfo=UTC)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
     return parsed
 
 
@@ -401,7 +401,7 @@ def collect_backend_oof(
             try:
                 model = fit_backend(name, X_train, y_train)
                 values = [predict_backend(model, _vector(row, feature_names)) for row in test_rows]
-            except Exception as exc:  # noqa: BLE001 - one backend must not break OOF
+            except Exception as exc:
                 logger.warning("estimators: backend %s failed OOF: %s", name, _error_text(exc))
                 if errors is not None:
                     errors[name] = _error_text(exc)
@@ -445,7 +445,7 @@ def collect_backend_holdout(
                 model_version=model_version,
             )
             values = [predict_backend(model, _vector(row, feature_names)) for row in holdout_rows]
-        except Exception as exc:  # noqa: BLE001 - one backend must not break the A/B
+        except Exception as exc:
             logger.warning("estimators: backend %s failed holdout: %s", name, _error_text(exc))
             if errors is not None:
                 errors[name] = _error_text(exc)

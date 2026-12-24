@@ -4,7 +4,7 @@ import json
 import sys
 import time
 import types
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -20,8 +20,8 @@ from betdash.models.trainer import (
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
-START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+START = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
 
 
 def _install_fake_tabpfn(
@@ -59,7 +59,7 @@ def _add_future_event(
     bookmakers: tuple[str, ...] = ("b1", "b2"),
     with_handicap: bool = False,
 ) -> datetime:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = start or (now + timedelta(hours=5))
     observed_at = observed_at or (now - timedelta(minutes=5))
     repo.upsert_canonical_event(
@@ -604,8 +604,8 @@ def test_trainer_walk_forward_metrics_recorded(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "b.sqlite"))
     # two chronological events -> one walk-forward fold (train on first, test on second)
     for i, uid in enumerate(["e1", "e2"], start=1):
-        start = datetime(2026, 1, 10 + i, 18, 0, tzinfo=timezone.utc)
-        obs = datetime(2026, 1, 10 + i, 12, 0, tzinfo=timezone.utc)
+        start = datetime(2026, 1, 10 + i, 18, 0, tzinfo=UTC)
+        obs = datetime(2026, 1, 10 + i, 12, 0, tzinfo=UTC)
         event = CanonicalEvent(uid, "tennis", "ATP", ("p1", "p2"), start, 0.99)
         repo.upsert_canonical_event(event)
         repo.save_snapshots(
@@ -766,7 +766,7 @@ def test_noop_refresh_keeps_prediction_ids_when_snapshots_change(tmp_path):
     assert first
 
     # A new snapshot triggers a refresh of f1, but its prediction ids must not move.
-    _add_future_event(repo, "f1", observed_at=datetime.now(timezone.utc))
+    _add_future_event(repo, "f1", observed_at=datetime.now(UTC))
     t.step()
 
     second = {
@@ -778,7 +778,7 @@ def test_noop_refresh_keeps_prediction_ids_when_snapshots_change(tmp_path):
 
 def test_noop_refresh_keeps_predictions_for_started_events(tmp_path):
     repo = _seed_repo(tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _add_future_event(repo, "f1", start=now + timedelta(hours=5))
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     t.step()
@@ -816,7 +816,7 @@ def test_handicap_p2_keeps_p1_perspective_line(tmp_path):
 
 def test_snapshot_freshness_uses_wall_clock_not_time_to_start(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _add_future_event(
         repo,
         "f1",
@@ -886,7 +886,7 @@ def test_collect_new_rows_stops_before_inspecting_backlog(tmp_path, monkeypatch)
 
 def test_checkpoint_compacts_processed_rows(tmp_path):
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     t._state["processed_rows"] = [
         {
             "event_uid": f"e{i}",
@@ -936,7 +936,7 @@ def test_walk_forward_oof_waits_for_warmup_rows(tmp_path, monkeypatch):
 
     monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 20)
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     rows = [
         {
             "event_uid": f"e{i}",
@@ -958,7 +958,7 @@ def test_walk_forward_oof_reuses_cached_prefix(tmp_path, monkeypatch):
 
     monkeypatch.setattr(trainer_module, "MIN_OOF_TRAIN_ROWS", 0)
     t = Trainer(_seed_repo(tmp_path), Settings(checkpoint_dir=str(tmp_path / "ckpt")))
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     rows = [
         {
             "event_uid": f"e{i}",
@@ -1098,7 +1098,7 @@ def test_to_dt_rejects_unparseable_values_and_assumes_utc_for_naive():
     from betdash.models.trainer import _to_dt
 
     assert _to_dt("not-a-date") is None
-    assert _to_dt(datetime(2026, 1, 2, 3, 4)) == datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
+    assert _to_dt(datetime(2026, 1, 2, 3, 4)) == datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
 
 
 def test_calibration_exposure_treats_non_numeric_sample_count_as_zero():
@@ -1144,7 +1144,7 @@ def test_actual_for_event_rejects_unusable_inputs():
 def test_event_decision_time_skips_live_and_unusable_snapshots(tmp_path):
     repo = Repository(str(tmp_path / "decision.sqlite"))
     trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
-    start = datetime(2026, 1, 10, 18, tzinfo=timezone.utc)
+    start = datetime(2026, 1, 10, 18, tzinfo=UTC)
     rows = [
         ("not-a-date", 0),
         ((start + timedelta(hours=1)).isoformat(), 0),
@@ -1218,7 +1218,7 @@ def test_collect_new_rows_batches_only_candidates_needed_for_limit(tmp_path):
 def test_market_p1_from_snapshots_skips_unusable_observations():
     from types import SimpleNamespace
 
-    start = datetime(2026, 1, 10, 18, tzinfo=timezone.utc)
+    start = datetime(2026, 1, 10, 18, tzinfo=UTC)
     snapshots = [
         SimpleNamespace(is_live=False, observed_at=None),
         SimpleNamespace(is_live=False, observed_at="not-a-date"),
@@ -1651,7 +1651,7 @@ def _add_resolved_event(repo, uid, start, p1="p7", p2="p8", score="2-0"):
 
 def test_generate_predictions_skips_ineligible_events(tmp_path, monkeypatch, caplog):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _add_future_event(repo, "eligible", start=now + timedelta(hours=5))
     _add_future_event(repo, "resolved", start=now + timedelta(hours=5))
     repo.save_result(
@@ -1769,7 +1769,7 @@ def test_generate_predictions_ignores_unparseable_sackmann_elo(tmp_path, monkeyp
 
 def test_generate_predictions_reuses_and_bounds_score_cache(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _add_future_event(repo, "f1", start=now + timedelta(hours=5))
     _add_future_event(repo, "f2", start=now + timedelta(hours=5))
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
@@ -1865,7 +1865,7 @@ def test_generate_predictions_ignores_consensus_failure(tmp_path, monkeypatch):
 
 def test_generate_predictions_caps_rows_per_event(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _add_future_event(repo, "f1", start=now + timedelta(hours=5), with_handicap=True)
     observed = now - timedelta(minutes=5)
     repo.save_snapshots(
@@ -1921,7 +1921,7 @@ def test_start_is_idempotent(tmp_path):
 
 def test_step_rebuilds_when_earlier_result_arrives_late(tmp_path, monkeypatch, caplog):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _add_resolved_event(repo, "e-later", now + timedelta(hours=1))
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     t.step()
@@ -1996,7 +1996,7 @@ def test_noop_refresh_logs_failure_and_keeps_run(tmp_path, monkeypatch, caplog):
 
 def test_step_exits_after_collection_when_stopped(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    _add_resolved_event(repo, "e1", datetime.now(timezone.utc) + timedelta(hours=1))
+    _add_resolved_event(repo, "e1", datetime.now(UTC) + timedelta(hours=1))
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
 
     def stop_collect(*args, **kwargs):
@@ -2029,7 +2029,7 @@ def test_noop_refresh_exits_when_stopped_after_generation(tmp_path, monkeypatch)
     repo = _seed_repo(tmp_path)
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     t.step()
-    _add_future_event(repo, "f1", start=datetime.now(timezone.utc) + timedelta(hours=5))
+    _add_future_event(repo, "f1", start=datetime.now(UTC) + timedelta(hours=5))
 
     def stop_predict(*args, **kwargs):
         t._stop_event.set()
@@ -2044,7 +2044,7 @@ def test_noop_refresh_exits_when_stopped_after_generation(tmp_path, monkeypatch)
 
 def test_step_exits_when_stopped_after_fit(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    _add_resolved_event(repo, "e1", datetime.now(timezone.utc) + timedelta(hours=1))
+    _add_resolved_event(repo, "e1", datetime.now(UTC) + timedelta(hours=1))
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
 
     def stop_fit(*args, **kwargs):
@@ -2060,7 +2060,7 @@ def test_step_exits_when_stopped_after_fit(tmp_path, monkeypatch):
 
 def test_step_exits_when_stopped_after_generation(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    _add_resolved_event(repo, "e1", datetime.now(timezone.utc) + timedelta(hours=1))
+    _add_resolved_event(repo, "e1", datetime.now(UTC) + timedelta(hours=1))
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
 
     def stop_predict(*args, **kwargs):
@@ -2080,7 +2080,7 @@ def test_noop_refresh_prunes_started_predictions(tmp_path):
     t.step()
     run_id = t.last_run_id
     assert run_id is not None
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo.replace_predictions(
         run_id,
         [
@@ -2104,14 +2104,12 @@ def test_noop_refresh_prunes_started_predictions(tmp_path):
 
 def test_step_deduplicates_processed_rows(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    _add_resolved_event(repo, "e1", datetime.now(timezone.utc) + timedelta(hours=1))
+    _add_resolved_event(repo, "e1", datetime.now(UTC) + timedelta(hours=1))
     t = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
     t.step()
     duplicate = dict(t._state["processed_rows"][0])
     t._state["processed_rows"] = [duplicate, dict(duplicate)]
-    _add_resolved_event(
-        repo, "e2", datetime.now(timezone.utc) + timedelta(hours=2), p1="p9", p2="p10"
-    )
+    _add_resolved_event(repo, "e2", datetime.now(UTC) + timedelta(hours=2), p1="p9", p2="p10")
 
     t.step()
 
@@ -2122,7 +2120,7 @@ def test_step_deduplicates_processed_rows(tmp_path):
 
 def test_generate_predictions_stops_at_max_predictions(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for index in range(25):
         _add_future_event(
             repo,

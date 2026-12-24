@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from betdash.config import Settings
@@ -23,7 +23,7 @@ def _load():
 
 
 def _row(uid: str, days_ago: int, actual: int) -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return {
         "event_uid": uid,
         "event_start_at": (now - timedelta(days=days_ago)).isoformat(),

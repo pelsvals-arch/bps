@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -9,7 +9,7 @@ from betdash.db.repository import Repository
 
 def _journal_with_prediction(tmp_path):
     repo = Repository(str(tmp_path / "journal.sqlite"))
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute("UPDATE bankroll SET amount = ?, updated_at = ? WHERE id = 1", (100.0, now))
         conn.execute(

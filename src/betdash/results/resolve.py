@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
 from betdash.normalize.models import CanonicalEvent
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 def _event_date(value: datetime) -> date:
     if value.tzinfo is not None:
-        value = value.astimezone(timezone.utc)
+        value = value.astimezone(UTC)
     return value.date()
 
 
@@ -37,7 +37,7 @@ def _result_date(value: str | date | datetime) -> date:
 
 
 def resolve_result(
-    result: "ResultRow",
+    result: ResultRow,
     events: list[CanonicalEvent],
     registry: object | None = None,
 ) -> str | None:

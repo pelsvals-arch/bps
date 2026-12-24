@@ -1,7 +1,7 @@
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from betdash.app.dashboard import score_market_rows
@@ -73,11 +73,11 @@ def test_empirical_provider_handles_missing_sackmann_table(tmp_path):
 
 
 def test_score_market_rows_uses_newest_distribution():
-    now = datetime(2026, 11, 28, 12, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 28, 12, tzinfo=UTC)
     older = {
         "event_uid": "e1",
         "provider": "blend",
-        "observed_at": datetime(2026, 11, 28, 9, tzinfo=timezone.utc),
+        "observed_at": datetime(2026, 11, 28, 9, tzinfo=UTC),
         "distribution": {((6, 4), (6, 3)): 0.9, ((4, 6), (3, 6)): 0.1},
     }
     newer = {
@@ -138,7 +138,7 @@ def test_trainer_honors_best_of_and_blend_weight(monkeypatch):
     )
 
     rows = trainer_module.build_score_distribution_rows(
-        event, object(), 0.6, "run-5", datetime(2026, 11, 28, tzinfo=timezone.utc), blend_weight=0.8
+        event, object(), 0.6, "run-5", datetime(2026, 11, 28, tzinfo=UTC), blend_weight=0.8
     )
 
     assert captured["best_of"] == 5

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.backtest.closing import refresh_closing_lines
 from betdash.db.repository import Repository
@@ -18,7 +18,7 @@ def _event(start_at: str):
             market="match_winner",
             outcome="p1",
             odds_decimal=2.0,
-            observed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 1, 1, tzinfo=UTC),
             is_live=False,
             start_at=datetime.fromisoformat(start_at),
         ),

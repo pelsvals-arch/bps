@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.config import Settings
 from betdash.db.repository import Repository, init_db
@@ -15,7 +15,7 @@ def test_generate_predictions_reuses_cached_results(tmp_path, monkeypatch):
         sport="tennis",
         league="ATP",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        start_at=datetime.now(UTC) + timedelta(hours=1),
         mapping_confidence=1.0,
     )
     repo.upsert_canonical_event(event)
@@ -47,7 +47,7 @@ def test_generate_predictions_loads_results_only_once(tmp_path, monkeypatch):
         sport="tennis",
         league="ATP",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        start_at=datetime.now(UTC) + timedelta(hours=1),
         mapping_confidence=1.0,
     )
     repo.upsert_canonical_event(event)

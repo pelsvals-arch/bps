@@ -8,7 +8,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -92,7 +92,7 @@ def _excel_serial_to_date(value: str) -> str:
     if n < 20000 or n > 60000:  # unlikely to be excel date
         return text
     # Excel 1900 date system; 25569 days between 1899-12-30 and 1970-01-01
-    dt = datetime(1899, 12, 30, tzinfo=timezone.utc) + timedelta(days=n)
+    dt = datetime(1899, 12, 30, tzinfo=UTC) + timedelta(days=n)
     return dt.date().isoformat()
 
 
@@ -225,7 +225,7 @@ def ingest_tennis_results_report(
     results can train Elo/Glicko baseline even when odds snapshots are absent.
     """
     import hashlib
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from betdash.normalize.models import CanonicalEvent
     from betdash.normalize.registry import normalize_name
@@ -275,7 +275,7 @@ def ingest_tennis_results_report(
                     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y"):
                         try:
                             dt = datetime.strptime(str(result.date).strip(), fmt).replace(
-                                tzinfo=timezone.utc
+                                tzinfo=UTC
                             )
                             break
                         except Exception:
@@ -288,7 +288,7 @@ def ingest_tennis_results_report(
                     if dt is None:
                         dt = datetime.fromisoformat(str(result.date).strip().replace("Z", "+00:00"))
                         if dt.tzinfo is None:
-                            dt = dt.replace(tzinfo=timezone.utc)
+                            dt = dt.replace(tzinfo=UTC)
                     p1 = normalize_name(result.participant_a)
                     p2 = normalize_name(result.participant_b)
                     ids = tuple(sorted([f"name:{p1}", f"name:{p2}"]))

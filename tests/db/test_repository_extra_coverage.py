@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -22,7 +22,7 @@ from betdash.db.repository import (
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def make_snapshot(**overrides) -> Snapshot:
@@ -158,7 +158,7 @@ def test_status_tolerates_unparseable_last_snapshot_timestamp(tmp_path):
 
 
 def test_status_recomputes_adapter_freshness_and_flags_stale(tmp_path):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo = Repository(str(tmp_path / "b.sqlite"))
     repo.upsert_adapter_health(
         AdapterHealth("pari", "ok", now - timedelta(days=8), 0, "json_family/1")

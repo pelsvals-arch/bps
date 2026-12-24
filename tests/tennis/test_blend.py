@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.db.repository import Repository
 from betdash.normalize.models import CanonicalEvent
@@ -49,7 +49,7 @@ def test_blend_empty_distributions_returns_empty():
 
 def test_fit_blend_weight_from_repository(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
     repo.upsert_canonical_event(
         CanonicalEvent(
             event_uid="e1",

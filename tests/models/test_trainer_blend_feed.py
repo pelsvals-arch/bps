@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.config import Settings
 from betdash.db.repository import Repository, Snapshot, init_db
@@ -18,7 +18,7 @@ def test_generate_predictions_passes_blend_distribution(tmp_path, monkeypatch):
             sport="tennis",
             league="ATP",
             participant_ids=("p1", "p2"),
-            start_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            start_at=datetime.now(UTC) + timedelta(hours=1),
             mapping_confidence=1.0,
         )
     )
@@ -27,7 +27,7 @@ def test_generate_predictions_passes_blend_distribution(tmp_path, monkeypatch):
         "event_uid": "feed-match",
         "model_run_id": "run",
         "provider": "blend",
-        "observed_at": datetime.now(timezone.utc),
+        "observed_at": datetime.now(UTC),
         "distribution": DIST,
         "p1_prob": 0.5,
         "blend_weight": 0.5,
@@ -52,8 +52,8 @@ def test_generate_predictions_passes_blend_distribution(tmp_path, monkeypatch):
 def test_generate_predictions_filters_winner_snaps_for_prior(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "feed.db"))
     init_db(repo.path)
-    start_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    observed_at = datetime.now(timezone.utc)
+    start_at = datetime.now(UTC) + timedelta(hours=1)
+    observed_at = datetime.now(UTC)
     repo.upsert_canonical_event(
         CanonicalEvent(
             event_uid="feed-match",
@@ -95,8 +95,8 @@ def test_generate_predictions_filters_winner_snaps_for_prior(tmp_path, monkeypat
 def test_generate_predictions_skips_handicap_without_line(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "feed.db"))
     init_db(repo.path)
-    start_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    observed_at = datetime.now(timezone.utc)
+    start_at = datetime.now(UTC) + timedelta(hours=1)
+    observed_at = datetime.now(UTC)
     repo.upsert_canonical_event(
         CanonicalEvent(
             event_uid="feed-match",
@@ -129,8 +129,8 @@ def test_generate_predictions_skips_handicap_without_line(tmp_path, monkeypatch)
 def test_generate_predictions_keeps_totals_with_line(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "feed.db"))
     init_db(repo.path)
-    start_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    observed_at = datetime.now(timezone.utc)
+    start_at = datetime.now(UTC) + timedelta(hours=1)
+    observed_at = datetime.now(UTC)
     repo.upsert_canonical_event(
         CanonicalEvent(
             event_uid="feed-match",

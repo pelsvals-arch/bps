@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -8,7 +8,7 @@ from betdash.db.repository import Snapshot
 from betdash.markets.consensus import best_price, consensus_prob
 from betdash.markets.de_vig import implied_probs
 
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def make_snapshot(
@@ -98,7 +98,7 @@ def test_json_family_books_count_as_one_source():
 
 
 def test_json_family_group_uses_the_latest_snapshot_per_outcome():
-    early = datetime(2026, 3, 1, 11, 0, tzinfo=timezone.utc)
+    early = datetime(2026, 3, 1, 11, 0, tzinfo=UTC)
     snaps = [
         make_snapshot("pari", "p1", 2.0, observed_at=early),
         make_snapshot("pari", "p2", 2.0, observed_at=early),

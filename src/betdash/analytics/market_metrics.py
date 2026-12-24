@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections.abc import Iterable
 from datetime import timedelta
-from typing import Iterable
 
 
 def margin(odds: Iterable[float]) -> float:

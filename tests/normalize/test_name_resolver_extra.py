@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -156,7 +156,7 @@ def test_resolve_leading_token_equal_to_candidate_last_token_gets_bonus() -> Non
 
 def test_resolve_event_ids_returns_none_for_unresolvable_half_mapped_or_undated_events() -> None:
     resolver = SackmannNameResolver(["A B", "C D"])
-    good_start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    good_start = datetime(2026, 1, 1, tzinfo=UTC)
 
     unresolvable = SimpleNamespace(
         event_uid="E1", participant_ids=("name:A B", "name:Zzz Qqq"), start_at=good_start

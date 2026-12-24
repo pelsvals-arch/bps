@@ -9,7 +9,7 @@ information available at T, both results must be equal.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.data.sackmann import ensure_sackmann_tables
 from betdash.db.repository import Repository, Snapshot
@@ -17,8 +17,8 @@ from betdash.models.features import build_features
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-T = datetime(2026, 2, 1, 12, 0, tzinfo=timezone.utc)
-EVENT_START = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+T = datetime(2026, 2, 1, 12, 0, tzinfo=UTC)
+EVENT_START = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def _event() -> CanonicalEvent:
@@ -196,7 +196,7 @@ def test_sackmann_excludes_matches_from_tournaments_that_may_not_have_finished(t
         repo,
         "Alice",
         "Carol",
-        datetime(2026, 3, 15, tzinfo=timezone.utc),
+        datetime(2026, 3, 15, tzinfo=UTC),
     )
 
     assert features["p1_matches_30"] == 0

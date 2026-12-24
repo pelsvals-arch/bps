@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from betdash.analytics.calibration import calibration_report
@@ -35,8 +35,8 @@ def to_datetime(value: Any) -> datetime | None:
         except TypeError, ValueError:
             return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def row_time(row: Row) -> datetime:
@@ -44,7 +44,7 @@ def row_time(row: Row) -> datetime:
     return (
         to_datetime(row.get("event_start_at"))
         or to_datetime(row.get("observed_at"))
-        or datetime.min.replace(tzinfo=timezone.utc)
+        or datetime.min.replace(tzinfo=UTC)
     )
 
 
@@ -66,7 +66,7 @@ def time_holdout(
     window = int(days)
     if not ordered or window <= 0:
         return ordered, []
-    anchor = now or datetime.now(timezone.utc)
+    anchor = now or datetime.now(UTC)
     cutoff = anchor - timedelta(days=window)
     train: list[Row] = []
     holdout: list[Row] = []
@@ -124,7 +124,7 @@ def market_sanity(rows: Sequence[Row]) -> dict[str, Any]:
     n = len(losses)
 
     def pct(p: float) -> float:
-        idx = min(n - 1, max(0, int(round((p * (n - 1))))))
+        idx = min(n - 1, max(0, int(round(p * (n - 1)))))
         return losses_sorted[idx]
 
     mean_ll = sum(losses) / n

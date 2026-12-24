@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from betdash.analytics.edge import model_edge
@@ -39,7 +39,7 @@ def list_signals(repo: Repository, limit: int = 20, min_edge: float = 0.03) -> l
 
     seen: set[tuple] = set()
     out: list[dict[str, Any]] = []
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for r in rows:
         key = (r["event_uid"], r["market"], r["line"], r["outcome"])
         if key in seen:

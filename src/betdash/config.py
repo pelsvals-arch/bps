@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     flashscore_api_url: str = "http://127.0.0.1:8000"
 
     @model_validator(mode="after")
-    def _resolve_paths(self) -> "Settings":
+    def _resolve_paths(self) -> Settings:
         root = PROJECT_ROOT
         for name in ("db_path", "checkpoint_dir"):
             value = Path(getattr(self, name)).expanduser()

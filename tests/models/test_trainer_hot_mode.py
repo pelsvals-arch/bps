@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from tests.models.test_trainer import _add_future_event, _add_result_event, _seed_repo
 
@@ -126,7 +126,7 @@ def test_new_rows_reuse_prediction_run(tmp_path):
 
 def test_backend_comparison_meta_marks_maintenance_source(tmp_path):
     t = _trainer(tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     write_maintenance_report(t.checkpoint_dir, {"created_at": now.isoformat()})
     tagged = t._tag_backend_comparison({"best": "logreg"}, now)
     assert tagged["_meta"]["source"] == "maintenance"
@@ -135,7 +135,7 @@ def test_backend_comparison_meta_marks_maintenance_source(tmp_path):
 
 def test_backend_comparison_meta_marks_stale_report(tmp_path):
     t = _trainer(tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     write_maintenance_report(
         t.checkpoint_dir, {"created_at": (now - timedelta(days=8)).isoformat()}
     )
@@ -145,5 +145,5 @@ def test_backend_comparison_meta_marks_stale_report(tmp_path):
 
 def test_backend_comparison_meta_is_stale_without_report(tmp_path):
     t = _trainer(tmp_path)
-    tagged = t._tag_backend_comparison({"best": "logreg"}, datetime.now(timezone.utc))
+    tagged = t._tag_backend_comparison({"best": "logreg"}, datetime.now(UTC))
     assert tagged["_meta"] == {"source": "worker", "generated_at": None, "stale": True}

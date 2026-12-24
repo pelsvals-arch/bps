@@ -7,8 +7,9 @@ aggregated by callers into ExposureState before evaluation).
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Literal
+from typing import Any, Literal
 
 from betdash.backtest.engine import BacktestReport, Signal
 from betdash.config import Settings

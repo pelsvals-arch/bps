@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,7 @@ def backup_sqlite(
     if not src.exists():
         return {"ok": False, "error": "db_not_found", "db_path": str(src)}
 
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     if output is None:
         out = src.parent / "backups" / f"{src.stem}-{ts}{src.suffix or '.sqlite'}"
     else:

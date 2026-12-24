@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -12,7 +12,7 @@ from betdash.models.trainer import Trainer
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
+START = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
 DECISION = START - timedelta(hours=1)
 
 
@@ -173,7 +173,7 @@ def test_generate_predictions_applies_oof_calibration(tmp_path):
     repo = _seed_repo(tmp_path, score="6-0 6-0")
     # Add a separate near-future, unresolved event so predictions are generated
     # and the market prior is inside the freshness window.
-    future = datetime.now(timezone.utc) + timedelta(hours=1)
+    future = datetime.now(UTC) + timedelta(hours=1)
     recent = future - timedelta(minutes=30)
     repo.upsert_canonical_event(
         CanonicalEvent(

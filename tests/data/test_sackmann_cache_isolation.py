@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from betdash.data.sackmann import ingest_sackmann_matches
@@ -27,7 +27,7 @@ def _event(uid: str, p1: str, p2: str) -> CanonicalEvent:
         sport="tennis",
         league="Test",
         participant_ids=(f"name:{p1}", f"name:{p2}"),
-        start_at=datetime(2023, 12, 1, tzinfo=timezone.utc),
+        start_at=datetime(2023, 12, 1, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 

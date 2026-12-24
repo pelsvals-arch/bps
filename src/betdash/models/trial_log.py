@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +70,7 @@ def trial_record(report: Mapping[str, Any]) -> dict[str, Any]:
                         entry[f"sim_{key}"] = value
             comparison_r[str(name)] = entry
     return {
-        "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "recorded_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "created_at": report.get("created_at"),
         "backend_type": report.get("backend_type"),
         "blend_components": report.get("blend_components"),
@@ -104,6 +104,6 @@ def append_trial_record(
         with target.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
         return target
-    except Exception:  # noqa: BLE001 - logging must not fail the maintenance run
+    except Exception:
         logger.warning("could not append model trial record to %s", target, exc_info=True)
         return None

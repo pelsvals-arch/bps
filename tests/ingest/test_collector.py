@@ -3,14 +3,14 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository, Snapshot
 from betdash.ingest.collector import Collector
 from betdash.normalize import EntityRegistry
 
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 class FakeEmptyAdapter:
@@ -188,7 +188,7 @@ def test_start_and_stop_register_scheduler(tmp_path):
 def test_degraded_error_count_persists_across_collector_restart(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
     registry = EntityRegistry({"Djokovic N.": "djokovic", "Sinner J.": "sinner"})
-    last_success = datetime(2026, 3, 1, 11, 0, tzinfo=timezone.utc)
+    last_success = datetime(2026, 3, 1, 11, 0, tzinfo=UTC)
     repo.upsert_adapter_health(
         AdapterHealth(
             bookmaker="pari",

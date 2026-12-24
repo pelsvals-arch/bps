@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -25,7 +25,7 @@ def _seed(
 ):
     repo = Repository(str(db_path))
     conn = sqlite3.connect(str(db_path))
-    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
+    now = datetime(2026, 11, 27, 12, tzinfo=UTC).isoformat()
     conn.execute(
         "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
         ("e1", "tennis", "ATP", '["name:Novak Djokovic","name:Roger Federer"]', now, 1.0),
@@ -112,7 +112,7 @@ def _seed_line(
 ):
     repo = Repository(str(db_path))
     conn = sqlite3.connect(str(db_path))
-    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
+    now = datetime(2026, 11, 27, 12, tzinfo=UTC).isoformat()
     conn.execute(
         "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
         ("e1", "tennis", "ATP", '["name:Novak Djokovic","name:Roger Federer"]', now, 1.0),
@@ -189,7 +189,7 @@ def test_calibration_drift_ignores_line_market_outcomes(tmp_path):
     db_path = tmp_path / "drift.db"
     repo = Repository(str(db_path))
     conn = sqlite3.connect(str(db_path))
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     for market, prob, actual in (("match_winner", 0.5, 1), ("total_games", 0.99, 0)):
         conn.execute(
             "INSERT INTO prediction_outcomes(prediction_id,event_uid,market,outcome,model_prob,actual,brier,log_loss,settled_at) "
@@ -351,7 +351,7 @@ def test_prediction_outcome_settles_linked_cross_script_result(tmp_path):
     conn.execute(
         "INSERT INTO sackmann_matches(tour,winner_name,loser_name) VALUES('ATP','Andrej Djokic','Nina Zabrdac')"
     )
-    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
+    now = datetime(2026, 11, 27, 12, tzinfo=UTC).isoformat()
     conn.execute(
         "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES(?,?,?,?,?,?)",
         ("e1", "tennis", "ATP", '["name:джокич а","name:забрдач н"]', now, 1.0),
@@ -487,7 +487,7 @@ def test_outcome_rejects_unrelated_resolution():
 def test_backfill_outcomes_commits_in_short_chunks(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "chunked.db"))
     conn = sqlite3.connect(str(tmp_path / "chunked.db"))
-    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc).isoformat()
+    now = datetime(2026, 11, 27, 12, tzinfo=UTC).isoformat()
     conn.execute(
         "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) "
         "VALUES(?,?,?,?,?,?)",

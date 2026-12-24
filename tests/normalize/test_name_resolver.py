@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.normalize.models import CanonicalEvent
 from betdash.normalize.name_resolver import SackmannNameResolver, resolve_event_ids
@@ -24,7 +24,7 @@ def test_resolve_event_ids_rewrites_bookmaker_participants():
         sport="tennis",
         league="test",
         participant_ids=("name:пегула дж", "name:йович ива"),
-        start_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
+        start_at=datetime(2026, 12, 3, tzinfo=UTC),
         mapping_confidence=0.9,
     )
 

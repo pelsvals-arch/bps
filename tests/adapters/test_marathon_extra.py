@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -272,19 +272,19 @@ def test_json_outcome_handicap_and_totals_variants() -> None:
 
 def test_parse_start_shapes_and_overflows() -> None:
     assert _parse_start(True) is None
-    assert _parse_start(1.7e9) == datetime.fromtimestamp(1.7e9, timezone.utc)
-    assert _parse_start(1.7e12) == datetime.fromtimestamp(1.7e9, timezone.utc)
+    assert _parse_start(1.7e9) == datetime.fromtimestamp(1.7e9, UTC)
+    assert _parse_start(1.7e12) == datetime.fromtimestamp(1.7e9, UTC)
     assert _parse_start(10**30) is None
     assert _parse_start(object()) is None
     assert _parse_start("  ") is None
-    assert _parse_start("1700000000") == datetime.fromtimestamp(1700000000, timezone.utc)
+    assert _parse_start("1700000000") == datetime.fromtimestamp(1700000000, UTC)
     assert _parse_start("2026-01-01T00:00:00Z") is not None
     assert _parse_start("not-a-date") is None
 
 
 def test_first_start_skips_invalid_values() -> None:
     assert _first_start({"start": "bad", "startTime": "1700000000"}) == datetime.fromtimestamp(
-        1700000000, timezone.utc
+        1700000000, UTC
     )
     assert _first_start({}) is None
 

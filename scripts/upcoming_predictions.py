@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-# ruff: noqa: E402
 """Report saved predictions for upcoming matches (read-only)."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +15,7 @@ DB = ROOT / "data/betdash.sqlite"
 def main(limit: int = 15) -> int:
     conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     events = conn.execute(
         """
         select e.event_uid, e.league, e.participant_ids, e.start_at,

@@ -17,7 +17,7 @@ import json
 import logging
 import math
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -218,7 +218,7 @@ def tune_backend(
         improvement = float(baseline["log_loss"]) - float(best["log_loss"])
     return {
         "backend": backend,
-        "tuned_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "tuned_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "rows": len(rows),
         "window": int(window),
         "baseline": baseline,

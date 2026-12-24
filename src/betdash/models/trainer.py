@@ -13,11 +13,11 @@ import resource
 import threading
 import time
 import traceback
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import sklearn
@@ -83,7 +83,7 @@ from betdash.models.simulation_comparison import (
     compare_backends_by_simulation,
     summarize_backend_simulation,
 )
-from betdash.models.trainer_helpers import (  # noqa: F401 - re-exported for compatibility
+from betdash.models.trainer_helpers import (
     _numeric_features,
     barnett_clarke_hold_rates,
     real_market_blend_pairs,
@@ -305,8 +305,8 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
         except ValueError, TypeError:
             return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 _JUNK_PARTICIPANT_RE = re.compile(
@@ -391,7 +391,7 @@ class Trainer:
             features_version=str(self._state.get("features_version") or FEATURES_VERSION),
             created_at=str(
                 self._state.get("last_run_created_at")
-                or datetime.now(timezone.utc).isoformat(timespec="microseconds")
+                or datetime.now(UTC).isoformat(timespec="microseconds")
             ),
         )
 
@@ -534,7 +534,7 @@ class Trainer:
             rows_digest=signature[0],
             rows_count=len(rows) if isinstance(rows, list) else 0,
             sklearn_version=sklearn.__version__,
-            created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
             source=source,
         )
         try:
@@ -544,7 +544,7 @@ class Trainer:
                 require_unchanged=True,
                 expected_mtime_ns=self._artifact_mtime_ns,
             )
-        except Exception:  # noqa: BLE001 - a failed artifact save must not kill the step
+        except Exception:
             logger.exception("Could not save trainer model artifact")
             return None
         if saved is None:
@@ -604,7 +604,7 @@ class Trainer:
         try:
             oof = self._walk_forward_oof_rows(maintenance_rows)
             wf = self._walk_forward_summary_from_oof_rows(oof)
-        except Exception:  # noqa: BLE001 - the report must survive any failure
+        except Exception:
             errors.append(traceback.format_exc())
         metrics: dict[str, Any] = {}
         model: Any = None
@@ -614,7 +614,7 @@ class Trainer:
             metrics = self._build_metrics(
                 maintenance_rows, [], wf, oof_rows=oof, run_id="maintenance"
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             errors.append(traceback.format_exc())
         artifact_written = False
         artifact_status = "no_model"
@@ -627,7 +627,7 @@ class Trainer:
                     payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
                     disk_rows = payload.get("processed_rows") if isinstance(payload, dict) else None
                     changed_on_disk = rows_digest(disk_rows or []) != digest_before
-                except Exception:  # noqa: BLE001
+                except Exception:
                     errors.append(traceback.format_exc())
                     checkpoint_unreadable = True
             if checkpoint_unreadable:
@@ -678,7 +678,7 @@ class Trainer:
         gate = edge_gate_payload(edge_verdict, settled_clv_summary, min_n=MIN_SETTLED_CLV_SAMPLES)
 
         report = {
-            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "duration_seconds": round(time.perf_counter() - started, 3),
             "peak_rss_kb": int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss),
             "artifact_written": artifact_written,
@@ -713,7 +713,7 @@ class Trainer:
         ordered = sorted(
             rows,
             key=lambda row: (
-                _to_dt(row.get("event_start_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                _to_dt(row.get("event_start_at")) or datetime.min.replace(tzinfo=UTC),
                 str(row.get("event_uid") or ""),
             ),
         )
@@ -1549,7 +1549,7 @@ class Trainer:
         ordered = sorted(
             rows,
             key=lambda row: (
-                _to_dt(row.get("event_start_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                _to_dt(row.get("event_start_at")) or datetime.min.replace(tzinfo=UTC),
                 str(row.get("event_uid") or ""),
             ),
         )
@@ -1796,7 +1796,7 @@ class Trainer:
 
         def _row_time(r: dict[str, Any]) -> tuple[datetime, str]:
             dt = _to_dt(r.get("event_start_at")) or _to_dt(r.get("observed_at"))
-            return (dt or datetime.min.replace(tzinfo=timezone.utc), str(r.get("event_uid")))
+            return (dt or datetime.min.replace(tzinfo=UTC), str(r.get("event_uid")))
 
         rows = sorted(
             (r for r in rows if r.get("actual") in (0, 1)),
@@ -2099,7 +2099,7 @@ class Trainer:
 
         def _row_time(r: dict[str, Any]) -> tuple[datetime, str]:
             dt = _to_dt(r.get("event_start_at")) or _to_dt(r.get("observed_at"))
-            return (dt or datetime.min.replace(tzinfo=timezone.utc), str(r.get("event_uid")))
+            return (dt or datetime.min.replace(tzinfo=UTC), str(r.get("event_uid")))
 
         rows = sorted(valid, key=_row_time)
         holdout_days = max(int(getattr(self.settings, "holdout_days", 60) or 0), 0)
@@ -2275,7 +2275,7 @@ class Trainer:
                 if (
                     _to_dt(row.get("event_start_at"))
                     or _to_dt(row.get("observed_at"))
-                    or datetime.min.replace(tzinfo=timezone.utc)
+                    or datetime.min.replace(tzinfo=UTC)
                 )
                 >= holdout_start_dt
             ]
@@ -2307,7 +2307,7 @@ class Trainer:
                 if (
                     _to_dt(row.get("event_start_at"))
                     or _to_dt(row.get("observed_at"))
-                    or datetime.min.replace(tzinfo=timezone.utc)
+                    or datetime.min.replace(tzinfo=UTC)
                 )
                 >= holdout_start_dt
             ]
@@ -2531,7 +2531,7 @@ class Trainer:
                 "model_version": model_version,
                 "model_backend": model_backend,
                 "backend_comparison": self._tag_backend_comparison(
-                    self._state.get("backend_comparison"), datetime.now(timezone.utc)
+                    self._state.get("backend_comparison"), datetime.now(UTC)
                 ),
                 "backend_selection": self._state.get("backend_selection"),
                 "backend_comparison_by_year": dict(
@@ -2727,12 +2727,12 @@ class Trainer:
     ) -> list[dict[str, Any]]:
         events = sorted(
             self.repo.events_for_resolution(),
-            key=lambda event: _to_dt(event.start_at) or datetime.max.replace(tzinfo=timezone.utc),
+            key=lambda event: _to_dt(event.start_at) or datetime.max.replace(tzinfo=UTC),
         )
         all_results = list(self.repo.results())
         results = {str(row["event_uid"]) for row in all_results}
         calibration = migrate_calibration_checkpoint(calibration_breaks)
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         budget = (
             float(getattr(self.settings, "prediction_refresh_budget_seconds", 60.0))
             if budget_seconds is None
@@ -3258,7 +3258,7 @@ class Trainer:
                 run = ModelRun(
                     run_id=str(uuid4()),
                     features_version=FEATURES_VERSION,
-                    created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                    created_at=datetime.now(UTC).isoformat(timespec="microseconds"),
                 )
                 oof_started = time.perf_counter()
                 if self._heavy_work:
@@ -3313,7 +3313,7 @@ class Trainer:
 
             last_run_id = str(state_snapshot["last_run_id"])
             try:
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 changed_uids: set[str] | None = None
                 pending_before = set(self._state.get("pending_prediction_uids") or [])
                 if incremental_refresh and state_snapshot["last_snapshot_id"] > 0:
@@ -3417,7 +3417,7 @@ class Trainer:
                 features_version=str(state_snapshot["features_version"]),
                 created_at=str(
                     state_snapshot.get("last_run_created_at")
-                    or datetime.now(timezone.utc).isoformat(timespec="microseconds")
+                    or datetime.now(UTC).isoformat(timespec="microseconds")
                 ),
             )
 
@@ -3479,7 +3479,7 @@ class Trainer:
         run = ModelRun(
             run_id=str(uuid4()),
             features_version=FEATURES_VERSION,
-            created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+            created_at=datetime.now(UTC).isoformat(timespec="microseconds"),
         )
         metrics = (
             self._build_metrics(processed_rows, new_rows, wf, oof_rows=oof_rows, run_id=run.run_id)
@@ -3506,7 +3506,7 @@ class Trainer:
         logger.info("trainer: prediction generation took %.1fs", time.monotonic() - phase_started)
         if self._stop_event.is_set():
             return self._stopped_run()
-        merge_now = datetime.now(timezone.utc)
+        merge_now = datetime.now(UTC)
         preds = self._merge_deferred_rows(
             existing,
             [],

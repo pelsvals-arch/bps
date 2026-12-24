@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from betdash.analytics.prediction_links import _canonical_key, _resolver_for
@@ -287,14 +287,14 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
                     (p - actual) ** 2,
                     -(math.log(p) if actual else math.log(1.0 - p)),
                     clv,
-                    datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                    datetime.now(UTC).isoformat(timespec="microseconds"),
                 ),
             )
             connection.execute(
                 "UPDATE predictions SET actual_outcome = ?, settled_at = COALESCE(settled_at, ?) WHERE prediction_id = ?",
                 (
                     actual,
-                    datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                    datetime.now(UTC).isoformat(timespec="microseconds"),
                     row["prediction_id"],
                 ),
             )

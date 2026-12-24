@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from betdash.data.sackmann import ingest_sackmann_matches
@@ -29,7 +29,7 @@ def test_cyrillic_bookmaker_names_match_sackmann_history(tmp_path: Path):
         sport="tennis",
         league="Test",
         participant_ids=("name:Новак Джокович", "name:Карлос Алькарас"),
-        start_at=datetime(2023, 12, 1, tzinfo=timezone.utc),
+        start_at=datetime(2023, 12, 1, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 

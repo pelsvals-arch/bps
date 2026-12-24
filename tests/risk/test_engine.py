@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.backtest.engine import BacktestReport, Signal
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
 from betdash.risk.engine import ExposureState, RiskDecision, RiskEngine, RiskLimits
 
-T0 = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
-START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+START = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
 
 
 @dataclass

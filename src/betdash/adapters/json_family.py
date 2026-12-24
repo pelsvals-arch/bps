@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 
@@ -96,7 +96,7 @@ class JsonFamilyAdapter:
         are indexed before the events are walked.
         """
 
-        observed_at = datetime.now(timezone.utc)
+        observed_at = datetime.now(UTC)
         events = payload.get("events")
         if not isinstance(events, list):
             return []
@@ -289,7 +289,7 @@ class JsonFamilyAdapter:
         self._health = AdapterHealth(
             bookmaker=self.bookmaker,
             status="ok",
-            last_success=datetime.now(timezone.utc),
+            last_success=datetime.now(UTC),
             error_count=0,
             adapter_version=ADAPTER_VERSION,
         )
@@ -535,7 +535,7 @@ def _parse_start(value: object) -> datetime | None:
     if isinstance(value, (int, float)):
         seconds = value / 1000 if abs(value) > 1e11 else value
         try:
-            return datetime.fromtimestamp(seconds, timezone.utc)
+            return datetime.fromtimestamp(seconds, UTC)
         except OverflowError, OSError, ValueError:
             return None
     if not isinstance(value, str):

@@ -57,3 +57,26 @@ Installed from <https://opencodeskills.dev/#skills> (project scope,
 No betting- or sports-odds-specific MCP/skill was present in these catalogues.
 The live-score path remains the SofaScore API plus the existing bookmaker
 adapters.
+
+## Batch 3: farmage/opencode-skills (2026-12-24)
+
+Reviewed <https://github.com/farmage/opencode-skills> (67 skills + 10 workflow
+commands, MIT, fork of Jeffallan/claude-skills). The full list is in
+`SKILLS_GUIDE.md`. Most of the catalogue targets other stacks (TypeScript/JS,
+Go, Rust, Java, .NET, mobile, Kubernetes/Terraform/Cloud, SaaS platforms).
+
+| Candidate | Decision | Why |
+|---|---|---|
+| `pandas-pro` | Installed | `dashboard.py` has 9 lazy `pandas` imports; no pandas-specific skill installed. |
+| `cli-developer` | Installed | Public entrypoint is a Typer CLI (`app.cli`); `references/python-cli.md` fits the legacy-flag contract in `specs/cli.md`. |
+| `the-fool` | Installed | Unique devil's advocate / pre-mortem / evidence-audit workflow for research and model decisions. |
+| `fastapi-expert` | Installed | For `app/api.py` (read-only FastAPI): Pydantic V2 and routing references; skip auth/JWT/async-SQLAlchemy parts. |
+| `security-reviewer`, `monitoring-expert`, `devops-engineer` | Skip for now | Useful slices (secret scanning, profiling, GitHub Actions) are narrow; bulk is cloud/pen-test/Prometheus/K8s. |
+| `sql-pro`, `spec-miner`, `code-documenter`, `feature-forge`, `architecture-designer` | Skip | Overlap with `sql-optimization`, `sqlite-patterns`, `query`, `documentation-and-adrs`, `writing-plans`, `api-and-interface-design`. |
+| `python-pro`, `mcp-developer`, `playwright-expert`, `test-master`, `code-reviewer`, `debugging-wizard`, `api-designer`, `fullstack-guardian`, `secure-code-guardian` | Already covered | Installed locally or provided by the harness (note: local `python-pro` differs from this repo's version). |
+| 10 workflow commands (`/discovery/*`, `/planning/*`, `/execution/*`, `/retrospectives/*`, `/common-ground`) | Skip | Jira/Confluence + Atlassian MCP workflow; requires external accounts/services. |
+
+**Installer warning:** `install.sh` uses `cp -r skills/*` / `cp -r .opencode/commands/*`
+without conflict checks, so it would overwrite the locally curated
+`.opencode/skills/python-pro/` and add 67 skills plus all Jira commands.
+Copy only selected skill directories into `.opencode/skills/` instead.

@@ -1,11 +1,11 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.db.repository import Repository, Snapshot
 
 
 def test_snapshot_history_returns_chronological(tmp_path):
     repo = Repository(str(tmp_path / "db.sqlite"))
-    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
     for i, odds in enumerate([2.0, 2.1, 1.9]):
         repo.save_snapshots(
             [
@@ -29,7 +29,7 @@ def test_snapshot_history_returns_chronological(tmp_path):
 
 def test_snapshot_history_limit_returns_newest_rows(tmp_path):
     repo = Repository(str(tmp_path / "db.sqlite"))
-    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
     for i, odds in enumerate([2.0, 2.1, 1.9, 2.2, 1.8]):
         repo.save_snapshots(
             [

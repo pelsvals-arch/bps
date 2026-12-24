@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
 
@@ -34,7 +34,7 @@ def _parse_dt(value: Any) -> datetime | None:
             parsed = datetime.fromisoformat(str(value))
         except TypeError, ValueError:
             return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def settled_prediction_report(repo: Any) -> dict[str, Any]:
@@ -52,7 +52,7 @@ def settled_prediction_report(repo: Any) -> dict[str, Any]:
     n_rows = len(rows)
 
     def _moment(value: Any) -> datetime:
-        return _parse_dt(value) or datetime.min.replace(tzinfo=timezone.utc)
+        return _parse_dt(value) or datetime.min.replace(tzinfo=UTC)
 
     def recency(row: Any) -> tuple[datetime, datetime, str]:
         return (

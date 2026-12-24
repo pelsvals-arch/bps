@@ -1,3 +1,5 @@
+from datetime import UTC
+
 import pytest
 
 from betdash.config import Settings
@@ -340,9 +342,9 @@ def test_trainer_tuning_sample_spans_the_whole_history(monkeypatch, tmp_path):
             backend_tuning_rows_limit=50,
         ),
     )
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    base = datetime(2025, 1, 1, 10, tzinfo=timezone.utc)
+    base = datetime(2025, 1, 1, 10, tzinfo=UTC)
     rows = [
         dict(row, event_start_at=(base + timedelta(days=index)).isoformat())
         for index, row in enumerate(_ROWS * 100)

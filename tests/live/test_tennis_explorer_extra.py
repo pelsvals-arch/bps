@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import betdash.live.tennis_explorer as te
 from betdash.live.espn_results import RecentResult
@@ -78,7 +78,7 @@ class _FakeResponse:
 def _result(uid: str, day: date, hour: int = 12) -> RecentResult:
     return RecentResult(
         event_uid=uid,
-        start_at=datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc),
+        start_at=datetime(day.year, day.month, day.day, hour, tzinfo=UTC),
         league="ATP",
         participant_a="A",
         participant_b="B",
@@ -182,9 +182,7 @@ def test_fetch_recent_results_clamps_days_to_at_least_one(monkeypatch):
     monkeypatch.setattr(te, "fetch_day_results", fake_fetch)
 
     assert (
-        te.fetch_recent_results(
-            days=0, tours=("atp",), today=datetime(2026, 12, 8, tzinfo=timezone.utc)
-        )
+        te.fetch_recent_results(days=0, tours=("atp",), today=datetime(2026, 12, 8, tzinfo=UTC))
         == []
     )
     assert calls == [(date(2026, 12, 8), "atp")]
@@ -207,7 +205,7 @@ def test_ingest_recent_results_passes_arguments_and_stores(monkeypatch):
     monkeypatch.setattr(te, "fetch_recent_results", fake_fetch)
     monkeypatch.setattr(te, "store_results", fake_store)
     repo = object()
-    today = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    today = datetime(2026, 12, 8, tzinfo=UTC)
 
     report = te.ingest_recent_results(repo, days=3, tours=("atp",), today=today)
 

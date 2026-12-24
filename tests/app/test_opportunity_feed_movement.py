@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from betdash.app.dashboard import StreamlitRuntime
@@ -15,12 +15,12 @@ def test_opportunity_feed_has_movement(tmp_path):
             sport="tennis",
             league="L",
             participant_ids=("a", "b"),
-            start_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            start_at=datetime.now(UTC) + timedelta(hours=1),
             mapping_confidence=1.0,
         ),
         market_close_at=None,
     )
-    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
     for i, odds in enumerate([2.0, 2.2]):
         repo.save_snapshots(
             [

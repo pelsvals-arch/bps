@@ -2,7 +2,7 @@ import json
 import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import betdash.app.cli as cli
 from _sqlite import sqlite_connection
@@ -33,8 +33,8 @@ def _snap(ts, uid="e1"):
 def test_prune_old_snapshots_dry_run(tmp_path):
     db = tmp_path / "t.sqlite"
     repo = Repository(str(db))
-    old = datetime.now(timezone.utc) - timedelta(days=120)
-    recent = datetime.now(timezone.utc) - timedelta(days=1)
+    old = datetime.now(UTC) - timedelta(days=120)
+    recent = datetime.now(UTC) - timedelta(days=1)
     repo.save_snapshots([_snap(old, "old"), _snap(recent, "new")])
     res = prune_old_snapshots(db, keep_days=90, dry_run=True)
     assert res["ok"] is True
@@ -48,8 +48,8 @@ def test_prune_old_snapshots_dry_run(tmp_path):
 def test_prune_old_snapshots_deletes(tmp_path):
     db = tmp_path / "t.sqlite"
     repo = Repository(str(db))
-    old = datetime.now(timezone.utc) - timedelta(days=120)
-    recent = datetime.now(timezone.utc) - timedelta(days=1)
+    old = datetime.now(UTC) - timedelta(days=120)
+    recent = datetime.now(UTC) - timedelta(days=1)
     repo.save_snapshots([_snap(old, "old"), _snap(recent, "new")])
     res = prune_old_snapshots(db, keep_days=90, dry_run=False)
     assert res["ok"] is True
@@ -62,7 +62,7 @@ def test_prune_old_snapshots_deletes(tmp_path):
 def test_prune_cli(tmp_path, monkeypatch, capsys):
     db = tmp_path / "t.sqlite"
     repo = Repository(str(db))
-    old = datetime.now(timezone.utc) - timedelta(days=120)
+    old = datetime.now(UTC) - timedelta(days=120)
     repo.save_snapshots([_snap(old, "old")])
     monkeypatch.setattr(cli, "Settings", lambda: Settings(db_path=str(db)))
     rc = cli.main(["--prune-snapshots", "--keep-days", "90", "--dry-run"])
@@ -81,7 +81,7 @@ def _short_lock_settings(monkeypatch, *, busy_timeout_ms=100, attempts=2, delay=
 def test_prune_waits_for_transient_writer_lock(tmp_path, monkeypatch):
     db = tmp_path / "transient.sqlite"
     repo = Repository(str(db))
-    old = datetime.now(timezone.utc) - timedelta(days=120)
+    old = datetime.now(UTC) - timedelta(days=120)
     repo.save_snapshots([_snap(old, "old")])
     _short_lock_settings(monkeypatch, busy_timeout_ms=3000, attempts=1)
 
@@ -107,7 +107,7 @@ def test_prune_waits_for_transient_writer_lock(tmp_path, monkeypatch):
 def test_prune_reports_locked_database_without_raising(tmp_path, monkeypatch):
     db = tmp_path / "locked.sqlite"
     repo = Repository(str(db))
-    old = datetime.now(timezone.utc) - timedelta(days=120)
+    old = datetime.now(UTC) - timedelta(days=120)
     repo.save_snapshots([_snap(old, "old")])
     _short_lock_settings(monkeypatch)
 
@@ -129,8 +129,8 @@ def test_prune_reports_locked_database_without_raising(tmp_path, monkeypatch):
 def test_prune_vacuum_flag_controls_compaction(tmp_path, monkeypatch):
     db = tmp_path / "vacuum.sqlite"
     repo = Repository(str(db))
-    old = datetime.now(timezone.utc) - timedelta(days=120)
-    recent = datetime.now(timezone.utc) - timedelta(days=1)
+    old = datetime.now(UTC) - timedelta(days=120)
+    recent = datetime.now(UTC) - timedelta(days=1)
     repo.save_snapshots([_snap(old, "old-1"), _snap(old, "old-2"), _snap(recent, "new")])
     calls = []
     monkeypatch.setattr(maintenance, "_compact", lambda conn: calls.append(True) or True)
@@ -150,7 +150,7 @@ def test_prune_vacuum_flag_controls_compaction(tmp_path, monkeypatch):
 def test_prune_reports_actual_deleted_rowcount(tmp_path):
     db = tmp_path / "rowcount.sqlite"
     repo = Repository(str(db))
-    old = datetime.now(timezone.utc) - timedelta(days=120)
+    old = datetime.now(UTC) - timedelta(days=120)
     repo.save_snapshots([_snap(old, "old-1"), _snap(old, "old-2")])
     with repo.connection() as conn:
         conn.execute(

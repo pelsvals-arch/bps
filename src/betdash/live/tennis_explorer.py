@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from html.parser import HTMLParser
 from typing import Any
 from urllib.request import urlopen
@@ -186,7 +186,7 @@ def parse_matches_page(html: str, *, day: date, tour: str) -> list[RecentResult]
         if not score:
             continue
         start_time = _time_value(main)
-        start_at = datetime.combine(day, start_time or time(0, 0), tzinfo=timezone.utc)
+        start_at = datetime.combine(day, start_time or time(0, 0), tzinfo=UTC)
         match_id = _match_id(main) or _match_id(second)
         event_uid = f"te:{match_id}" if match_id else f"te:{day.isoformat()}:{base}"
         out.append(
@@ -220,7 +220,7 @@ def fetch_day_results(day: date, tour: str) -> list[RecentResult]:
 def fetch_recent_results(
     days: int = 60, tours: tuple[str, ...] = ("atp", "wta"), *, today: datetime | None = None
 ) -> list[RecentResult]:
-    end = (today or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+    end = (today or datetime.now(UTC)).astimezone(UTC).date()
     by_uid: dict[str, RecentResult] = {}
     for tour in tours:
         for offset in range(max(1, int(days))):

@@ -6,7 +6,7 @@ import gzip
 import struct
 import sys
 import types
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -30,7 +30,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 MENU_FRAME = (FIXTURES / "menu_tennis_491.bin.gz").read_bytes()
 PREMATCH_FRAME = (FIXTURES / "prematch_tennis_17341085.bin.gz").read_bytes()
 START_TS = 1796659800
-NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 8, tzinfo=UTC)
 HEADER = b"\x00" * 16
 
 
@@ -373,7 +373,7 @@ def test_parse_start_ts_rejects_nonpositive_and_overflow_values():
     assert _parse_start_ts(0) is None
     assert _parse_start_ts(-1) is None
     assert _parse_start_ts(10**30) is None
-    assert _parse_start_ts(START_TS) == datetime.fromtimestamp(START_TS, timezone.utc)
+    assert _parse_start_ts(START_TS) == datetime.fromtimestamp(START_TS, UTC)
 
 
 # --- fetch_snapshot resilience ----------------------------------------------

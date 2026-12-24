@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.models.trainer import _event_has_junk_participants, _is_junk_participant
 from betdash.normalize.models import CanonicalEvent
@@ -20,7 +20,7 @@ def test_event_has_junk_participants() -> None:
         sport="tennis",
         league="x",
         participant_ids=["name:1 й сет", "name:2 й сет"],
-        start_at=datetime.now(timezone.utc),
+        start_at=datetime.now(UTC),
         mapping_confidence=1.0,
     )
     ok = CanonicalEvent(
@@ -28,7 +28,7 @@ def test_event_has_junk_participants() -> None:
         sport="tennis",
         league="x",
         participant_ids=["name:кравченко г", "name:ринкон д"],
-        start_at=datetime.now(timezone.utc),
+        start_at=datetime.now(UTC),
         mapping_confidence=1.0,
     )
     assert _event_has_junk_participants(junk) is True

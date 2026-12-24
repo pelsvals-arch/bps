@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
+from functools import cache
 
 from betdash.tennis.markets import ScoreAtom
 from betdash.tennis.markov import game_probability_from_point, server_after_games
@@ -34,7 +34,7 @@ def _tiebreak_win_probability(
     p2 = _clip_point(p2_point)
     point_probability = {1: p1, 2: 1.0 - p2}
 
-    @lru_cache(maxsize=None)
+    @cache
     def win(a: int, b: int) -> float:
         if a >= target and a - b >= 2:
             return 1.0
@@ -60,7 +60,7 @@ def _advantage_set_distribution(
     """Return the distribution of a set continued from 6-6 without a tiebreak."""
     game_probability = {1: p1_hold, 2: 1.0 - p2_hold}
 
-    @lru_cache(maxsize=None)
+    @cache
     def finish(a: int, b: int) -> tuple[tuple[tuple[int, int], float], ...]:
         if a >= 2 and a - b >= 2:
             return (((6 + a, 6 + b), 1.0),)
@@ -95,7 +95,7 @@ def _set_distribution(
     p2_hold = game_probability_from_point(p2)
     game_probability = {1: p1_hold, 2: 1.0 - p2_hold}
 
-    @lru_cache(maxsize=None)
+    @cache
     def finish(a: int, b: int) -> tuple[tuple[tuple[int, int], float], ...]:
         if a >= 6 and a - b >= 2:
             return (((a, b), 1.0),)
@@ -133,7 +133,7 @@ def exact_score_distribution(
         _set_distribution(p1_point_prob, p2_point_prob, 2, tiebreak),
     )
 
-    @lru_cache(maxsize=None)
+    @cache
     def match(
         sets_a: int,
         sets_b: int,

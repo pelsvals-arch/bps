@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -30,7 +30,7 @@ def _event(uid="e1", sport="tennis", league="ATP", start_at=None, participants=N
         event_uid=uid,
         sport=sport,
         league=league,
-        start_at=start_at or datetime.now(timezone.utc) + timedelta(hours=1),
+        start_at=start_at or datetime.now(UTC) + timedelta(hours=1),
         participant_ids=participants or ("name:ivan petrov", "name:petr sokolov"),
     )
 
@@ -49,7 +49,7 @@ def _snap(
         market=market,
         outcome=outcome,
         odds_decimal=odds,
-        observed_at=observed_at or datetime.now(timezone.utc),
+        observed_at=observed_at or datetime.now(UTC),
         bookmaker=bookmaker,
         line=line,
     )
@@ -60,7 +60,7 @@ def _snap(
 
 
 def test_format_msk_accepts_datetime_and_naive_values():
-    aware = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
+    aware = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
     naive = datetime(2026, 12, 8, 10, 0)
 
     assert dashboard.format_msk(aware) == "08.12 13:00 MSK"
@@ -77,7 +77,7 @@ def test_utcnow_is_timezone_aware():
     now = dashboard._utcnow()
 
     assert now.tzinfo is not None
-    assert abs((datetime.now(timezone.utc) - now).total_seconds()) < 5
+    assert abs((datetime.now(UTC) - now).total_seconds()) < 5
 
 
 def test_safe_imports_return_installed_modules():
@@ -261,7 +261,7 @@ def test_adapter_status_falls_back_to_adapter_health():
     health = SimpleNamespace(
         bookmaker="pari",
         status="ok",
-        last_success=datetime(2026, 12, 8, tzinfo=timezone.utc),
+        last_success=datetime(2026, 12, 8, tzinfo=UTC),
         error_count=2,
         adapter_version="v1",
     )
@@ -412,7 +412,7 @@ def test_opportunity_feed_marks_value_edge(monkeypatch):
 
 def test_opportunity_feed_marks_stale_quotes(monkeypatch):
     runtime = object.__new__(dashboard.StreamlitRuntime)
-    old = datetime.now(timezone.utc) - timedelta(hours=2)
+    old = datetime.now(UTC) - timedelta(hours=2)
     runtime.repository = SimpleNamespace(
         events_for_resolution=lambda: [_event()],
         last_snapshots=lambda uid: [_snap(observed_at=old)],
@@ -543,7 +543,7 @@ class _DiagRepo:
 
 
 def test_model_diagnostics_reads_runs_and_builds_evaluation_pairs():
-    observed_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    observed_at = datetime(2026, 12, 1, tzinfo=UTC)
     prediction = SimpleNamespace(
         league="ATP",
         market="match_winner",

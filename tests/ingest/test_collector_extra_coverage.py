@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository
@@ -11,7 +11,7 @@ from betdash.ingest.collector import Collector
 from betdash.normalize import EntityRegistry
 from betdash.normalize.models import RawOdd
 
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def _settings(tmp_path) -> Settings:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import struct
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -67,7 +67,7 @@ def _row() -> RawOdd:
         market="match_winner",
         outcome="p1",
         odds_decimal=2.0,
-        observed_at=datetime.now(timezone.utc),
+        observed_at=datetime.now(UTC),
         is_live=False,
     )
 
@@ -154,7 +154,7 @@ def test_prematch_country_record_is_consumed() -> None:
         + _u8(0)
     )
 
-    adapter._parse_prematch(_Stream(payload), [], datetime.now(timezone.utc))
+    adapter._parse_prematch(_Stream(payload), [], datetime.now(UTC))
 
 
 def test_prematch_misc_sub_steps_are_consumed() -> None:
@@ -174,12 +174,12 @@ def test_prematch_misc_sub_steps_are_consumed() -> None:
         + _u32(5)
     )
 
-    adapter._parse_prematch(_Stream(payload), [], datetime.now(timezone.utc))
+    adapter._parse_prematch(_Stream(payload), [], datetime.now(UTC))
 
 
 def test_prematch_unknown_sub_step_raises_truncated() -> None:
     with pytest.raises(winline._Truncated):
-        _adapter()._parse_prematch(_Stream(_header() + _u8(9)), [], datetime.now(timezone.utc))
+        _adapter()._parse_prematch(_Stream(_header() + _u8(9)), [], datetime.now(UTC))
 
 
 def _event_bytes(event_id: int, *, update: bool, championship: int) -> bytes:
@@ -207,14 +207,14 @@ def test_prematch_event_update_sets_current_event() -> None:
     adapter = _adapter()
     payload = _header() + _u8(34) + _event_bytes(11, update=True, championship=3)
 
-    adapter._parse_prematch(_Stream(payload), [], datetime.now(timezone.utc))
+    adapter._parse_prematch(_Stream(payload), [], datetime.now(UTC))
 
     assert adapter._events[11]["idChampionship"] == 3
     assert adapter._events[11]["members"] == ("A", "B")
 
 
 def test_read_line_emits_for_three_way_and_four_way_sources() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     adapter = _adapter()
     adapter._events[1] = {"id": 1, "idChampionship": 10, "members": ("A", "B"), "date": 0}
     adapter._championships[10] = {"id": 10, "idSport": winline.TENNIS_SPORT_ID, "name": "ATP"}
@@ -239,13 +239,13 @@ def test_read_update_line_emits() -> None:
     rows: list[RawOdd] = []
     body = _u32(50) + _u32(1) + _u16(491) + _u16(0) + _u16(0) + _u16(200) + _u16(150)
 
-    adapter._read_update_line(_Stream(body), rows, datetime.now(timezone.utc))
+    adapter._read_update_line(_Stream(body), rows, datetime.now(UTC))
 
     assert [row.odds_decimal for row in rows] == [2.0, 1.5]
 
 
 def test_prematch_line_update_reads_extra_odds_fields() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for source, extra in ((2, _u16(300)), (9, _u16(300) + _u16(400))):
         adapter = _adapter()
         adapter._events[1] = {"id": 1, "idChampionship": 10, "members": ("A", "B"), "date": 0}
@@ -295,7 +295,7 @@ def test_read_market_fields_consumes_per_source() -> None:
 def test_emit_skips_unusable_records() -> None:
     adapter = _adapter()
     rows: list[RawOdd] = []
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     adapter._emit(rows, 1, 2, 999, [2.0], now)
     adapter._emit(rows, 1, 2, 491, [2.0], now)

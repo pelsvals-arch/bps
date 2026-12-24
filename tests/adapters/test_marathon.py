@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -50,9 +50,9 @@ def test_emits_canonical_match_winner_and_filters_sports():
 
 
 def test_carries_event_metadata_and_start_at():
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     rows = MarathonAdapter(Settings()).parse_fixture(FIXTURE_HTML)
-    after = datetime.now(timezone.utc)
+    after = datetime.now(UTC)
 
     tennis = [r for r in rows if r.source_event_id == "12345678"]
     assert len(tennis) == 2
@@ -61,7 +61,7 @@ def test_carries_event_metadata_and_start_at():
     assert p1.source_event_id == "12345678"
     assert p1.participants == ("Djokovic N.", "Sinner J.")
     assert p1.league == "ATP Tour"
-    assert p1.start_at == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
+    assert p1.start_at == datetime(2026, 12, 1, 14, 0, tzinfo=UTC)
     assert p1.is_live is False
     assert before <= p1.observed_at <= after
 

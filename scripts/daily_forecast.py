@@ -9,7 +9,7 @@ import json
 import math
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -145,9 +145,7 @@ def _settled_rows(repo: Repository, day_start: datetime, day_end: datetime) -> l
                 "predictions": event_preds,
             }
         )
-    rows.sort(
-        key=lambda r: _to_dt(r["event"].start_at) or datetime.min.replace(tzinfo=timezone.utc)
-    )
+    rows.sort(key=lambda r: _to_dt(r["event"].start_at) or datetime.min.replace(tzinfo=UTC))
     return rows
 
 
@@ -226,7 +224,7 @@ def _tomorrow_events(repo: Repository, day_start: datetime, day_end: datetime) -
         for e in repo.events_for_resolution()
         if _in_day(e.start_at, day_start, day_end) and str(e.sport) == TENNIS_ONLY_SPORT
     ]
-    events.sort(key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=timezone.utc))
+    events.sort(key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=UTC))
     return events
 
 
@@ -261,7 +259,7 @@ def _bookmaker_tomorrow_events(
                 events[uid] = canonical
     return sorted(
         events.values(),
-        key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=timezone.utc),
+        key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=UTC),
     )
 
 
@@ -450,7 +448,7 @@ def _predict_event(
     model = model_info.get("model")
     features_names = model_info.get("features") or []
     try:
-        feats = build_features(event, repo, as_of=datetime.now(timezone.utc))
+        feats = build_features(event, repo, as_of=datetime.now(UTC))
     except Exception as exc:
         return {"error": f"features: {exc}"}
     numeric = _numeric_features(feats)
@@ -493,7 +491,7 @@ def predict_tomorrow_all_models(
             if uid and uid not in seen:
                 events.append(e)
                 seen.add(uid)
-        events.sort(key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=timezone.utc))
+        events.sort(key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=UTC))
         source = "db+bookmakers" if events else "bookmakers"
     events = [e for e in events if _is_real_match_event(e)]
     trainer = Trainer(repo, settings)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import gzip
 import struct
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -22,7 +22,7 @@ MENU_FRAME = (FIXTURES / "menu_tennis_491.bin.gz").read_bytes()
 PREMATCH_FRAME = (FIXTURES / "prematch_tennis_17341085.bin.gz").read_bytes()
 
 EVENT_ID = "17341085"
-START_AT = datetime.fromtimestamp(1796659800, timezone.utc)
+START_AT = datetime.fromtimestamp(1796659800, UTC)
 
 
 def _adapter() -> WinlineAdapter:

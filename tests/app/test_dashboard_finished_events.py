@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from betdash.app.dashboard import StreamlitRuntime
@@ -17,7 +17,7 @@ def _seed(tmp_path, *, finished: bool = False) -> Repository:
                 sport="tennis",
                 league="L",
                 participant_ids=("a", "b"),
-                start_at=datetime.now(timezone.utc) + timedelta(hours=1),
+                start_at=datetime.now(UTC) + timedelta(hours=1),
                 mapping_confidence=1.0,
             ),
             market_close_at=None,
@@ -30,7 +30,7 @@ def _seed(tmp_path, *, finished: bool = False) -> Repository:
                     "match_winner",
                     "p1",
                     2.0,
-                    datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    datetime(2026, 1, 1, tzinfo=UTC),
                     "s",
                     "v1",
                     False,

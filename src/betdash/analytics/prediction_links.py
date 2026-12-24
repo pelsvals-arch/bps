@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -107,7 +107,7 @@ def link_prediction_results(repo: Any) -> dict[str, int]:
             WHERE r.event_uid IS NULL
             """
         ).fetchall()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         target_days: set[date] = set()
         for row in prediction_rows:
             start = _day(row["start_at"])

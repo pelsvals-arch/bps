@@ -513,7 +513,7 @@ def load_model_artifact(
         if artifact.sklearn_version != sklearn.__version__:
             raise ValueError("artifact sklearn version does not match")
         return artifact
-    except Exception:  # noqa: BLE001 - any bad artifact must not crash the worker
+    except Exception:
         logger.warning("Could not load trainer model artifact from %s", path, exc_info=True)
         return None
 
@@ -530,7 +530,7 @@ def read_maintenance_report(checkpoint_dir: str | Path) -> dict[str, Any] | None
     """Return the last maintenance report, or None when absent/corrupt."""
     try:
         payload = json.loads(_report_path(checkpoint_dir).read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     return payload if isinstance(payload, dict) else None
 

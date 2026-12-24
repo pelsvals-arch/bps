@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -6,7 +6,7 @@ from betdash.analytics.market_metrics import movement_windows
 
 
 def test_movement_windows():
-    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
     hist = [
         (t0, 2.0),
         (t0 + timedelta(minutes=4), 2.1),

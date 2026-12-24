@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.backtest.engine import BacktestEngine
 from betdash.db.repository import Repository, Snapshot
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-START = datetime(2026, 1, 1, tzinfo=timezone.utc)
-END = datetime(2026, 1, 31, tzinfo=timezone.utc)
-T0 = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
-EVENT_START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
-CLOSE = datetime(2026, 1, 10, 17, 55, tzinfo=timezone.utc)
+START = datetime(2026, 1, 1, tzinfo=UTC)
+END = datetime(2026, 1, 31, tzinfo=UTC)
+T0 = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+EVENT_START = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
+CLOSE = datetime(2026, 1, 10, 17, 55, tzinfo=UTC)
 
 
 class ConstantModel:

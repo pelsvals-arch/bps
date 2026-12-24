@@ -384,6 +384,36 @@ def test_load_accepts_legacy_pickle_without_new_fields(tmp_path):
     assert not getattr(loaded, "backend_versions", None)
 
 
+def test_empty_key_file_is_claimed(tmp_path):
+    key_path = tmp_path / "isolated-keys" / "artifact-hmac.key"
+    key_path.parent.mkdir(parents=True)
+    key_path.touch()
+
+    save_model_artifact(tmp_path / "signed", _artifact())
+
+    assert key_path.read_bytes().strip()
+    assert (
+        load_model_artifact(
+            tmp_path / "signed", rows_digest_value=rows_digest(ROWS), features_version="v1"
+        )
+        is not None
+    )
+
+
+def test_pickle_component_fallback_roundtrip(tmp_path):
+    # tabpfn/lightgbm components serialize as signed component-level pickle.
+    estimator = {"weights": [0.1, 0.2]}
+    model = {"type": "tabpfn", "model": estimator, "features": ["f"]}
+    save_model_artifact(tmp_path, _artifact(backend_type="tabpfn", model=model))
+
+    loaded = load_model_artifact(
+        tmp_path, rows_digest_value=rows_digest(ROWS), features_version="v1"
+    )
+
+    assert loaded is not None
+    assert loaded.model["model"] == estimator
+
+
 def test_load_rejects_unknown_backend_type(tmp_path):
     save_model_artifact(tmp_path, _artifact(backend_type="mystery"))
     assert (

@@ -6,11 +6,12 @@ import json
 import logging
 import sqlite3
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any
 
 from betdash.normalize.models import CanonicalEvent
 
@@ -30,7 +31,7 @@ def _refresh_adapter_freshness(
     Stored ``freshness_sec`` is written at poll time and goes stale as soon as
     the adapter is not polled, so status must recompute it on every read.
     """
-    current = now or datetime.now(timezone.utc)
+    current = now or datetime.now(UTC)
     stale: list[str] = []
     for adapter in adapters:
         last_success = adapter.get("last_success")
@@ -39,7 +40,7 @@ def _refresh_adapter_freshness(
         try:
             timestamp = datetime.fromisoformat(str(last_success).replace("Z", "+00:00"))
             if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(tzinfo=timezone.utc)
+                timestamp = timestamp.replace(tzinfo=UTC)
             age = (current - timestamp).total_seconds()
         except ValueError:
             continue
@@ -353,8 +354,8 @@ def _parse_dt(value: datetime | str | None) -> datetime | None:
             else:
                 return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _to_iso(value: datetime | str | None) -> str | None:
@@ -553,11 +554,11 @@ class Repository:
                     last = row[0] if row else None
                     payload["last_snapshot_at"] = last
                     if last:
-                        from datetime import datetime, timezone
+                        from datetime import datetime
 
                         dt = _from_iso(str(last))
                         if dt is not None:
-                            age = (datetime.now(timezone.utc) - dt).total_seconds() / 60
+                            age = (datetime.now(UTC) - dt).total_seconds() / 60
                             payload["snapshot_age_minutes"] = round(age, 2)
                         else:
                             payload["snapshot_age_minutes"] = None
@@ -1320,7 +1321,7 @@ class Repository:
         or have no pre-start snapshot are left untouched.
         """
 
-        moment = _to_iso(now or datetime.now(timezone.utc))
+        moment = _to_iso(now or datetime.now(UTC))
         with self._connect() as connection:
             self._ensure_canonical_close_column(connection)
             cursor = connection.execute(
@@ -1440,7 +1441,7 @@ class Repository:
             )
         return events
 
-    def save_result(self, event_uid: str, result: "ResultRow") -> bool:
+    def save_result(self, event_uid: str, result: ResultRow) -> bool:
         """Store an accepted result row; return True only when inserted.
 
         Guards against the same normalized pair+date+source being stored under a
@@ -1493,7 +1494,7 @@ class Repository:
                         result.date,
                         result.source,
                         getattr(result, "comment", ""),
-                        _to_iso(datetime.now(timezone.utc)),
+                        _to_iso(datetime.now(UTC)),
                     ),
                 )
                 connection.commit()
@@ -1635,7 +1636,7 @@ class Repository:
                     float(r.get("model_prob", 0.5)),
                     float(r["odds_decimal"]) if r.get("odds_decimal") is not None else None,
                     r.get("bookmaker"),
-                    _to_iso(r.get("observed_at")) or _to_iso(datetime.now(timezone.utc)),
+                    _to_iso(r.get("observed_at")) or _to_iso(datetime.now(UTC)),
                     _to_iso(r.get("decision_observed_at") or r.get("observed_at")),
                     _to_iso(r.get("event_start_at")),
                     float(r["raw_model_prob"]) if r.get("raw_model_prob") is not None else None,
@@ -1645,7 +1646,7 @@ class Repository:
                     json.dumps(r.get("reasons", []), ensure_ascii=False)
                     if not isinstance(r.get("reasons_json"), str)
                     else r.get("reasons_json"),
-                    _to_iso(r.get("created_at")) or _to_iso(datetime.now(timezone.utc)),
+                    _to_iso(r.get("created_at")) or _to_iso(datetime.now(UTC)),
                 )
                 for r in rows
             ],
@@ -1818,7 +1819,7 @@ class Repository:
                 affected.add(event_uid)
                 observed = row.get("observed_at")
                 if not isinstance(observed, str):
-                    observed = _to_iso(observed) or _to_iso(datetime.now(timezone.utc))
+                    observed = _to_iso(observed) or _to_iso(datetime.now(UTC))
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO score_distributions (

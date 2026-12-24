@@ -7,6 +7,7 @@ no external paid APIs. It surfaces data already stored in the local SQLite DB.
 from __future__ import annotations
 
 import json
+from datetime import UTC
 from typing import Any
 
 from betdash.config import Settings
@@ -67,7 +68,7 @@ def signals_payload(
         ).fetchall()
     # Reuse the same edge calculation by delegating to list_signals-like logic.
     # Import locally to keep module import light.
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from betdash.analytics.edge import model_edge
 
@@ -80,7 +81,7 @@ def signals_payload(
 
     seen: set[tuple] = set()
     out: list[dict[str, Any]] = []
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for r in rows:
         key = (r["event_uid"], r["market"], r["line"], r["outcome"])
         if key in seen:

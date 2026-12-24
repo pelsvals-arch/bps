@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 
@@ -313,13 +313,13 @@ def test_text_and_participants_helpers():
 
 
 def test_parse_start_handles_bool_overflow_digits_and_bad_strings():
-    expected = datetime.fromtimestamp(START_TS, timezone.utc)
+    expected = datetime.fromtimestamp(START_TS, UTC)
     assert _parse_start(True) is None
     assert _parse_start(10**30) is None
     assert _parse_start(None) is None
     assert _parse_start("   ") is None
     assert _parse_start(str(START_TS)) == expected
-    assert _parse_start("2026-12-01T14:00:00Z") == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
+    assert _parse_start("2026-12-01T14:00:00Z") == datetime(2026, 12, 1, 14, 0, tzinfo=UTC)
     assert _parse_start("bad-date") is None
     assert _first_start({"startTime": "bad", "startAt": START_TS}) == expected
 

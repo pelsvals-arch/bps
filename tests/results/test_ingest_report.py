@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.db.repository import Repository
 from betdash.normalize.models import CanonicalEvent
@@ -16,7 +16,7 @@ def _event() -> CanonicalEvent:
         sport="tennis",
         league="ATP",
         participant_ids=("Djokovic N.", "Alcaraz C."),
-        start_at=datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc),
+        start_at=datetime(2026, 3, 1, 12, 0, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 
