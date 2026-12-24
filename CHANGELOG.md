@@ -25,6 +25,7 @@
 - Maintenance runs append a compact model-selection record to `data/checkpoints/model_trials.jsonl` (backend, blend, selection reason, comparison scores, gate verdict, runtime and peak RSS) so model-selection attempts are kept as a history instead of being overwritten each night.
 
 ### Changed
+- Hot worker runs a PASSIVE WAL checkpoint hourly at minute 50. TRUNCATE remains only for idle VACUUM, so checkpointing does not block readers.
 - Writable SQLite connections keep WAL and synchronous=NORMAL, and now set journal_size_limit to 32 MiB with wal_autocheckpoint=1000.
 - SQLite repository connections cap the pager at 8 MiB (`cache_size=-8192`), disable mmap, and keep temporary tables on disk.
 - Trainer hot-path caps now come from `betdash.models.limits` (1200 processed rows, 120 new rows per step, 64 score-cache entries, 600 pending prediction UIDs). Overflow drops the oldest score-cache entry instead of clearing the cache.

@@ -60,3 +60,18 @@ def test_connection_bounds_wal(tmp_path):
     assert synchronous == 1  # NORMAL
     assert journal_limit == 32 * 1024 * 1024
     assert autocheckpoint == 1000
+
+
+def test_checkpoint_wal_passive_when_idle(tmp_path):
+    from betdash.db.repository import checkpoint_wal
+
+    repo = Repository(str(tmp_path / "checkpoint.sqlite"))
+    with repo.connection() as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS wal_probe (x INTEGER)")
+        connection.execute("INSERT INTO wal_probe (x) VALUES (1)")
+    row = checkpoint_wal(repo.path)
+    assert row is not None
+    busy, _wal_pages, checkpointed = row
+    assert busy == 0
+    assert checkpointed >= 0
+    assert checkpoint_wal(tmp_path / "missing.sqlite") is None

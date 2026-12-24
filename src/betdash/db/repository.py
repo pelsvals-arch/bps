@@ -454,6 +454,37 @@ def _apply_sqlite_wal_pragmas(connection: sqlite3.Connection) -> None:
     connection.execute(f"PRAGMA wal_autocheckpoint = {_SQLITE_WAL_AUTOCHECKPOINT_PAGES}")
 
 
+    connection.execute(f"PRAGMA wal_autocheckpoint = {_SQLITE_WAL_AUTOCHECKPOINT_PAGES}")
+
+
+_WAL_CHECKPOINT_MODES = ("PASSIVE", "FULL", "RESTART", "TRUNCATE")
+
+
+def checkpoint_wal(
+    path: str | Path, *, mode: str = "PASSIVE"
+) -> tuple[int, int, int] | None:
+    """Copy WAL frames back into the database without blocking readers.
+
+    PASSIVE is the hot-path mode: it checkpoints what it can and returns.
+    TRUNCATE stays reserved for idle maintenance, where the file can be shrunk.
+    The returned triple is SQLite's (busy, log, checkpointed).
+    """
+    if mode not in _WAL_CHECKPOINT_MODES:
+        raise ValueError(f"unsupported WAL checkpoint mode: {mode}")
+    database = Path(path)
+    if not database.exists():
+        return None
+    connection = sqlite3.connect(database, timeout=5.0)
+    try:
+        connection.execute("PRAGMA busy_timeout = 5000")
+        row = connection.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        return None
+    return int(row[0]), int(row[1]), int(row[2])
+
+
 class Repository:
     """Append-only access to the local SQLite database."""
 

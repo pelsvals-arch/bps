@@ -32,7 +32,7 @@ from betdash.db.maintenance import (
     prune_old_snapshots,
     prune_prediction_artifacts,
 )
-from betdash.db.repository import Repository
+from betdash.db.repository import Repository, checkpoint_wal
 from betdash.ingest.collector import Collector, emit_alert
 from betdash.live.tennis_explorer import ingest_recent_results
 from betdash.logging_setup import configure_logging
@@ -48,6 +48,7 @@ _CLOSING_LINES_MINUTE = 5
 _CLV_MINUTE = 20
 _OUTCOMES_MINUTE = 35
 _MAINTENANCE_MINUTE = 40
+_WAL_CHECKPOINT_MINUTE = 50
 _CALIBRATION_DRIFT_THRESHOLD = 0.05
 _CALIBRATION_DRIFT_WINDOW_DAYS = 30
 _STORED_ECE_KEYS = ("ece", "holdout_ece", "oof_ece", "calibration_ece")
@@ -327,6 +328,24 @@ class Worker:
             return
         logger.info("worker: CLV backfilled for %d predictions", filled)
 
+
+    def _checkpoint_wal(self) -> None:
+        """Move WAL frames into the database without waiting on readers."""
+        try:
+            row = checkpoint_wal(self.settings.db_path)
+        except sqlite3.Error:
+            logger.exception("worker: WAL checkpoint failed")
+            return
+        if row is None:
+            return
+        busy, wal_pages, checkpointed = row
+        logger.info(
+            "worker: WAL checkpoint passive busy=%s wal_pages=%s checkpointed=%s",
+            busy,
+            wal_pages,
+            checkpointed,
+        )
+
     def _vacuum_if_idle(self) -> bool:
         """VACUUM only when no other connection is using the database."""
         if not Path(self.settings.db_path).exists():
@@ -494,6 +513,15 @@ class Worker:
             self._backfill_outcomes,
             "cron",
             minute=_OUTCOMES_MINUTE,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=300,
+            replace_existing=True,
+        )
+        self.scheduler.add_job(
+            self._checkpoint_wal,
+            "cron",
+            minute=_WAL_CHECKPOINT_MINUTE,
             max_instances=1,
             coalesce=True,
             misfire_grace_time=300,

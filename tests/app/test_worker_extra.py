@@ -476,6 +476,7 @@ def test_start_registers_jobs_once(tmp_path: Path) -> None:
         ("cron", 1),
         ("cron", 1),
         ("cron", 1),
+        ("cron", 1),
         ("interval", 1),
         ("interval", 1),
         ("cron", 1),
