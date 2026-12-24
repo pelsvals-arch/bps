@@ -14,9 +14,10 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from betdash.config import Settings
 from betdash.db.repository import Repository

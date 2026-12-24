@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -22,7 +22,7 @@ from betdash.normalize import (
 )
 
 FIXTURE = "tests/normalize/fixtures/aliases.json"
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 BOOKMAKERS = ("winline", "pari", "fonbet", "marathon", "bettery")
 CANONICAL_LABELS = {
     "match_winner": "П1",
@@ -137,7 +137,7 @@ def test_event_uid_uses_utc_date_of_start_at():
     msk = timezone(timedelta(hours=3))
     # 2026-03-02 01:00 MSK is 2026-03-01 22:00 UTC.
     local = make_raw(start_at=datetime(2026, 3, 2, 1, 0, tzinfo=msk))
-    utc = make_raw(start_at=datetime(2026, 3, 1, 22, 0, tzinfo=timezone.utc))
+    utc = make_raw(start_at=datetime(2026, 3, 1, 22, 0, tzinfo=UTC))
     assert normalize_event(local, reg).event_uid == normalize_event(utc, reg).event_uid
 
 

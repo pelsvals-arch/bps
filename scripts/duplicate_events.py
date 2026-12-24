@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa: E402
 """Dry-run report for likely duplicate canonical events (read-only).
 
 No DB mutation. Produces a merge plan proposal for manual review.

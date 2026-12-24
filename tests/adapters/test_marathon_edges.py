@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -318,7 +318,7 @@ def test_outcome_from_key_and_text():
 
 
 def test_parse_start_handles_all_value_shapes():
-    expected = datetime.fromtimestamp(START_TS, timezone.utc)
+    expected = datetime.fromtimestamp(START_TS, UTC)
     assert _parse_start(True) is None
     assert _parse_start(START_TS) == expected
     assert _parse_start(START_TS * 1000) == expected
@@ -327,7 +327,7 @@ def test_parse_start_handles_all_value_shapes():
     assert _parse_start({}) is None
     assert _parse_start("   ") is None
     assert _parse_start(str(START_TS)) == expected
-    assert _parse_start("2026-12-01T14:00:00Z") == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
+    assert _parse_start("2026-12-01T14:00:00Z") == datetime(2026, 12, 1, 14, 0, tzinfo=UTC)
     assert _parse_start("not-a-date") is None
 
 
@@ -498,4 +498,4 @@ def test_parse_json_serializes_embedded_metadata_from_fixture():
     assert rows[0].league == "ATP Cup"
     assert rows[0].participants == ("Alice", "Bob")
     assert rows[0].is_live is True
-    assert rows[0].start_at == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
+    assert rows[0].start_at == datetime(2026, 12, 1, 14, 0, tzinfo=UTC)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from betdash.tennis.markets import ScoreAtom
@@ -41,7 +41,7 @@ def _time_value(value: Any) -> datetime | None:
             parsed = datetime.strptime(text, "%Y%m%d")
         except ValueError:
             return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _before_target(row: Mapping[str, Any], target: Mapping[str, Any]) -> bool:

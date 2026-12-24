@@ -10,7 +10,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.request import urlopen
 
@@ -42,8 +42,8 @@ def _as_dt(value: Any) -> datetime | None:
     except ValueError:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _athlete_name(competitor: dict[str, Any]) -> str:
@@ -150,7 +150,7 @@ def fetch_recent_results(
     days: int = 21, tours: tuple[str, ...] = ("atp", "wta"), *, today: datetime | None = None
 ) -> list[RecentResult]:
     """Fetch completed results from the last ``days`` days, de-duplicated."""
-    end = (today or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    end = (today or datetime.now(UTC)).astimezone(UTC)
     by_uid: dict[str, RecentResult] = {}
     for tour in tours:
         for offset in range(max(1, int(days))):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.db.repository import Repository
 from betdash.models import trainer_helpers
@@ -8,7 +8,7 @@ from betdash.models.features import build_features
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-T = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
+T = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
 
 
 def test_walk_forward_windows_respect_embargo():

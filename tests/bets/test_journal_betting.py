@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -11,7 +11,7 @@ from betdash.db.repository import Repository
 
 def _journal(tmp_path, **settings_kwargs) -> tuple[BetJournal, Repository]:
     repo = Repository(str(tmp_path / "betting.sqlite"))
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute("UPDATE bankroll SET amount = ?, updated_at = ? WHERE id = 1", (1000.0, now))
         conn.execute(
@@ -33,7 +33,7 @@ def _journal(tmp_path, **settings_kwargs) -> tuple[BetJournal, Repository]:
     repo.adapter_health(
         bookmaker="pari",
         status="ok",
-        last_success=datetime.now(timezone.utc),
+        last_success=datetime.now(UTC),
         error_count=0,
         adapter_version="v1",
     )
@@ -86,7 +86,7 @@ def test_recommend_requires_a_devigged_market_probability(tmp_path):
 
 def test_recommend_rejects_when_event_exposure_cap_is_hit(tmp_path):
     journal, repo = _journal(tmp_path)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute(
             """
@@ -105,7 +105,7 @@ def test_recommend_rejects_when_event_exposure_cap_is_hit(tmp_path):
 
 def test_recommend_rejects_when_daily_exposure_cap_is_hit(tmp_path):
     journal, repo = _journal(tmp_path)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute(
             """

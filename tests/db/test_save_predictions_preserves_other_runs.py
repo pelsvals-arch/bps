@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.db.repository import Repository
 
 
 def _row(run_id: str, event_uid: str, prob: float) -> dict:
-    now = datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 28, 10, tzinfo=UTC)
     return {
         "model_run_id": run_id,
         "event_uid": event_uid,

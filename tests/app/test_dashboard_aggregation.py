@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,12 +16,12 @@ def test_market_depth_aggregates_by_event_market_line(tmp_path):
             sport="tennis",
             league="L",
             participant_ids=("a", "b"),
-            start_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            start_at=datetime.now(UTC) + timedelta(hours=1),
             mapping_confidence=1.0,
         ),
         market_close_at=None,
     )
-    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
     repo.save_snapshots(
         [
             Snapshot("e1", "pari", "match_winner", "p1", 2.0, t0, "s", "v1"),

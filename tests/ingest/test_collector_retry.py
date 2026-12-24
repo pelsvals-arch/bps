@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash import ingest
 from betdash.config import Settings
@@ -7,7 +7,7 @@ from betdash.ingest.collector import Collector
 from betdash.normalize import EntityRegistry
 from betdash.normalize.models import RawOdd
 
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def _raw_odd() -> RawOdd:

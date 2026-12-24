@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from betdash.tennis.markets import ScoreAtom, market_probabilities
@@ -33,7 +33,7 @@ def _sort_key(pair: EvaluationPair) -> tuple[int, float | str]:
     except ValueError:
         return (1, text)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
     return (0, parsed.timestamp())
 
 

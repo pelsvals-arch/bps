@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.db.repository import AdapterHealth, Repository
 
@@ -8,7 +8,7 @@ def test_adapter_health_quality_fields(tmp_path):
     h = AdapterHealth(
         bookmaker="fonbet",
         status="ok",
-        last_success=datetime.now(timezone.utc),
+        last_success=datetime.now(UTC),
         error_count=0,
         adapter_version="v1",
         last_error=None,

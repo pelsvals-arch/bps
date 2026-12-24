@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sys
 import types
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -31,7 +31,7 @@ def _seed(settings: Settings) -> Repository:
         AdapterHealth(
             bookmaker="pari",
             status="ok",
-            last_success=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            last_success=datetime(2026, 1, 1, tzinfo=UTC),
             error_count=0,
             adapter_version="test/1",
         )
@@ -44,7 +44,7 @@ def _seed(settings: Settings) -> Repository:
             """,
             (json.dumps(["name:a", "name:b"]),),
         )
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         rows = [
             # duplicate key: only the first row of a key is kept
             ("r1", "e1", "match_winner", "p1", 0.70, 0.70, 0.55, 3, now, 2.1, "[]"),

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -121,9 +122,7 @@ def prune_old_snapshots(
     path = Path(db_path)
     if not path.exists():
         return {"ok": False, "error": "db_not_found", "db_path": str(path)}
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(
-        timespec="microseconds"
-    )
+    cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat(timespec="microseconds")
     conn = _connect(path)
     try:
         candidates = 0
@@ -178,9 +177,7 @@ def prune_prediction_artifacts(
     path = Path(db_path)
     if not path.exists():
         return {"ok": False, "error": "db_not_found", "db_path": str(path)}
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(
-        timespec="microseconds"
-    )
+    cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat(timespec="microseconds")
     conn = _connect(path)
     report: dict[str, Any] = {
         "ok": True,
@@ -940,10 +937,8 @@ def audit_db(db_path: str | Path) -> dict[str, Any]:
             "event_observations",
         ):
             if t in tables:
-                try:
+                with contextlib.suppress(sqlite3.OperationalError):
                     counts[t] = int(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0])
-                except sqlite3.OperationalError:
-                    pass
         report["row_counts"] = counts
 
         # Same grouping the `dedup-events` merge uses, so freshness of the

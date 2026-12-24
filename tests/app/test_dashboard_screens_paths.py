@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -535,7 +535,7 @@ def test_model_diagnostics_renders_predictions_and_ties(monkeypatch):
 
 
 def test_model_diagnostics_maps_all_start_statuses(monkeypatch):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     runtime = _runtime()
 
     def starts_in(minutes):

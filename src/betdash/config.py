@@ -15,6 +15,12 @@ DEFAULT_BOOKMAKER_HOSTS: dict[str, str] = {
     "winline": "https://winline.ru",
 }
 
+# Bookmakers actually polled by the worker (see dashboard.default_adapters).
+# pari/bettery share the json_family feed with fonbet and are intentionally
+# not polled (commit a464a24); their old adapter_health rows must not be
+# reported as stale by doctor.
+ACTIVE_BOOKMAKERS: tuple[str, ...] = ("fonbet", "marathon", "winline", "polymarket")
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -81,13 +87,10 @@ class Settings(BaseSettings):
     flashscore_api_url: str = "http://127.0.0.1:8000"
 
     @model_validator(mode="after")
-    def _resolve_paths(self) -> "Settings":
+    def _resolve_paths(self) -> Settings:
         root = PROJECT_ROOT
         for name in ("db_path", "checkpoint_dir"):
             value = Path(getattr(self, name)).expanduser()
-            if not value.is_absolute():
-                value = (root / value).resolve()
-            else:
-                value = value.resolve()
+            value = (root / value).resolve() if not value.is_absolute() else value.resolve()
             object.__setattr__(self, name, str(value))
         return self

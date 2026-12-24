@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -108,9 +108,9 @@ def test_emits_canonical_match_winner_market():
 
 
 def test_carries_event_metadata_and_scheduled_start():
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     raw = JsonFamilyAdapter("pari", Settings()).parse_fixture(FIXTURE)
-    after = datetime.now(timezone.utc)
+    after = datetime.now(UTC)
 
     first, second = raw[:2]
     assert first.bookmaker == "pari"
@@ -196,7 +196,7 @@ def test_empty_payload_parses_to_no_odds():
 
 
 def test_epoch_start_time_is_converted_to_utc():
-    expected = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+    expected = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
     payload = {
         "sports": [
             {"id": 1, "kind": "sport", "name": "Теннис", "parentId": 0},

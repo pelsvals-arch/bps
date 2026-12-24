@@ -17,7 +17,7 @@ import re
 import sys
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -196,7 +196,7 @@ def build_training_rows(
     results = list(repo.results())
     results_by_uid = {str(r.get("event_uid")): r for r in results}
     events = [e for e in repo.events_for_resolution() if str(e.event_uid) in results_by_uid]
-    events.sort(key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=timezone.utc))
+    events.sort(key=lambda e: _to_dt(e.start_at) or datetime.max.replace(tzinfo=UTC))
 
     candidates: list[tuple[Any, int, datetime, str, str]] = []
     seen_pairs: set[tuple[str, str, str]] = set()
@@ -337,10 +337,11 @@ def _evaluate_backends(
             probs = [
                 min(max(float(predict_backend(model, vector)), 1e-9), 1 - 1e-9) for vector in X_test
             ]
-            correct = sum(1 for p, y in zip(probs, y_test) if (p >= 0.5) == bool(y))
-            brier = sum((p - y) ** 2 for p, y in zip(probs, y_test)) / len(y_test)
+            correct = sum(1 for p, y in zip(probs, y_test, strict=False) if (p >= 0.5) == bool(y))
+            brier = sum((p - y) ** 2 for p, y in zip(probs, y_test, strict=False)) / len(y_test)
             logloss = -sum(
-                y * math.log(p) + (1 - y) * math.log(1 - p) for p, y in zip(probs, y_test)
+                y * math.log(p) + (1 - y) * math.log(1 - p)
+                for p, y in zip(probs, y_test, strict=False)
             ) / len(y_test)
             return backend, {
                 "train": len(train),

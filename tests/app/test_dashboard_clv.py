@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from betdash.app import dashboard
@@ -38,7 +38,7 @@ def test_clv_summary_aggregates_per_market(tmp_path):
     from betdash.db.repository import Repository
 
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute(
             "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,"

@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -68,8 +68,8 @@ def _to_dt(v: Any) -> datetime | None:
         except Exception:
             return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def load_sackmann_training_rows(
@@ -99,7 +99,7 @@ def load_sackmann_training_rows(
         if len(td) != 8:
             continue
         try:
-            start_at = datetime(int(td[:4]), int(td[4:6]), int(td[6:8]), 12, 0, tzinfo=timezone.utc)
+            start_at = datetime(int(td[:4]), int(td[4:6]), int(td[6:8]), 12, 0, tzinfo=UTC)
         except Exception:
             continue
         p1 = f"name:{r['winner_name']}"
@@ -153,7 +153,7 @@ def build_training_dataset(
 
 
 def tomorrow_events(repo: Repository) -> list[CanonicalEvent]:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     tomorrow = (now + timedelta(days=1)).date()
     events = []
     for e in repo.events_for_resolution():
@@ -174,7 +174,7 @@ def predict_tomorrow(
     glicko: dict[str, GlickoRating],
     feature_names: list[str],
 ) -> list[dict[str, Any]]:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     out = []
     for event in tomorrow_events(repo):
         pids = tuple(str(p) for p in (getattr(event, "participant_ids", None) or ()))

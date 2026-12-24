@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.app.dashboard import score_market_rows
 from betdash.db.repository import Snapshot
 from betdash.tennis.markets import canonical_tennis_market
 
-NOW = datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 28, 10, tzinfo=UTC)
 DIST = {
     "event_uid": "e1",
     "model_run_id": "run-1",
@@ -47,8 +47,8 @@ def test_score_market_rows_aggregate_to_one_row_per_market():
 
 
 def test_score_market_rows_use_each_event_own_snapshot_time():
-    later = datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
-    earlier = datetime(2026, 11, 25, 10, tzinfo=timezone.utc)
+    later = datetime(2026, 11, 28, 10, tzinfo=UTC)
+    earlier = datetime(2026, 11, 25, 10, tzinfo=UTC)
     dist_e2 = dict(DIST, event_uid="e2", observed_at=earlier)
 
     def snap(event_uid, bookmaker, odds, observed_at):
@@ -121,7 +121,7 @@ def test_score_market_rows_without_usable_snapshots_is_empty():
 
 
 def test_score_market_rows_skips_snapshots_stale_relative_to_event():
-    old = datetime(2026, 11, 27, 10, tzinfo=timezone.utc)
+    old = datetime(2026, 11, 27, 10, tzinfo=UTC)
 
     def snap(market, observed_at):
         return Snapshot(

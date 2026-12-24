@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -22,7 +22,7 @@ from betdash.db.repository import (
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def make_snapshot(**overrides) -> Snapshot:
@@ -158,7 +158,7 @@ def test_status_tolerates_unparseable_last_snapshot_timestamp(tmp_path):
 
 
 def test_status_recomputes_adapter_freshness_and_flags_stale(tmp_path):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo = Repository(str(tmp_path / "b.sqlite"))
     repo.upsert_adapter_health(
         AdapterHealth("pari", "ok", now - timedelta(days=8), 0, "json_family/1")
@@ -178,6 +178,12 @@ def test_status_recomputes_adapter_freshness_and_flags_stale(tmp_path):
     assert by_name["winline"]["freshness_sec"] < 600
     assert by_name["pari"]["freshness_sec"] > 8 * 86400
     assert by_name["pari"]["stale"] is True
+
+    # Doctor passes the currently polled adapters: decommissioned pari/bettery
+    # health rows must not count as stale.
+    payload = repo.status(expected_bookmakers=("fonbet", "winline"))
+    assert payload["stale_adapters"] == 0
+    assert payload["stale_adapter_names"] == []
 
 
 def test_status_reports_missing_adapter_health_table(tmp_path):

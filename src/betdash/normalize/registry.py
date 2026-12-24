@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterable, Mapping
 
 from betdash.normalize.models import CanonicalEvent, MarketMapping, RawOdd
 
@@ -151,7 +151,7 @@ class EntityRegistry:
         return cls(data)
 
     @classmethod
-    def default(cls) -> "EntityRegistry":
+    def default(cls) -> EntityRegistry:
         """Load packaged Sackmann aliases when available, else empty registry."""
 
         path = Path(__file__).with_name("sackmann_aliases.json")
@@ -272,7 +272,7 @@ def _event_uid(
 
 def _utc_date(value: datetime) -> str:
     if value.tzinfo is not None:
-        value = value.astimezone(timezone.utc)
+        value = value.astimezone(UTC)
     return value.date().isoformat()
 
 

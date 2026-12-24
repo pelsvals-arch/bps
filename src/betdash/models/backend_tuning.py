@@ -17,7 +17,7 @@ import json
 import logging
 import math
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -84,16 +84,8 @@ DEFAULT_GRIDS: dict[str, list[dict[str, Any]]] = {
         },
         {"n_estimators": 60, "max_depth": 2, "learning_rate": 0.1, "min_child_weight": 3},
     ],
-    "lightgbm": [
-        {"n_estimators": 100, "num_leaves": 15, "learning_rate": 0.05},
-        {
-            "n_estimators": 200,
-            "num_leaves": 31,
-            "learning_rate": 0.03,
-            "min_child_samples": 40,
-        },
-        {"n_estimators": 60, "num_leaves": 7, "learning_rate": 0.1},
-    ],
+    # lightgbm is quarantined (CVE-2026-92786, no patched release; ROCm smoke
+    # fails on librccl.so.1): no tuning grid until upstream ships a fix.
     "catboost": [
         {"iterations": 200, "depth": 4, "learning_rate": 0.05, "l2_leaf_reg": 3.0},
         {"iterations": 400, "depth": 5, "learning_rate": 0.03, "l2_leaf_reg": 5.0},
@@ -226,7 +218,7 @@ def tune_backend(
         improvement = float(baseline["log_loss"]) - float(best["log_loss"])
     return {
         "backend": backend,
-        "tuned_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "tuned_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "rows": len(rows),
         "window": int(window),
         "baseline": baseline,

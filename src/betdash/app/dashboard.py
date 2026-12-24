@@ -12,7 +12,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -39,14 +39,14 @@ from betdash.analytics.edge import prediction_edge_lookup  # noqa: E402
 from betdash.app.dashboard_helpers import (  # noqa: E402
     SCORE_MARKET_MAX_AGE_HOURS as SCORE_MARKET_MAX_AGE_HOURS,
 )
-from betdash.app.dashboard_helpers import (  # noqa: E402,F401
+from betdash.app.dashboard_helpers import (  # noqa: E402
     _distribution_time_key as _distribution_time_key,
 )
-from betdash.app.dashboard_helpers import score_market_rows as score_market_rows  # noqa: E402,F401
-from betdash.app.dashboard_helpers import (  # noqa: E402,F401
+from betdash.app.dashboard_helpers import score_market_rows as score_market_rows  # noqa: E402
+from betdash.app.dashboard_helpers import (  # noqa: E402
     snapshot_state_badges as snapshot_state_badges,
 )
-from betdash.app.dashboard_helpers import tennis_only as tennis_only  # noqa: E402,F401
+from betdash.app.dashboard_helpers import tennis_only as tennis_only  # noqa: E402
 from betdash.tennis.evaluation import (  # noqa: E402
     line_market_report,
     segment_calibration_report,
@@ -54,7 +54,7 @@ from betdash.tennis.evaluation import (  # noqa: E402
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # Rerun-level cache for expensive read models. The runtime object survives
@@ -76,7 +76,7 @@ def format_msk(value: Any) -> str:
             text = str(value).strip().replace("Z", "+00:00")
             dt = datetime.fromisoformat(text)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
         return dt.astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M MSK")
     except TypeError, ValueError, OverflowError:
         return "—"
@@ -344,10 +344,7 @@ class StreamlitRuntime:
             text = text.replace("_", " ").strip()
             if text:
                 names.append(text.title() if text.islower() else text)
-        if names:
-            label = " — ".join(names)
-        else:
-            label = str(getattr(event, "event_uid", "unknown"))
+        label = " — ".join(names) if names else str(getattr(event, "event_uid", "unknown"))
         start = getattr(event, "start_at", None)
         if start is not None:
             try:
@@ -429,7 +426,7 @@ class StreamlitRuntime:
         scheduled start; older start times are stale dashboard noise. Events
         without a start time are kept because they cannot be proven stale.
         """
-        reference = now or datetime.now(timezone.utc)
+        reference = now or datetime.now(UTC)
         cutoff = reference - timedelta(hours=SCORE_MARKET_MAX_AGE_HOURS)
         active: list[Any] = []
         for event in events:
@@ -438,7 +435,7 @@ class StreamlitRuntime:
                 active.append(event)
                 continue
             if start.tzinfo is None:
-                start = start.replace(tzinfo=timezone.utc)
+                start = start.replace(tzinfo=UTC)
             if start >= cutoff:
                 active.append(event)
         return active
@@ -508,7 +505,7 @@ class StreamlitRuntime:
             logger.debug("dashboard: failed to import consensus_prob", exc_info=True)
             consensus_prob = None  # type: ignore[assignment]
 
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=SCORE_MARKET_MAX_AGE_HOURS)
+        cutoff = datetime.now(UTC) - timedelta(hours=SCORE_MARKET_MAX_AGE_HOURS)
         try:
             events = repo.events_for_resolution(sports=[TENNIS_ONLY_SPORT], start_at_after=cutoff)
         except TypeError:
@@ -525,7 +522,7 @@ class StreamlitRuntime:
         movement_rows: list[
             tuple[dict[str, Any], tuple[str, str | None, str | None, float | None]]
         ] = []
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         quote_max_age_sec = 900.0
 
         selected = events[:80]
@@ -708,9 +705,7 @@ class StreamlitRuntime:
             return []
         requested = [event_uid] if event_uid else None
         cutoff = (
-            None
-            if event_uid
-            else datetime.now(timezone.utc) - timedelta(hours=SCORE_MARKET_MAX_AGE_HOURS)
+            None if event_uid else datetime.now(UTC) - timedelta(hours=SCORE_MARKET_MAX_AGE_HOURS)
         )
         try:
             events = repo.events_for_resolution(
@@ -1197,7 +1192,7 @@ class StreamlitRuntime:
         if "market_states" in df.columns:
             df["market_states"] = [
                 market_summary(value, str(row.get("home") or ""), str(row.get("away") or ""))
-                for value, row in zip(df["market_states"], df.to_dict("records"))
+                for value, row in zip(df["market_states"], df.to_dict("records"), strict=True)
             ]
         cols = [
             c
@@ -1468,7 +1463,7 @@ class StreamlitRuntime:
         preds = _with_msk_times(diag.get("predictions", []))
         st.subheader("Активные прогнозы модели")
         if preds:
-            from datetime import datetime, timezone
+            from datetime import datetime
 
             import pandas as pd
 
@@ -1484,7 +1479,7 @@ class StreamlitRuntime:
                     utc=True,
                     errors="coerce",
                 )
-                now = pd.Timestamp(datetime.now(timezone.utc))
+                now = pd.Timestamp(datetime.now(UTC))
                 minutes = (pdf["event_start_at_dt"] - now).dt.total_seconds() / 60  # type: ignore[operator]
                 pdf["minutes_to_start"] = minutes.round(0)  # type: ignore[union-attr]
 

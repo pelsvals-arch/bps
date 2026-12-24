@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from betdash.app.dashboard import StreamlitRuntime
@@ -7,7 +7,7 @@ from betdash.db.repository import Repository, Snapshot
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def test_opportunity_feed_prefers_model_edge_when_available(tmp_path):
@@ -19,12 +19,12 @@ def test_opportunity_feed_prefers_model_edge_when_available(tmp_path):
             sport="tennis",
             league="L",
             participant_ids=("a", "b"),
-            start_at=datetime(2030, 1, 2, tzinfo=timezone.utc),
+            start_at=datetime(2030, 1, 2, tzinfo=UTC),
             mapping_confidence=1.0,
         ),
         market_close_at=None,
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for book in ("b1", "b2"):
         repo.save_snapshots(
             [

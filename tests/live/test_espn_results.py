@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timezone
+from datetime import UTC
 
 from betdash.live.espn_results import parse_scoreboard
 
@@ -69,4 +69,4 @@ def test_parse_scoreboard_returns_only_completed_singles_with_winner_first():
     assert row.participant_b == "Valentina Ryser"
     assert row.score == "6-2 6-0"
     assert row.start_at.tzinfo is not None
-    assert row.start_at.astimezone(timezone.utc).hour == 9
+    assert row.start_at.astimezone(UTC).hour == 9

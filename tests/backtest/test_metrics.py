@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.backtest import metrics
 from betdash.backtest.engine import BacktestReport, PredictionRecord
 
-NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
-START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+START = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
 
 
 def test_metrics_all_returns_required_keys():

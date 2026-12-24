@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.db.repository import Repository
 from betdash.models import features, trainer
@@ -11,7 +11,7 @@ def _event() -> CanonicalEvent:
         sport="tennis",
         league="ATP",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2026, 11, 28, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 11, 28, 12, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 
@@ -55,7 +55,7 @@ def test_score_distribution_uses_surface_name(monkeypatch):
     monkeypatch.setattr(trainer, "empirical_provider_distribution", fake_empirical)
 
     trainer.build_score_distribution_rows(
-        _event(), object(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+        _event(), object(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=UTC)
     )
 
     assert captured["target"]["surface"] == "hard"

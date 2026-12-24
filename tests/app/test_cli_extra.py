@@ -27,7 +27,7 @@ class _FakeRepo:
     def __init_subclass__(cls) -> None:
         return None
 
-    def status(self):
+    def status(self, **kwargs):
         if self._error is not None:
             raise self._error
         return dict(self._status)

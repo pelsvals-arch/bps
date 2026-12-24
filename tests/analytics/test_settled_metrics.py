@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -9,7 +9,7 @@ from betdash.analytics.settled_metrics import _parse_dt, settled_prediction_repo
 from betdash.backtest.metrics import MIN_EDGE_SAMPLES
 from betdash.db.repository import Repository
 
-NOW = datetime(2026, 11, 28, 12, tzinfo=timezone.utc).isoformat()
+NOW = datetime(2026, 11, 28, 12, tzinfo=UTC).isoformat()
 
 
 def _seed(db_path, rows):
@@ -297,7 +297,7 @@ def test_recency_prefers_observed_at_over_settled_at(tmp_path):
 
 
 def test_parse_dt_handles_none_datetime_and_garbage():
-    aware = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    aware = datetime(2026, 1, 2, tzinfo=UTC)
 
     assert _parse_dt(None) is None
     assert _parse_dt(aware) == aware

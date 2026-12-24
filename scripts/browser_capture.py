@@ -15,9 +15,10 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +54,7 @@ INTERESTING_HINTS = (
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _interesting(url: str, mime: str = "") -> bool:
@@ -78,10 +79,9 @@ def _body_preview(text: str, limit: int = 4000) -> str | None:
     if not text:
         return None
     stripped = text.lstrip()
-    if not (stripped.startswith(("{", "[")) or "json" in text[:20].lower()):
-        # keep small text responses only when they look useful
-        if len(text) > 400:
-            return None
+    # keep small text responses only when they look useful
+    if not (stripped.startswith(("{", "[")) or "json" in text[:20].lower()) and len(text) > 400:
+        return None
     if len(text) > limit:
         return text[:limit] + f"...<truncated {len(text)} chars>"
     return text
@@ -199,10 +199,8 @@ def _capture_page(page: Any, args: argparse.Namespace, out: Path) -> None:
     page.on("websocket", on_websocket)
 
     page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         input()
-    except KeyboardInterrupt:
-        pass
 
 
 def main() -> int:

@@ -109,7 +109,7 @@ def calibration_slope_intercept(pairs: Iterable[Pair]) -> dict[str, float | None
     for _ in range(100):
         grad_i = grad_s = 0.0
         h_ii = h_is = h_ss = 0.0
-        for x, y in zip(xs, outcomes):
+        for x, y in zip(xs, outcomes, strict=True):
             z = intercept + slope * x
             q = 1.0 / (1.0 + exp(-z)) if z >= 0 else exp(z) / (1.0 + exp(z))
             weight = q * (1.0 - q)

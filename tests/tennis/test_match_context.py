@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.data.sackmann import ingest_sackmann_matches
 from betdash.db.repository import Repository
@@ -28,7 +28,7 @@ def test_build_features_exposes_real_surface_and_best_of(tmp_path):
         sport="tennis",
         league="Test",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2023, 12, 1, tzinfo=timezone.utc),
+        start_at=datetime(2023, 12, 1, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 

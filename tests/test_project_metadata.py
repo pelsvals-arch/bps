@@ -19,10 +19,15 @@ def test_pytest_is_not_a_runtime_dependency():
     assert "pytest" not in runtime
 
 
-def test_lightgbm_is_declared_as_optional_dependency():
-    text = (ROOT / "pyproject.toml").read_text()
+def test_lightgbm_is_quarantined_from_optional_dependencies():
+    with (ROOT / "pyproject.toml").open("rb") as fh:
+        project = tomllib.load(fh)
 
-    assert "lightgbm = [" in text
+    extras = project["project"]["optional-dependencies"]
+    # CVE-2026-92786: no patched lightgbm release; do not declare/install it.
+    assert "lightgbm" not in extras
+    assert any(dep.startswith("xgboost>=3.5") for dep in extras["xgboost"])
+    assert any(dep.startswith("skops") for dep in project["project"]["dependencies"])
 
 
 def test_catboost_is_declared_as_optional_dependency():

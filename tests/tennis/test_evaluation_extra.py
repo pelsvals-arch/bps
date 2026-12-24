@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.tennis.evaluation import (
     _set_game_diff,
@@ -14,7 +14,7 @@ def test_sort_key_treats_naive_timestamps_as_utc() -> None:
     naive = _sort_key({"observed_at": "2026-01-01T12:00:00"})
     aware = _sort_key({"observed_at": "2026-01-01T12:00:00+00:00"})
     assert naive == aware
-    assert naive == (0, datetime(2026, 1, 1, 12, tzinfo=timezone.utc).timestamp())
+    assert naive == (0, datetime(2026, 1, 1, 12, tzinfo=UTC).timestamp())
 
 
 def test_set_game_diff_out_of_range_is_none() -> None:

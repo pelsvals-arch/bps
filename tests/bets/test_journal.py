@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -11,7 +11,7 @@ from betdash.db.repository import Repository
 
 def _setup(tmp_path, *, with_health=True, health_status="ok"):
     repo = Repository(str(tmp_path / "j.sqlite"))
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute("UPDATE bankroll SET amount=?, updated_at=? WHERE id=1", (100.0, now))
         conn.execute(

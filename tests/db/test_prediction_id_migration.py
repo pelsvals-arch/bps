@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.backtest.clv import backfill_clv
 from betdash.db.repository import Repository
@@ -45,8 +45,8 @@ def test_legacy_predictions_get_ids_and_can_receive_clv(tmp_path):
                 "p1",
                 0.55,
                 2.10,
-                datetime(2026, 1, 1, 9, tzinfo=timezone.utc).isoformat(),
-                datetime(2026, 1, 1, 10, tzinfo=timezone.utc).isoformat(),
+                datetime(2026, 1, 1, 9, tzinfo=UTC).isoformat(),
+                datetime(2026, 1, 1, 10, tzinfo=UTC).isoformat(),
             ),
         )
         conn.commit()

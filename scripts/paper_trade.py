@@ -10,15 +10,13 @@ Signals are stored in data/paper_signals.jsonl. Every settled signal risks
 kelly_fraction * --bankroll, so reports are comparable across runs.
 """
 
-# ruff: noqa: E402
-
 from __future__ import annotations
 
 import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -105,7 +103,7 @@ def record(args: argparse.Namespace) -> int:
         for signal in load_signals(args.log)
     }
     recorded: list[PaperSignal] = []
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stamp = datetime.now(UTC).isoformat(timespec="seconds")
     for match_id, entry in list(entries.items())[: args.limit]:
         state = live_state_from_flashscore(entry, best_of=args.best_of)
         if state is None or state.decided:

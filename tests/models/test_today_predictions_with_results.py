@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes, prediction_outcomes
 from betdash.config import Settings
@@ -13,7 +13,7 @@ from betdash.results.ingest import ingest_tennis_results_report
 
 def test_today_match_prediction_is_settled_after_result_ingest(tmp_path, monkeypatch):
     repo = Repository(str(tmp_path / "today.db"))
-    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
     event = CanonicalEvent(
         event_uid="today-match",
         sport="tennis",

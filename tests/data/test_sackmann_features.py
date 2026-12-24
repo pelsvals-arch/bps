@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -26,7 +26,7 @@ def test_tennis_sackmann_features_use_pre_event_history(tmp_path: Path):
         sport="tennis",
         league="Test",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2023, 12, 1, tzinfo=timezone.utc),
+        start_at=datetime(2023, 12, 1, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 
@@ -70,7 +70,7 @@ def test_sackmann_elo_uses_configured_k(tmp_path: Path, monkeypatch) -> None:
         sport="tennis",
         league="Test",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2023, 12, 1, tzinfo=timezone.utc),
+        start_at=datetime(2023, 12, 1, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 
@@ -89,7 +89,7 @@ def test_sackmann_elo_blend_uses_surface_weight(tmp_path: Path, monkeypatch) -> 
         sport="tennis",
         league="Test",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2023, 12, 1, tzinfo=timezone.utc),
+        start_at=datetime(2023, 12, 1, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 

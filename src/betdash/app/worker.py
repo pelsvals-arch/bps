@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -11,9 +12,10 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from apscheduler.schedulers import SchedulerNotRunningError
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -98,7 +100,7 @@ def calibration_drift_report(
     drift check.
     """
 
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).isoformat()
+    cutoff = (datetime.now(UTC) - timedelta(days=max(1, int(days)))).isoformat()
     with repository.connection() as connection:
         columns = {
             str(row[1])
@@ -263,7 +265,7 @@ def release_worker_lock(lock_path: Path) -> None:
 def _install_signal_handlers(stop_event: threading.Event) -> None:
     """Turn SIGTERM/SIGINT into a cooperative stop request."""
 
-    def request_stop(signum, frame):  # noqa: ANN001, ARG001
+    def request_stop(signum, frame):
         stop_event.set()
 
     signal.signal(signal.SIGTERM, request_stop)
@@ -540,10 +542,8 @@ class Worker:
         self._started = True
 
     def _shutdown_scheduler(self) -> None:
-        try:
+        with contextlib.suppress(SchedulerNotRunningError):
             self.scheduler.shutdown(wait=False)
-        except SchedulerNotRunningError:
-            pass
 
     def _stop_bounded(self, name: str, stop: Callable[[], None]) -> None:
         """Run a component shutdown without letting it block the worker."""

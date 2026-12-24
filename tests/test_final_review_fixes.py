@@ -1,11 +1,11 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.backtest.engine import BacktestEngine
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models.trainer import Trainer
 
-START = datetime(2026, 1, 1, tzinfo=timezone.utc)
+START = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def test_engine_legacy_score_alias_still_works():

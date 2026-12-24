@@ -7,7 +7,7 @@ They are not "true" probabilities.
 from __future__ import annotations
 
 import math
-from typing import Sequence
+from collections.abc import Sequence
 
 # A single two-way book normally sums to ~1.02-1.12 implied probability.
 # Values below the floor are stale/mismatched sides (or an arbitrage), while

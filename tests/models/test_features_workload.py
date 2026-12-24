@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.data.sackmann import ensure_sackmann_tables
 from betdash.db.repository import Repository
@@ -9,7 +9,7 @@ from betdash.models.features import build_features
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-START = datetime(2026, 2, 15, 12, 0, tzinfo=timezone.utc)
+START = datetime(2026, 2, 15, 12, 0, tzinfo=UTC)
 
 
 def _event() -> CanonicalEvent:
@@ -97,7 +97,7 @@ def _rank_event() -> CanonicalEvent:
         sport="tennis",
         league="ATP",
         participant_ids=("name:Alice Smith", "name:Bob Jones"),
-        start_at=datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc),
+        start_at=datetime(2026, 3, 1, 12, 0, tzinfo=UTC),
         mapping_confidence=0.99,
     )
 

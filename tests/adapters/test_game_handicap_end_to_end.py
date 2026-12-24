@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.adapters.json_family import JsonFamilyAdapter
 from betdash.adapters.marathon import MarathonAdapter
@@ -48,7 +48,7 @@ def test_raw_odd_carries_line_for_handicap_markets():
         market="game_handicap",
         outcome="p1",
         odds_decimal=1.9,
-        observed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        observed_at=datetime(2026, 1, 1, tzinfo=UTC),
         is_live=False,
         line=1.5,
     )

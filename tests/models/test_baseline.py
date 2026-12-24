@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.db.repository import Repository, Snapshot
 from betdash.models.baseline import EloRating, GlickoRating
@@ -8,8 +8,8 @@ from betdash.models.features import build_features
 from betdash.normalize.models import CanonicalEvent
 from betdash.results.ingest import ResultRow
 
-NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
-START = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+START = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
 
 
 def _seed_repo(tmp_path) -> Repository:
@@ -77,11 +77,11 @@ def test_build_features_returns_float_dict(tmp_path):
 
 def test_build_features_excludes_future_snapshots(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    start = datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
     event = CanonicalEvent("e1", "tennis", "ATP", ("p1", "p2"), start, 0.99)
     repo.upsert_canonical_event(event)
-    before = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
-    after = datetime(2026, 1, 10, 19, 0, tzinfo=timezone.utc)
+    before = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    after = datetime(2026, 1, 10, 19, 0, tzinfo=UTC)
     repo.save_snapshots(
         [
             Snapshot("e1", "b1", "match_winner", "p1", 2.0, before, "s1", "v1"),
@@ -106,7 +106,7 @@ def test_build_features_ddmmyyyy_result_does_not_leak(tmp_path):
         sport="tennis",
         league="ATP",
         participant_ids=("p1", "p2"),
-        start_at=datetime(2026, 1, 10, 18, 0, tzinfo=timezone.utc),
+        start_at=datetime(2026, 1, 10, 18, 0, tzinfo=UTC),
         mapping_confidence=0.99,
     )
     repo.upsert_canonical_event(event)

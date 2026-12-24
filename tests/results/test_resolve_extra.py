@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from betdash.results.ingest import ResultRow
 from betdash.results.resolve import _result_date, resolve_result
@@ -9,7 +9,7 @@ def _result(p1: str, p2: str, day: str) -> ResultRow:
 
 
 def test_result_date_accepts_datetime_and_date_objects():
-    assert _result_date(datetime(2026, 3, 1, 23, 30, tzinfo=timezone.utc)) == date(2026, 3, 1)
+    assert _result_date(datetime(2026, 3, 1, 23, 30, tzinfo=UTC)) == date(2026, 3, 1)
     assert _result_date(date(2026, 3, 1)) == date(2026, 3, 1)
 
 

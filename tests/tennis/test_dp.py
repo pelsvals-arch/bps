@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+
 import pytest
 
 from betdash.tennis.dp import _set_distribution, exact_score_distribution
@@ -45,11 +47,10 @@ def test_next_set_first_server_follows_previous_set_game_count():
 
 
 def _advantage_reference(p1_hold, p2_hold, first_server, cap):
-    from functools import lru_cache
 
     game_probability = {1: p1_hold, 2: 1.0 - p2_hold}
 
-    @lru_cache(maxsize=None)
+    @functools.cache
     def finish(a, b):
         if a >= 2 and a - b >= 2:
             return {(6 + a, 6 + b): 1.0}

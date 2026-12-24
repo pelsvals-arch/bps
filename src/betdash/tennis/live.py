@@ -17,7 +17,7 @@ The math reuses the set distribution from :mod:`betdash.tennis.dp`.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache
 from typing import Any
 
 from .dp import (
@@ -115,7 +115,7 @@ def live_state_from_flashscore(
     )
 
 
-@lru_cache(maxsize=None)
+@cache
 def _game_from_points(server_point: float, won: int, lost: int) -> float:
     """Probability the server wins the game from ``won``-``lost`` points."""
     if won >= 4 and won - lost >= 2:
@@ -146,7 +146,7 @@ def _tiebreak_server(first_server: int, point_index: int) -> int:
     return first_server if pair % 2 == 1 else 3 - first_server
 
 
-@lru_cache(maxsize=None)
+@cache
 def _tiebreak_from_points(
     p1_point: float, p2_point: float, won1: int, won2: int, first_server: int
 ) -> float:
@@ -197,7 +197,7 @@ def set_distribution_from_state(
     hold1 = game_probability_from_point(p1)
     hold2 = game_probability_from_point(p2)
 
-    @lru_cache(maxsize=None)
+    @cache
     def finish(a: int, b: int) -> tuple[tuple[tuple[int, int], float], ...]:
         if a >= 6 and a - b >= 2:
             return (((a, b), 1.0),)
@@ -245,7 +245,7 @@ def live_score_distribution(
     need = state.wins_needed
     current = set_distribution_from_state(state, p1, p2)
 
-    @lru_cache(maxsize=None)
+    @cache
     def rest(sets_a: int, sets_b: int, first: int) -> tuple[tuple[ScoreAtom, float], ...]:
         if sets_a >= need or sets_b >= need:
             return (((), 1.0),)

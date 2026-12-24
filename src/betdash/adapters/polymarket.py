@@ -12,7 +12,7 @@ the local SQLite DB and surfaced by the /adapters API endpoint.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 
@@ -240,7 +240,7 @@ class PolymarketAdapter:
         if p1_price is None or p2_price is None:
             return None
 
-        observed_at = datetime.now(timezone.utc)
+        observed_at = datetime.now(UTC)
         condition_id = str(market.get("condition_id") or "")
         rows: list[RawOdd] = []
         for outcome, price in (("p1", p1_price), ("p2", p2_price)):
@@ -267,7 +267,7 @@ class PolymarketAdapter:
         self._health = AdapterHealth(
             bookmaker="polymarket",
             status="ok",
-            last_success=datetime.now(timezone.utc),
+            last_success=datetime.now(UTC),
             error_count=0,
             adapter_version=ADAPTER_VERSION,
         )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.analytics.holdout import (
     _percentile,
@@ -17,7 +17,7 @@ NAIVE = datetime(2026, 1, 1, 12, 0)
 
 
 def test_to_datetime_treats_naive_datetimes_as_utc():
-    assert to_datetime(NAIVE) == NAIVE.replace(tzinfo=timezone.utc)
+    assert to_datetime(NAIVE) == NAIVE.replace(tzinfo=UTC)
     assert to_datetime(None) is None
 
 
@@ -26,9 +26,7 @@ def test_to_datetime_rejects_unparseable_values():
 
 
 def test_to_datetime_converts_aware_strings_to_utc():
-    assert to_datetime("2026-01-01T12:00:00+02:00") == datetime(
-        2026, 1, 1, 10, 0, tzinfo=timezone.utc
-    )
+    assert to_datetime("2026-01-01T12:00:00+02:00") == datetime(2026, 1, 1, 10, 0, tzinfo=UTC)
 
 
 def test_evaluate_holdout_skips_rows_with_unusable_probabilities():

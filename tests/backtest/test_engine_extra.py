@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +8,7 @@ import pytest
 from betdash.backtest.engine import BacktestEngine, _normalize_dt, _to_dt
 from betdash.db.repository import Snapshot
 
-NOW = datetime(2026, 12, 7, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 7, tzinfo=UTC)
 
 
 def _snap(
@@ -49,7 +49,7 @@ class _Conn:
     def execute(self, *args: object, **kwargs: object) -> _Cursor:
         return _Cursor(self._rows)
 
-    def __enter__(self) -> "_Conn":
+    def __enter__(self) -> _Conn:
         return self
 
     def __exit__(self, *exc: object) -> bool:
@@ -76,7 +76,7 @@ class FakeRepo:
 
 
 class FakeModel:
-    def fit(self, rows: list[dict]) -> "FakeModel":
+    def fit(self, rows: list[dict]) -> FakeModel:
         return self
 
     def predict_prob(self, row: dict) -> float:
@@ -90,12 +90,12 @@ def _engine(repo: FakeRepo | None = None, **kwargs: object) -> BacktestEngine:
 def test_to_dt_handles_none_datetimes_and_naive_strings() -> None:
     assert _to_dt(None) is None
     assert _to_dt(NOW) is NOW
-    assert _to_dt("2026-01-01T00:00:00").tzinfo == timezone.utc
+    assert _to_dt("2026-01-01T00:00:00").tzinfo == UTC
 
 
 def test_normalize_dt_assumes_utc_for_naive_values() -> None:
     naive = datetime(2026, 1, 1)
-    assert _normalize_dt(naive).tzinfo == timezone.utc
+    assert _normalize_dt(naive).tzinfo == UTC
     assert _normalize_dt(NOW) is NOW
 
 

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -22,7 +22,7 @@ def test_build_score_distribution_rows_creates_three_providers(monkeypatch):
         sport="tennis",
         league="ATP",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2026, 11, 28, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 11, 28, 12, tzinfo=UTC),
         mapping_confidence=1.0,
     )
     monkeypatch.setattr(
@@ -46,7 +46,7 @@ def test_build_score_distribution_rows_creates_three_providers(monkeypatch):
     repo = FakeRepo()
 
     rows = trainer.build_score_distribution_rows(
-        event, repo, 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+        event, repo, 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=UTC)
     )
 
     assert {row["provider"] for row in rows} == {"empirical", "markov", "blend"}
@@ -60,7 +60,7 @@ def test_markov_uses_server_hold_rates(monkeypatch):
         sport="tennis",
         league="ATP",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2026, 11, 28, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 11, 28, 12, tzinfo=UTC),
         mapping_confidence=1.0,
     )
     monkeypatch.setattr(
@@ -91,7 +91,7 @@ def test_markov_uses_server_hold_rates(monkeypatch):
     monkeypatch.setattr(trainer, "exact_score_distribution", fake_markov)
 
     trainer.build_score_distribution_rows(
-        event, FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+        event, FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=UTC)
     )
 
     assert captured["points"] == (
@@ -107,7 +107,7 @@ def test_elo_gap_is_converted_to_rank_units(monkeypatch):
         sport="tennis",
         league="ATP",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2026, 11, 28, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 11, 28, 12, tzinfo=UTC),
         mapping_confidence=1.0,
     )
     monkeypatch.setattr(
@@ -132,7 +132,7 @@ def test_elo_gap_is_converted_to_rank_units(monkeypatch):
     monkeypatch.setattr(trainer, "empirical_provider_distribution", fake_empirical)
 
     trainer.build_score_distribution_rows(
-        event, FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+        event, FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=UTC)
     )
 
     assert abs(captured["target"]["elo_gap"] - (200.0 / 15.0)) < 1e-6
@@ -152,7 +152,7 @@ def test_build_features_exposes_surface_for_score_context(tmp_path, monkeypatch)
         sport="tennis",
         league="ATP",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2026, 11, 28, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 11, 28, 12, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 
@@ -168,7 +168,7 @@ def _simple_event() -> CanonicalEvent:
         sport="tennis",
         league="ATP",
         participant_ids=("name:Novak Djokovic", "name:Carlos Alcaraz"),
-        start_at=datetime(2026, 11, 28, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 11, 28, 12, tzinfo=UTC),
         mapping_confidence=1.0,
     )
 
@@ -187,7 +187,7 @@ def test_build_score_distribution_rows_normalizes_invalid_best_of(monkeypatch, r
     monkeypatch.setattr(trainer, "markov_score_distribution", lambda *a, **k: {})
 
     trainer.build_score_distribution_rows(
-        _simple_event(), FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+        _simple_event(), FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=UTC)
     )
 
     assert captured["best_of"] == 3
@@ -206,7 +206,7 @@ def test_build_score_distribution_rows_uses_markov_for_five_sets(monkeypatch):
     monkeypatch.setattr(trainer, "exact_score_distribution", lambda *a, **k: {})
 
     trainer.build_score_distribution_rows(
-        _simple_event(), FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=timezone.utc)
+        _simple_event(), FakeRepo(), 0.6, "run-1", datetime(2026, 11, 28, 10, tzinfo=UTC)
     )
 
     assert captured["best_of"] == 5

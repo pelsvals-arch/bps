@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import betdash.app.cli as cli
 from betdash.config import Settings
@@ -7,7 +7,7 @@ from betdash.db import maintenance
 from betdash.db.maintenance import compact_snapshots
 from betdash.db.repository import Repository, Snapshot
 
-BASE = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+BASE = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
 
 def _snap(minutes, odds, *, uid="e1", book="bk", market="match_winner", outcome="p1", live=False):

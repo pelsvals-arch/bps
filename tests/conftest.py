@@ -7,15 +7,24 @@ librocm_sysdeps_numa.so.1; preloading torch keeps the test order independent.
 
 from __future__ import annotations
 
-try:
+import importlib.util
+
+if importlib.util.find_spec("torch") is not None:
     import torch  # noqa: F401
-except Exception:
-    pass
 
 import pytest
 from pydantic_settings import SettingsConfigDict
 
 from betdash.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _isolate_artifact_hmac_key(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never touch the developer's real artifact signing key from tests."""
+    monkeypatch.delenv("BETDASH_ARTIFACT_HMAC_KEY", raising=False)
+    monkeypatch.setenv(
+        "BETDASH_ARTIFACT_KEY_FILE", str(tmp_path / "artifact-keys" / "artifact-hmac.key")
+    )
 
 
 @pytest.fixture(autouse=True)

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.config import Settings
 from betdash.db.repository import Repository
 from betdash.models.trainer import Trainer, _calibration_guard
 
-START = datetime(2026, 11, 1, tzinfo=timezone.utc)
+START = datetime(2026, 11, 1, tzinfo=UTC)
 
 
 def test_calibration_guard_drops_curve_that_hurts_log_loss() -> None:

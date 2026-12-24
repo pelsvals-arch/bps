@@ -7,11 +7,12 @@ import json
 import logging
 import sqlite3
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from typing import Any, Callable
+from typing import Any
 from urllib import request as urlrequest
 from uuid import uuid4
 
@@ -50,7 +51,7 @@ def _post_alert_webhook(url: str, payload: dict[str, Any]) -> None:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urlrequest.urlopen(request, timeout=_ALERT_WEBHOOK_TIMEOUT_SECONDS) as response:  # noqa: S310
+    with urlrequest.urlopen(request, timeout=_ALERT_WEBHOOK_TIMEOUT_SECONDS) as response:
         response.read()
 
 
@@ -62,7 +63,7 @@ def emit_alert(settings: Settings, kind: str, message: str, **fields: Any) -> No
     """
 
     payload: dict[str, Any] = {
-        "ts": datetime.now(timezone.utc).isoformat(),
+        "ts": datetime.now(UTC).isoformat(),
         "kind": kind,
         "message": message,
         **fields,
@@ -329,7 +330,7 @@ class Collector:
         try:
             close_markets = getattr(self.repository, "close_markets_for_started_events", None)
             if callable(close_markets):
-                close_markets(datetime.now(timezone.utc))
+                close_markets(datetime.now(UTC))
         except Exception:
             logger.debug("collector: failed to close markets for started events", exc_info=True)
         return saved
@@ -590,7 +591,7 @@ class Collector:
         rows_dropped: int | None = None,
         parse_errors: int | None = None,
     ) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self._error_counts[bookmaker] = 0
         self._degraded_streaks[bookmaker] = 0
         self._degraded_alerted.discard(bookmaker)
@@ -646,8 +647,8 @@ class Collector:
         if last_success is not None:
             ts = last_success
             if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            freshness = max(0.0, (datetime.now(timezone.utc) - ts).total_seconds())
+                ts = ts.replace(tzinfo=UTC)
+            freshness = max(0.0, (datetime.now(UTC) - ts).total_seconds())
         self._upsert_health(
             bookmaker,
             "degraded",

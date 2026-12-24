@@ -27,7 +27,10 @@ def _rows(count=6):
 
 
 def test_default_grids_only_use_whitelisted_params():
-    assert {"hist_gb", "xgboost", "lightgbm"} <= set(DEFAULT_GRIDS)
+    assert {"hist_gb", "xgboost", "catboost"} <= set(DEFAULT_GRIDS)
+    # LightGBM quarantined: CVE-2026-92786 has no patched release and the
+    # ROCm smoke fails (librccl.so.1); tuning must never select it.
+    assert "lightgbm" not in DEFAULT_GRIDS
     for backend, grid in DEFAULT_GRIDS.items():
         assert grid
         for params in grid:

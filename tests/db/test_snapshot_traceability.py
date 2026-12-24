@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from _sqlite import sqlite_connection
 from betdash.db.repository import Repository, Snapshot
@@ -61,7 +61,7 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
             "supersedes, run_id FROM odds_snapshots"
         ).fetchone()
 
-    assert NEW_COLUMNS <= columns
+    assert columns >= NEW_COLUMNS
     assert row is not None
     assert row[0] == "legacy"
     assert row[1:] == (None, None, None, None, None)
@@ -75,7 +75,7 @@ def test_snapshot_traceability_fields_roundtrip(tmp_path):
         market="m",
         outcome="p1",
         odds_decimal=2.0,
-        observed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        observed_at=datetime(2026, 1, 1, tzinfo=UTC),
         source_event_id="src-1",
         adapter_version="v1",
         payload_hash="abc",
@@ -127,7 +127,7 @@ def test_legacy_database_gets_upsert_unique_index(tmp_path):
         market="m",
         outcome="p1",
         odds_decimal=2.0,
-        observed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        observed_at=datetime(2026, 1, 1, tzinfo=UTC),
         source_event_id="src-old",
         adapter_version="v0",
     )
@@ -172,7 +172,7 @@ def test_legacy_database_with_duplicate_keys_migrates(tmp_path):
         market="m",
         outcome="p1",
         odds_decimal=2.2,
-        observed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        observed_at=datetime(2026, 1, 1, tzinfo=UTC),
         source_event_id="src-dup",
         adapter_version="v0",
     )

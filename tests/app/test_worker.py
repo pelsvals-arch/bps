@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import signal
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -182,10 +183,8 @@ def test_run_stops_components_when_start_fails():
         Settings(), object(), collector, trainer, scheduler, threading.Event()
     )
 
-    try:
+    with contextlib.suppress(RuntimeError):
         worker.run()
-    except RuntimeError:
-        pass
 
     assert trainer.calls == ["stop"]
     assert scheduler.calls[-1] == ("shutdown", False)
@@ -635,7 +634,7 @@ def _seed_model_run(repo, metrics_json: str, created_at: str) -> None:
 
 def test_calibration_drift_compares_recent_ece_with_stored_model_ece(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_model_run(repo, '{"ece": 0.02}', now.isoformat())
     _seed_outcomes(
         repo,
@@ -656,7 +655,7 @@ def test_calibration_drift_compares_recent_ece_with_stored_model_ece(tmp_path):
 
 def test_calibration_drift_falls_back_to_older_outcomes(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_outcomes(
         repo,
         [
@@ -676,7 +675,7 @@ def test_calibration_drift_falls_back_to_older_outcomes(tmp_path):
 
 def test_calibration_drift_without_baseline_does_not_alert(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_outcomes(repo, [("p1", 0.5, 1, (now - timedelta(days=1)).isoformat())])
 
     report = worker_module.calibration_drift_report(repo)

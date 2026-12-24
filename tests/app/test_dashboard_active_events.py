@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from betdash.app.dashboard import StreamlitRuntime
@@ -14,7 +14,7 @@ def _event(uid, start_at):
 
 
 def test_model_predictions_excludes_finished_and_stale_matches():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     events = [
         _event("stale", now - timedelta(hours=24)),
         _event("live", now - timedelta(hours=1)),
@@ -82,7 +82,7 @@ def test_opportunity_feed_excludes_stale_matches(tmp_path):
     from betdash.config import Settings
     from betdash.db.repository import Repository
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo = Repository(str(tmp_path / "feed.sqlite"))
     _seed_event_with_odds(repo, "stale", now - timedelta(hours=24), now - timedelta(hours=24))
     _seed_event_with_odds(repo, "future", now + timedelta(hours=1), now - timedelta(minutes=5))
@@ -98,7 +98,7 @@ def test_market_depth_excludes_stale_matches(tmp_path):
     from betdash.config import Settings
     from betdash.db.repository import Repository
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo = Repository(str(tmp_path / "depth.sqlite"))
     _seed_event_with_odds(repo, "stale", now - timedelta(hours=24), now - timedelta(hours=24))
     _seed_event_with_odds(repo, "future", now + timedelta(hours=1), now - timedelta(minutes=5))

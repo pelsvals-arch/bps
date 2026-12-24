@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.db.repository import Repository
 from betdash.models import features as features_module
@@ -18,7 +18,7 @@ def test_build_features_can_skip_stale_sackmann_history(monkeypatch, tmp_path):
         sport="tennis",
         league="test",
         participant_ids=("name:Alice Smith", "name:Bob Jones"),
-        start_at=datetime(2026, 12, 3, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 12, 3, 12, tzinfo=UTC),
         mapping_confidence=0.9,
     )
 

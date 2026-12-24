@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import statistics
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.db.repository import Repository
 
@@ -160,7 +160,7 @@ def clv_report(repo: Repository, min_samples: int = 20, days: int | None = None)
     """
     params: tuple[object, ...] = ()
     if days is not None:
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).isoformat()
+        cutoff = (datetime.now(UTC) - timedelta(days=max(1, int(days)))).isoformat()
         query += " AND julianday(p.observed_at) >= julianday(?)"
         params = (cutoff,)
     with repo.connection() as conn:

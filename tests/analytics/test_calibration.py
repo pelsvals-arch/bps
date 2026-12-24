@@ -22,7 +22,7 @@ def test_isotonic_fit_reduces_brier_on_overconfident_predictions():
     breaks = fit_isotonic(pairs)
     calibrated = predict_isotonic(breaks, [p for p, _ in pairs])
 
-    assert _brier(list(zip(calibrated, [a for _, a in pairs]))) < _brier(pairs)
+    assert _brier(list(zip(calibrated, [a for _, a in pairs], strict=False))) < _brier(pairs)
 
 
 def test_calibration_report_exposes_bin_gaps():

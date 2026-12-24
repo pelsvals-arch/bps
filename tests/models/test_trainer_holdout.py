@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -46,7 +46,7 @@ def _row(
 def test_backend_selection_receives_only_pre_holdout_rows(tmp_path, monkeypatch):
     import betdash.models.trainer as trainer_module
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = [
         _row("old", now - timedelta(days=90), 0),
         _row("recent", now - timedelta(days=5), 1),
@@ -66,7 +66,7 @@ def test_backend_selection_receives_only_pre_holdout_rows(tmp_path, monkeypatch)
 
 
 def test_calibration_is_fitted_without_holdout_rows(tmp_path):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     old_rows = [_row(f"old{i}", now - timedelta(days=90), 1) for i in range(20)]
     recent_rows = [_row(f"new{i}", now - timedelta(days=5), 0, model=0.9) for i in range(20)]
     oof_rows = [(0.5, row["actual"], row) for row in old_rows]
@@ -86,7 +86,7 @@ def test_calibration_is_fitted_without_holdout_rows(tmp_path):
 
 
 def test_holdout_quality_is_reported_per_market(tmp_path):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = [
         _row(
             f"r{i}",
@@ -109,7 +109,7 @@ def test_holdout_quality_is_reported_per_market(tmp_path):
 
 
 def test_short_span_holdout_describes_its_actual_split(tmp_path):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = [_row(f"d{i}", now - timedelta(days=10) + timedelta(days=i), i % 2) for i in range(11)]
     trainer = _trainer(tmp_path, calibration_min_samples=1)
 
@@ -142,7 +142,7 @@ def test_checkpoint_migrates_legacy_calibration_breakpoints(tmp_path):
 
 def _future_repo(tmp_path, bookmakers: tuple[str, ...] = ("b1", "b2")) -> Repository:
     repo = Repository(str(tmp_path / "future.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo.upsert_canonical_event(
         CanonicalEvent(
             event_uid="f1",

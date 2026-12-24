@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository
@@ -30,7 +30,7 @@ class FakeAdapter:
 
 
 def test_poll_once_sets_market_close_from_last_pre_start_quote(tmp_path):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     observed_at = now - timedelta(minutes=5)
     start_at = now - timedelta(minutes=1)
     raw = RawOdd(

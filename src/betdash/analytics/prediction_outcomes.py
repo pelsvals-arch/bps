@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from betdash.analytics.prediction_links import _canonical_key, _resolver_for
@@ -222,9 +222,12 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
                 participants = json.loads(row["participant_ids"])
                 if not isinstance(participants, list):
                     raise ValueError("participant_ids must be a list")
-                if market == "match_winner" and row["outcome"] not in {"p1", "p2"}:
-                    reason = "unsupported_market"
-                elif market != "match_winner" and market not in _LINE_MARKETS:
+                if (
+                    market == "match_winner"
+                    and row["outcome"] not in {"p1", "p2"}
+                    or market != "match_winner"
+                    and market not in _LINE_MARKETS
+                ):
                     reason = "unsupported_market"
                 elif row["participant_a"] is None:
                     reason = "no_result"
@@ -287,14 +290,14 @@ def backfill_prediction_outcomes(repo: Any) -> dict[str, Any]:
                     (p - actual) ** 2,
                     -(math.log(p) if actual else math.log(1.0 - p)),
                     clv,
-                    datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                    datetime.now(UTC).isoformat(timespec="microseconds"),
                 ),
             )
             connection.execute(
                 "UPDATE predictions SET actual_outcome = ?, settled_at = COALESCE(settled_at, ?) WHERE prediction_id = ?",
                 (
                     actual,
-                    datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                    datetime.now(UTC).isoformat(timespec="microseconds"),
                     row["prediction_id"],
                 ),
             )

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -6,7 +6,7 @@ from betdash.analytics.edge import model_edge
 
 
 def test_model_edge_uses_devigged_market_probability():
-    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     result = model_edge(0.62, 0.50, 0.56, 2, now, now=now, max_age_sec=3600)
     assert result.status == "ok"
     assert result.model_edge == pytest.approx(0.06)
@@ -15,7 +15,7 @@ def test_model_edge_uses_devigged_market_probability():
 
 
 def test_low_coverage_has_no_numeric_edge():
-    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     result = model_edge(0.62, 0.50, 0.56, 0, now, now=now)
     assert result.status == "low_coverage"
     assert result.model_edge is None
@@ -23,8 +23,8 @@ def test_low_coverage_has_no_numeric_edge():
 
 
 def test_stale_snapshot_has_no_numeric_edge():
-    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
-    observed = datetime(2026, 1, 1, 11, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    observed = datetime(2026, 1, 1, 11, 0, tzinfo=UTC)
     result = model_edge(0.62, 0.50, 0.56, 2, observed, now=now, max_age_sec=3600)
     assert result.status == "stale"
     assert result.model_edge is None
@@ -52,8 +52,8 @@ def test_model_edge_ignores_unparseable_implied_prob():
 
 
 def test_model_edge_reconciles_mixed_timezone_awareness():
-    aware_now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
-    observed_aware = datetime(2026, 1, 1, 11, 0, tzinfo=timezone.utc)
+    aware_now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    observed_aware = datetime(2026, 1, 1, 11, 0, tzinfo=UTC)
     naive_now = datetime(2026, 1, 1, 12, 0)
     observed_naive = datetime(2026, 1, 1, 11, 0)
 
@@ -76,7 +76,7 @@ def test_parse_dt_rejects_missing_and_unparseable_values():
 
     assert _parse_dt(None) is None
     assert _parse_dt("garbage") is None
-    assert _parse_dt("2026-01-01T10:00:00Z") == datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
+    assert _parse_dt("2026-01-01T10:00:00Z") == datetime(2026, 1, 1, 10, 0, tzinfo=UTC)
 
 
 def test_prediction_edge_lookup_keeps_newest_row_per_key(tmp_path):

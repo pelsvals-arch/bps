@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from betdash.db.repository import Repository, Snapshot
@@ -69,13 +69,13 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
         return value
     dt = datetime.fromisoformat(value)
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
+        return dt.replace(tzinfo=UTC)
     return dt
 
 
 def _normalize_dt(value: datetime) -> datetime:
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
+        return value.replace(tzinfo=UTC)
     return value
 
 
@@ -349,8 +349,8 @@ class BacktestEngine:
         if not all([n1, n2, na, nb]):
             return None
 
-        comment = str(result["comment"] or "") if "comment" in result.keys() else ""
-        source = str(result["source"] or "") if "source" in result.keys() else ""
+        comment = str(result["comment"] or "") if "comment" in result else ""
+        source = str(result["source"] or "") if "source" in result else ""
         winner_side = winner_side_with_source_fallback(str(score or ""), comment, source)
         if winner_side is None:
             return None

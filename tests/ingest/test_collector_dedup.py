@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository, Snapshot
@@ -9,7 +9,7 @@ from betdash.ingest.collector import Collector
 from betdash.normalize import EntityRegistry
 from betdash.normalize.models import RawOdd
 
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def test_dedupe_uses_database_line_sentinel():

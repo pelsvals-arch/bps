@@ -12,7 +12,7 @@ import json
 import logging
 import math
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -94,7 +94,7 @@ class MarathonAdapter:
     def parse_fixture(self, html_text: str) -> list[RawOdd]:
         """Extract match-winner quotes from Marathon SSR HTML."""
 
-        observed_at = datetime.now(timezone.utc)
+        observed_at = datetime.now(UTC)
         try:
             doc = lxml_html.fromstring(html_text)
         except Exception:
@@ -170,7 +170,7 @@ class MarathonAdapter:
             return []
 
     def parse_json(self, payload: dict[str, Any]) -> list[RawOdd]:
-        observed_at = datetime.now(timezone.utc)
+        observed_at = datetime.now(UTC)
         rows: list[RawOdd] = []
         seen: set[tuple[str, str, str, float | None, float]] = set()
         for sport in payload.get("items", []):
@@ -279,7 +279,7 @@ class MarathonAdapter:
         self._health = AdapterHealth(
             bookmaker=self.bookmaker,
             status="ok",
-            last_success=datetime.now(timezone.utc),
+            last_success=datetime.now(UTC),
             error_count=0,
             adapter_version=ADAPTER_VERSION,
         )
@@ -477,7 +477,7 @@ def _parse_start(value: object) -> datetime | None:
     if isinstance(value, (int, float)):
         seconds = value / 1000 if abs(value) > 1e11 else float(value)
         try:
-            return datetime.fromtimestamp(seconds, timezone.utc)
+            return datetime.fromtimestamp(seconds, UTC)
         except OverflowError, OSError, ValueError:
             return None
     if not isinstance(value, str):

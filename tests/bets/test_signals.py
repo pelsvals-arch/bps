@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from typer.testing import CliRunner
@@ -95,7 +95,7 @@ def test_both_cli_entry_points_return_the_same_signals(tmp_path, monkeypatch):
 
 def _repo_with_provenance(tmp_path):
     repo = Repository(str(tmp_path / "edge.sqlite"))
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         conn.execute(
             """
@@ -137,7 +137,7 @@ def test_observed_datetime_handles_missing_and_bad_timestamps():
     assert _observed_datetime({"market_observed_at": None, "observed_at": "garbage"}) is None
     assert _observed_datetime(
         {"market_observed_at": "2026-01-01T00:00:00Z", "observed_at": None}
-    ) == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ) == datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def test_list_signals_skips_prices_at_or_below_one(tmp_path):

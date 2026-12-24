@@ -7,9 +7,9 @@ import json
 import logging
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import typer
 
@@ -33,7 +33,7 @@ from betdash.backtest.closing import refresh_closing_lines
 from betdash.backtest.clv import backfill_clv, clv_report
 from betdash.bets.journal import BetJournal
 from betdash.bets.signals import list_signals
-from betdash.config import Settings
+from betdash.config import ACTIVE_BOOKMAKERS, Settings
 from betdash.db.repository import Repository
 from betdash.live.arb import quote_report
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
@@ -132,7 +132,7 @@ def benchmark_backends(limit: int = 1) -> None:
 
 @app.command("tune-elo")
 def tune_elo_cmd(
-    validation_start: Optional[str] = typer.Option(
+    validation_start: str | None = typer.Option(
         None,
         "--validation-start",
         metavar="YYYYMMDD",
@@ -339,7 +339,7 @@ def edge_status_cmd() -> None:
             "market_log_loss": holdout.get("market_log_loss"),
             "delta_log_loss": holdout.get("delta_log_loss"),
             "bootstrap_excludes_zero_log_loss": bool(
-                ((bootstrap.get("excludes_zero") or {}).get("log_loss"))
+                (bootstrap.get("excludes_zero") or {}).get("log_loss")
             ),
             "bootstrap_delta_log_loss": bootstrap.get("delta_log_loss"),
             "market_sanity": holdout.get("market_sanity"),
@@ -383,7 +383,9 @@ def doctor_cmd() -> None:
     settings = Settings()
     checks: dict[str, object] = {"ok": True}
     try:
-        status = Repository(settings.db_path, init=False).status()
+        status = Repository(settings.db_path, init=False).status(
+            expected_bookmakers=ACTIVE_BOOKMAKERS
+        )
         checks["db"] = status
         checks["autostart"] = autostart_status()
         checks["service"] = service_status()
@@ -502,10 +504,10 @@ def service_status_cmd() -> None:
 
 @app.command("backup")
 def backup_cmd(
-    output: Optional[str] = typer.Argument(
+    output: str | None = typer.Argument(
         None, help="Backup file path. Defaults to data/backups/<db>-<ts>.sqlite"
     ),
-    keep: Optional[int] = typer.Option(
+    keep: int | None = typer.Option(
         None,
         "--keep",
         min=1,
@@ -717,7 +719,7 @@ def refresh_closing_cmd() -> None:
 @app.command("refresh-results")
 def refresh_results_cmd(
     days: int = typer.Option(3, "--days", min=1, help="How many days back to fetch."),
-    tour: Optional[list[str]] = typer.Option(
+    tour: list[str] | None = typer.Option(
         None, "--tour", help="Tour to fetch (repeatable); defaults to atp and wta."
     ),
 ) -> None:
@@ -757,10 +759,10 @@ def signals_cmd(limit: int = 20, min_edge: float = 0.03) -> None:
 @app.command("flashscore")
 def flashscore_cmd(
     live: bool = typer.Option(False, "--live", help="Live tennis matches."),
-    search: Optional[str] = typer.Option(
+    search: str | None = typer.Option(
         None, "--search", metavar="NAME", help="Search teams, players or competitions."
     ),
-    match: Optional[str] = typer.Option(None, "--match", metavar="ID", help="Flashscore match id."),
+    match: str | None = typer.Option(None, "--match", metavar="ID", help="Flashscore match id."),
     section: str = typer.Option(
         "details",
         "--section",
@@ -816,7 +818,7 @@ def flashscore_cmd(
 @app.command("live-forecast")
 def live_forecast_cmd(
     match: str = typer.Option(..., "--match", metavar="ID", help="Flashscore match id."),
-    prob: Optional[float] = typer.Option(
+    prob: float | None = typer.Option(
         None,
         "--prob",
         min=0.01,
@@ -934,11 +936,11 @@ def live_forecast_cmd(
 
 @app.command("import-matches")
 def import_matches_cmd(
-    ids: Optional[str] = typer.Option(
+    ids: str | None = typer.Option(
         None, "--ids", metavar="ID1 ID2 ...", help="Flashscore match ids (space separated)."
     ),
     live: bool = typer.Option(False, "--live", help="Import all live matches."),
-    search: Optional[str] = typer.Option(
+    search: str | None = typer.Option(
         None,
         "--search",
         metavar="NAME",
@@ -971,6 +973,8 @@ def import_matches_cmd(
         match_ids.extend(
             str(m.get("id")) for m in _flatten_matches(payload) if m.get("id") not in (None, "")
         )
+    elif ids:
+        match_ids.extend(token for token in ids.replace(",", " ").split() if token)
     else:
         typer.echo(json.dumps({"error": "pass --ids, --live or --search"}, ensure_ascii=False))
         raise typer.Exit(code=2)
@@ -989,11 +993,7 @@ def import_matches_cmd(
         if found_entry is None:
             skipped += 1
             continue
-        _entry_dict: dict[str, Any] | None = found_entry
-        if _entry_dict is None:
-            skipped += 1
-            continue
-        entry: dict[str, Any] = _entry_dict
+        entry: dict[str, Any] = found_entry
         if not isinstance(entry, dict):
             typer.echo(
                 json.dumps(
@@ -1015,7 +1015,7 @@ def import_matches_cmd(
             market="match_winner",
             outcome="p1",
             odds_decimal=1.0,
-            observed_at=datetime.now(timezone.utc),
+            observed_at=datetime.now(UTC),
             is_live=bool(entry.get("status") == "live"),  # type: ignore[union-attr]
             start_at=_parse_start(entry.get("start_time")),  # type: ignore[union-attr]
         )
@@ -1055,7 +1055,7 @@ def _flatten_matches(payload: object) -> list[dict]:
     return out
 
 
-def _parse_start(value: Optional[str]) -> datetime | None:
+def _parse_start(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
@@ -1072,11 +1072,9 @@ def _registry():
 
 @odds_app.command("convert")
 def odds_convert_cmd(
-    american: Optional[float] = typer.Option(None, "--american", help="American odds."),
-    decimal: Optional[float] = typer.Option(None, "--decimal", help="Decimal odds."),
-    fractional: Optional[str] = typer.Option(
-        None, "--fractional", help="Fractional odds, e.g. 5/2."
-    ),
+    american: float | None = typer.Option(None, "--american", help="American odds."),
+    decimal: float | None = typer.Option(None, "--decimal", help="Decimal odds."),
+    fractional: str | None = typer.Option(None, "--fractional", help="Fractional odds, e.g. 5/2."),
 ) -> None:
     """Convert odds formats."""
     try:
@@ -1139,16 +1137,13 @@ def odds_parlay_cmd(
 
 @odds_app.command("arb")
 def odds_arb_cmd(
-    match: Optional[str] = typer.Option(None, "--match", metavar="ID", help="Flashscore match id."),
+    match: str | None = typer.Option(None, "--match", metavar="ID", help="Flashscore match id."),
     live_only: bool = typer.Option(True, "--live-only/--all", help="Only live bets."),
 ) -> None:
     """Cross-book best prices and arbitrage checks from Flashscore odds."""
     try:
         client = _flashscore_client()
-        if match:
-            payload = client.match_odds(match)
-        else:
-            payload = client.live_matches("tennis")
+        payload = client.match_odds(match) if match else client.live_matches("tennis")
         report = quote_report(normalize_odds(payload), live_only=live_only)
         report = {"quote_count": len(normalize_odds(payload)), **report}
     except (FlashscoreError, ValueError) as exc:
@@ -1176,7 +1171,7 @@ def mcp_cmd() -> None:
 def api_cmd(
     host: str = typer.Option("127.0.0.1", "--host", help="API host."),
     port: int = typer.Option(8000, "--port", help="API port."),
-    db_path: Optional[str] = typer.Option(
+    db_path: str | None = typer.Option(
         None, "--db-path", help="Path to SQLite database (default: configured)."
     ),
 ) -> None:
@@ -1203,8 +1198,8 @@ def bet_cmd(
     prediction_id: str,
     stake: float,
     odds: float,
-    bookmaker: Optional[str] = None,
-    notes: Optional[str] = None,
+    bookmaker: str | None = None,
+    notes: str | None = None,
     risk_override: bool = typer.Option(
         False, "--risk-override", help="Override non-fatal risk blocks."
     ),
@@ -1217,7 +1212,7 @@ def bet_cmd(
 
 @app.command("settle")
 def settle_cmd(
-    bet_id: str, won: bool = typer.Option(..., "--won/--lost"), notes: Optional[str] = None
+    bet_id: str, won: bool = typer.Option(..., "--won/--lost"), notes: str | None = None
 ) -> None:
     b = BetJournal(_repo()).settle(bet_id, won, notes)
     typer.echo(

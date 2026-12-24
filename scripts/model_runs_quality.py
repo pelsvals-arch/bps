@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa: E402
 """Show recent model_runs quality metrics (read-only)."""
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -17,7 +17,7 @@ def test_compute_clv_basic():
 
 def test_backfill_clv_and_report(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()
+    now = datetime(2026, 1, 1, tzinfo=UTC).isoformat()
     with repo.connection() as conn:
         conn.execute(
             "INSERT INTO canonical_events(event_uid,sport,league,participant_ids,start_at,mapping_confidence) VALUES ('e1','tennis','ATP','[\"a\",\"b\"]',?,1.0)",
@@ -54,7 +54,7 @@ def _insert_prediction(conn, prediction_id, observed_at, clv, odds=2.0):
 
 def test_clv_report_days_filter(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with repo.connection() as conn:
         _insert_prediction(conn, "p-recent", now.isoformat(), 0.05)
         _insert_prediction(conn, "p-old", (now - timedelta(days=40)).isoformat(), -0.2)
@@ -69,7 +69,7 @@ def test_clv_report_days_filter(tmp_path):
 
 def test_clv_report_buckets_by_decision_odds(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with repo.connection() as conn:
         _insert_prediction(conn, "p-fav", now, 0.1, odds=1.4)
         _insert_prediction(conn, "p-dog", now, -0.1, odds=4.0)
@@ -98,7 +98,7 @@ def test_pct_of_empty_values_is_none():
 
 def test_backfill_clv_is_idempotent(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()
+    now = datetime(2026, 1, 1, tzinfo=UTC).isoformat()
     with repo.connection() as conn:
         conn.execute(
             "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,"
@@ -125,7 +125,7 @@ def test_backfill_clv_is_idempotent(tmp_path):
 
 def test_backfill_clv_recomputes_moved_closing_line(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()
+    now = datetime(2026, 1, 1, tzinfo=UTC).isoformat()
     with repo.connection() as conn:
         conn.execute(
             "INSERT INTO predictions(prediction_id,event_uid,market,outcome,model_prob,"
@@ -159,7 +159,7 @@ def test_backfill_clv_recomputes_moved_closing_line(tmp_path):
 
 def test_backfill_clv_chunks_writes_without_losing_rows(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()
+    now = datetime(2026, 1, 1, tzinfo=UTC).isoformat()
     with repo.connection() as conn:
         for index in range(3):
             conn.execute(

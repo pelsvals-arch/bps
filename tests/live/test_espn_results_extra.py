@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -62,8 +62,8 @@ def _payload(competitions: list[object], slug: str = "men-singles") -> dict:
 def test_datetime_helpers_reject_garbage_and_normalize_naive() -> None:
     assert _as_dt("") is None
     assert _as_dt("not-a-date") is None
-    assert _as_dt("2026-12-07T10:00:00") == datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
-    assert _as_dt("2026-12-07T10:00:00Z") == datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+    assert _as_dt("2026-12-07T10:00:00") == datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
+    assert _as_dt("2026-12-07T10:00:00Z") == datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
 
 
 def test_athlete_name_handles_missing_and_non_mapping_athlete() -> None:
@@ -169,7 +169,7 @@ def test_fetch_recent_results_dedupes_sorts_and_survives_errors(
 
     monkeypatch.setattr(espn_results, "urlopen", fake_urlopen)
     rows = fetch_recent_results(
-        days=2, tours=("atp", "wta"), today=datetime(2026, 12, 7, tzinfo=timezone.utc)
+        days=2, tours=("atp", "wta"), today=datetime(2026, 12, 7, tzinfo=UTC)
     )
 
     assert [row.event_uid for row in rows] == ["espn:2", "espn:1"]
@@ -192,7 +192,7 @@ def test_store_results_counts_stored_and_duplicates() -> None:
 
     row = RecentResult(
         event_uid="espn:1",
-        start_at=datetime(2026, 12, 7, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 12, 7, 12, tzinfo=UTC),
         league="L",
         participant_a="A",
         participant_b="B",
@@ -200,7 +200,7 @@ def test_store_results_counts_stored_and_duplicates() -> None:
     )
     duplicate = RecentResult(
         event_uid="espn:2",
-        start_at=datetime(2026, 12, 7, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 12, 7, 12, tzinfo=UTC),
         league="L",
         participant_a="A",
         participant_b="B",
@@ -218,7 +218,7 @@ def test_store_results_counts_stored_and_duplicates() -> None:
 def test_ingest_recent_results_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
     row = RecentResult(
         event_uid="espn:9",
-        start_at=datetime(2026, 12, 7, 12, tzinfo=timezone.utc),
+        start_at=datetime(2026, 12, 7, 12, tzinfo=UTC),
         league="L",
         participant_a="A",
         participant_b="B",

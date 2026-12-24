@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import random
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,7 @@ class PaperSignal:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "PaperSignal":
+    def from_dict(cls, data: Mapping[str, Any]) -> PaperSignal:
         known = {item.name for item in fields(cls)}
         return cls(**{key: value for key, value in data.items() if key in known})
 
@@ -175,7 +176,7 @@ def settle_records(
     now: datetime | None = None,
 ) -> list[PaperSignal]:
     """Return records with open signals settled where a final score exists."""
-    stamp = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    stamp = (now or datetime.now(UTC)).isoformat(timespec="seconds")
     settled: list[PaperSignal] = []
     for record in records:
         final = finals.get(record.match_id) if record.status == "open" else None

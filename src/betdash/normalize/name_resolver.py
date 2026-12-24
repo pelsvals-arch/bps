@@ -199,7 +199,7 @@ class SackmannNameResolver:
                     self.by_last.setdefault(first, []).append(name)
 
     @classmethod
-    def from_db(cls, db_path: str | Path) -> "SackmannNameResolver":
+    def from_db(cls, db_path: str | Path) -> SackmannNameResolver:
         conn = sqlite3.connect(str(db_path))
         try:
             rows = conn.execute(
@@ -210,12 +210,12 @@ class SackmannNameResolver:
         return cls([str(r[0]) for r in rows])
 
     @classmethod
-    def from_event_names(cls, names: list[str]) -> "SackmannNameResolver":
+    def from_event_names(cls, names: list[str]) -> SackmannNameResolver:
         """Build a resolver from canonical event participant names (recent results)."""
         return cls([str(name) for name in names if str(name or "").strip()])
 
     @classmethod
-    def from_canonical_events(cls, db_path: str | Path) -> "SackmannNameResolver":
+    def from_canonical_events(cls, db_path: str | Path) -> SackmannNameResolver:
         """Build a resolver from names already stored in canonical_events."""
         conn = sqlite3.connect(str(db_path))
         try:
@@ -232,14 +232,14 @@ class SackmannNameResolver:
         return cls(names)
 
     @classmethod
-    def from_espn_events(cls, db_path: str | Path) -> "SackmannNameResolver":
+    def from_espn_events(cls, db_path: str | Path) -> SackmannNameResolver:
         """Build a resolver only from recent ESPN-sourced canonical events."""
         return cls.from_recent_events(db_path, prefixes=("espn:",))
 
     @classmethod
     def from_recent_events(
         cls, db_path: str | Path, *, prefixes: tuple[str, ...] = ("espn:", "te:")
-    ) -> "SackmannNameResolver":
+    ) -> SackmannNameResolver:
         """Build a resolver from recent-results canonical events (ESPN/TE)."""
         if not prefixes:
             return cls([])
@@ -348,9 +348,12 @@ class SackmannNameResolver:
                         for c_surname, c_other in ((c1, c2), (c2, c1)):
                             if SequenceMatcher(None, q_surname, c_surname).ratio() < 0.86:
                                 continue
-                            if len(q_initial) == 1 and c_other:
-                                if not _initial_compatible(q_initial, c_other[0]):
-                                    continue
+                            if (
+                                len(q_initial) == 1
+                                and c_other
+                                and not _initial_compatible(q_initial, c_other[0])
+                            ):
+                                continue
                             matched_surname = True
                             break
                         if matched_surname:

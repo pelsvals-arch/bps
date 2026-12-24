@@ -6,6 +6,7 @@ The caller is responsible for avoiding training leakage before calling them.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -207,15 +208,11 @@ def migrate_calibration_checkpoint(raw: Any) -> dict[str, dict[str, Any]]:
             n = None
         normalized: dict[str, Any] = {"breakpoints": breakpoints, "n": n}
         if isinstance(platt, Mapping):
-            try:
+            with contextlib.suppress(KeyError, TypeError, ValueError):
                 normalized["platt"] = {"a": float(platt["a"]), "b": float(platt["b"])}
-            except KeyError, TypeError, ValueError:
-                pass
         if shrink is not None:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 normalized["shrink"] = min(max(float(shrink), 0.0), 1.0)
-            except TypeError, ValueError:
-                pass
         if isinstance(method, str) and method:
             normalized["method"] = method
         migrated[group] = normalized
@@ -391,7 +388,7 @@ def compare_calibration_methods(
         for method in CALIBRATION_METHODS:
             spec = _spec_for_method(method, fit_pairs, min_samples)
             probs = [_apply_spec(spec, p) for p, _ in validation]
-            scored = list(zip(probs, [a for _, a in validation]))
+            scored = list(zip(probs, [a for _, a in validation], strict=True))
             predictions[method].extend(scored)
             report = calibration_report(scored)
             fold_methods[method] = {

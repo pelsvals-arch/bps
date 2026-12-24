@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from _sqlite import sqlite_connection
 from betdash.db.repository import (
@@ -10,7 +10,7 @@ from betdash.db.repository import (
     init_db,
 )
 
-NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 EXPECTED_TABLES = {
     "events",
@@ -51,7 +51,7 @@ def test_init_db_creates_tables(tmp_path):
         names = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert EXPECTED_TABLES <= names
+    assert names >= EXPECTED_TABLES
 
 
 def test_init_db_enables_wal(tmp_path):

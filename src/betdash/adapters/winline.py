@@ -27,7 +27,7 @@ import math
 import struct
 import time
 import zlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth
@@ -164,7 +164,7 @@ class WinlineAdapter:
         """
 
         rows: list[RawOdd] = []
-        observed_at = datetime.now(timezone.utc)
+        observed_at = datetime.now(UTC)
         try:
             payload = _maybe_decompress(data)
             if len(payload) < 2:
@@ -501,7 +501,7 @@ class WinlineAdapter:
         self._health = AdapterHealth(
             bookmaker=self.bookmaker,
             status="ok",
-            last_success=datetime.now(timezone.utc),
+            last_success=datetime.now(UTC),
             error_count=0,
             adapter_version=ADAPTER_VERSION,
         )
@@ -610,6 +610,6 @@ def _parse_start_ts(value: int) -> datetime | None:
     if value <= 0:
         return None
     try:
-        return datetime.fromtimestamp(value, timezone.utc)
+        return datetime.fromtimestamp(value, UTC)
     except OverflowError, OSError, ValueError:
         return None

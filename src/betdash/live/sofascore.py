@@ -7,7 +7,7 @@ import logging
 import re
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.request import urlopen
 
@@ -122,9 +122,9 @@ def _row(event: dict[str, Any]) -> dict[str, Any]:
     start = event.get("startTimestamp")
     start_at = ""
     if isinstance(start, (int, float)):
-        start_at = datetime.fromtimestamp(int(start), timezone.utc).isoformat()
+        start_at = datetime.fromtimestamp(int(start), UTC).isoformat()
     elif isinstance(start, str) and start.strip().isdigit():
-        start_at = datetime.fromtimestamp(int(start.strip()), timezone.utc).isoformat()
+        start_at = datetime.fromtimestamp(int(start.strip()), UTC).isoformat()
     score_state = _score_state(event)
     return {
         "event_id": event_id,
@@ -178,8 +178,7 @@ def _curl_opener(url: str, timeout: float = _TIMEOUT) -> _CurlResponse:
     seconds = str(max(1, int(timeout)))
     result = subprocess.run(
         ["curl", "--fail", "--silent", "--show-error", "--max-time", seconds, str(url)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         timeout=float(timeout) + 1,
         check=False,
     )

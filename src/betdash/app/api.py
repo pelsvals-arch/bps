@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Query
@@ -33,7 +33,7 @@ def _repo(settings: Settings | None = None) -> Repository:
 
 
 def _utcnow_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 @app.get("/health")
@@ -136,7 +136,7 @@ def signals(
             LIMIT 2000
             """
         ).fetchall()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     from betdash.analytics.edge import model_edge
 
     def observed_dt(row: Any) -> Any:

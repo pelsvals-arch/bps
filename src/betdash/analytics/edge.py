@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -139,7 +139,7 @@ def prediction_edge_lookup(
                         chunk,
                     ).fetchall()
                 )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     out: dict[tuple[str, str, float | None, str], EdgeResult] = {}
     for r in rows:
         key = (r["event_uid"], r["market"], r["line"], r["outcome"])

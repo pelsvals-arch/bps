@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from betdash.config import Settings
 from betdash.db.repository import AdapterHealth, Repository, Snapshot
@@ -27,7 +27,7 @@ def test_read_only_payloads_expose_existing_db_data(tmp_path) -> None:
         AdapterHealth(
             bookmaker="pari",
             status="ok",
-            last_success=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            last_success=datetime(2026, 1, 1, tzinfo=UTC),
             error_count=0,
             adapter_version="test/1",
             rows_parsed=10,
@@ -43,7 +43,7 @@ def test_read_only_payloads_expose_existing_db_data(tmp_path) -> None:
                 market="match_winner",
                 outcome="p1",
                 odds_decimal=2.1,
-                observed_at=datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc),
+                observed_at=datetime(2026, 1, 1, 10, 0, tzinfo=UTC),
                 source_event_id="s1",
                 adapter_version="test/1",
             )
@@ -57,7 +57,7 @@ def test_read_only_payloads_expose_existing_db_data(tmp_path) -> None:
             """,
             (json.dumps(["name:a", "name:b"]),),
         )
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         conn.execute(
             """
             INSERT INTO predictions (model_run_id, event_uid, market, outcome, line, model_prob, raw_model_prob,
@@ -113,4 +113,4 @@ def test_build_server_registers_expected_read_only_tools(tmp_path) -> None:
     assert "betdash_open_positions" in names
     assert "betdash_report" in names
     # No write/betting/execution tools.
-    assert not any("place" in n or "settle_bet" == n or "collect" in n for n in names)
+    assert not any("place" in n or n == "settle_bet" or "collect" in n for n in names)

@@ -1,3 +1,5 @@
+from datetime import UTC
+
 import pytest
 
 from betdash.config import Settings
@@ -59,7 +61,7 @@ def test_auto_backend_selects_best_log_loss(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "betdash.models.trainer.collect_backend_oof",
         lambda rows, names, window=5, embargo=None, **kwargs: {
-            "lightgbm": [(0.8, 1, {})] * 100 + [(0.2, 0, {})] * 100,
+            "catboost": [(0.8, 1, {})] * 100 + [(0.2, 0, {})] * 100,
             "hist_gb": [(0.7, 1, {})] * 100 + [(0.3, 0, {})] * 100,
             "logreg": [(0.6, 1, {})] * 100 + [(0.4, 0, {})] * 100,
         },
@@ -75,7 +77,7 @@ def test_auto_backend_selects_best_log_loss(monkeypatch, tmp_path):
 
     fitted = trainer._fit_model(rows)
 
-    assert fitted["type"] == "lightgbm"
+    assert fitted["type"] == "catboost"
 
 
 def _stub_selection(monkeypatch, by_backend):
@@ -340,9 +342,9 @@ def test_trainer_tuning_sample_spans_the_whole_history(monkeypatch, tmp_path):
             backend_tuning_rows_limit=50,
         ),
     )
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    base = datetime(2025, 1, 1, 10, tzinfo=timezone.utc)
+    base = datetime(2025, 1, 1, 10, tzinfo=UTC)
     rows = [
         dict(row, event_start_at=(base + timedelta(days=index)).isoformat())
         for index, row in enumerate(_ROWS * 100)
@@ -373,3 +375,82 @@ def test_trainer_tuning_sample_spans_the_whole_history(monkeypatch, tmp_path):
     # Code uses int(len(rows) * 0.8) rows for backend comparison/tuning,
     # so sample spans ~80% of history, not 100%.
     assert spans[-1].startswith(str((base + timedelta(days=int(len(rows) * 0.8) - 1)).date()))
+
+
+def test_auto_backend_policy_excludes_lightgbm_and_tabpfn(monkeypatch, tmp_path):
+    from betdash.models.estimators import AUTO_BACKEND_CANDIDATES
+
+    trainer = Trainer(Repository(str(tmp_path / "policy.sqlite")), Settings(model_backend="auto"))
+    rows = [dict(row) for row in _ROWS]
+    seen = {}
+
+    def fake_oof(rows_arg, names, **kwargs):
+        seen["names"] = list(names)
+        return {
+            name: [(0.95, 1, {})] * 100 + [(0.05, 0, {})] * 100
+            for name in ("logreg", "hist_gb", "catboost", "lightgbm", "tabpfn")
+            if name in names
+        }
+
+    monkeypatch.setattr("betdash.models.trainer.collect_backend_oof", fake_oof)
+    monkeypatch.setattr("betdash.models.trainer.compare_backends_by_simulation", lambda *a, **k: {})
+    monkeypatch.setattr(
+        "betdash.models.trainer.fit_backend",
+        lambda name, X, y, **kwargs: {"type": name, "model": object()},
+    )
+
+    fitted = trainer._fit_model(rows)
+
+    assert set(seen["names"]) <= set(AUTO_BACKEND_CANDIDATES)
+    assert fitted["type"] not in {"lightgbm", "tabpfn"}
+
+
+def test_backend_selection_records_fit_errors_and_excludes_failed_backend(monkeypatch, tmp_path):
+    trainer = Trainer(Repository(str(tmp_path / "errors.sqlite")), Settings(model_backend="auto"))
+    rows = [dict(row) for row in _ROWS]
+
+    def fake_oof(rows_arg, names, **kwargs):
+        errors = kwargs.get("errors")
+        if errors is not None:
+            errors["catboost"] = "RuntimeError: boom"
+        return {
+            "catboost": [(0.99, 1, {})] * 100 + [(0.01, 0, {})] * 100,
+            "hist_gb": [(0.65, 1, {})] * 100 + [(0.35, 0, {})] * 100,
+            "logreg": [(0.6, 1, {})] * 100 + [(0.4, 0, {})] * 100,
+        }
+
+    monkeypatch.setattr("betdash.models.trainer.collect_backend_oof", fake_oof)
+    monkeypatch.setattr("betdash.models.trainer.compare_backends_by_simulation", lambda *a, **k: {})
+    monkeypatch.setattr(
+        "betdash.models.trainer.fit_backend",
+        lambda name, X, y, **kwargs: {"type": name, "model": object()},
+    )
+
+    fitted = trainer._fit_model(rows)
+    selection = trainer._state["backend_selection"]
+
+    assert fitted["type"] != "catboost"
+    assert "boom" in selection["fit_errors"]["catboost"]
+    assert selection["fallback_reason"] is not None
+
+
+def test_all_candidates_failed_does_not_claim_logreg(monkeypatch, tmp_path):
+    trainer = Trainer(Repository(str(tmp_path / "failed.sqlite")), Settings(model_backend="auto"))
+    rows = [dict(row) for row in _ROWS]
+
+    monkeypatch.setattr(
+        "betdash.models.trainer.collect_backend_oof",
+        lambda rows_arg, names, **kwargs: {name: [] for name in names},
+    )
+    monkeypatch.setattr("betdash.models.trainer.compare_backends_by_simulation", lambda *a, **k: {})
+
+    def broken_fit(name, X, y, **kwargs):
+        raise RuntimeError(f"{name} fit failed")
+
+    monkeypatch.setattr("betdash.models.trainer.fit_backend", broken_fit)
+
+    assert trainer._fit_model(rows) is None
+    assert trainer._state["model_backend"] is None
+    selection = trainer._state["backend_selection"]
+    assert selection["fallback_reason"] == "all_candidates_failed"
+    assert selection["fit_errors"]
