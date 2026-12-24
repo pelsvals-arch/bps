@@ -35,3 +35,15 @@ def test_connection_is_decorated_and_private_calls_are_migrated():
         if path.resolve() != repository_path and "._connect()" in path.read_text(encoding="utf-8")
     ]
     assert offenders == []
+
+
+def test_connection_bounds_sqlite_memory(tmp_path):
+    repo = Repository(str(tmp_path / "bounded.sqlite"))
+    with repo.connection() as connection:
+        page_size = int(connection.execute("PRAGMA page_size").fetchone()[0])
+        cache_pages = int(connection.execute("PRAGMA cache_size").fetchone()[0])
+        mmap_size = int(connection.execute("PRAGMA mmap_size").fetchone()[0])
+        temp_store = int(connection.execute("PRAGMA temp_store").fetchone()[0])
+    assert cache_pages * page_size == 8 * 1024 * 1024
+    assert mmap_size == 0
+    assert temp_store == 1  # FILE

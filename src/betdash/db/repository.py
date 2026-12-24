@@ -428,6 +428,20 @@ def _snapshot_from_row(row: sqlite3.Row) -> Snapshot:
 logger = logging.getLogger(__name__)
 
 
+
+# Negative cache_size is KiB. 8 MiB covers hot-path point lookups without
+# letting the pager retain a large working set inside the 4G worker cgroup.
+# mmap_size=0 keeps the database out of the process address space (those
+# pages count toward MemoryMax). temp_store=FILE keeps big sorts on disk.
+_SQLITE_CACHE_KIB = 8192
+
+
+def _apply_sqlite_memory_pragmas(connection: sqlite3.Connection) -> None:
+    connection.execute(f"PRAGMA cache_size = -{_SQLITE_CACHE_KIB}")
+    connection.execute("PRAGMA mmap_size = 0")
+    connection.execute("PRAGMA temp_store = FILE")
+
+
 class Repository:
     """Append-only access to the local SQLite database."""
 
@@ -649,6 +663,7 @@ class Repository:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 30000")
+        _apply_sqlite_memory_pragmas(connection)
         if read_only:
             with suppress(sqlite3.OperationalError):
                 connection.execute("PRAGMA query_only = ON")
