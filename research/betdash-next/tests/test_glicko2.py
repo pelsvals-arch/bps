@@ -18,7 +18,8 @@ def test_glicko2_published_example() -> None:
 
 
 def test_empty_period_preserves_rating_and_increases_deviation() -> None:
-    before = Glicko2Rating()
+    # Start below the API's 350-point RD ceiling so the increase is observable.
+    before = Glicko2Rating(1500.0, 200.0, 0.06)
     after = update_rating(before, [])
     assert after.rating == before.rating
     assert after.volatility == before.volatility
