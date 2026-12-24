@@ -28,3 +28,7 @@ captures/
 *.har.jsonl
 *.ndjson
 *.jsonl
+
+# Generated CatBoost training logs and local downloaded/tooling artifacts
+catboost_info/
+downloaded_files/
