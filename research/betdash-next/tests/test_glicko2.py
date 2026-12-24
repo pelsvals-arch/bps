@@ -53,3 +53,19 @@ def test_rating_period_uses_pre_period_opponent_snapshots() -> None:
     first = update_rating(current, opponents)
     second = update_rating(current, opponents)
     assert first == second
+
+
+def test_rating_period_is_invariant_to_observation_order() -> None:
+    current = Glicko2Rating(1500, 200, 0.06)
+    observations = [
+        OpponentResult(1400, 30, 1),
+        OpponentResult(1550, 100, 0),
+        OpponentResult(1700, 300, 0),
+    ]
+
+    forward = update_rating(current, observations)
+    reverse = update_rating(current, reversed(observations))
+
+    assert reverse.rating == pytest.approx(forward.rating, abs=1e-10)
+    assert reverse.deviation == pytest.approx(forward.deviation, abs=1e-10)
+    assert reverse.volatility == pytest.approx(forward.volatility, abs=1e-10)
