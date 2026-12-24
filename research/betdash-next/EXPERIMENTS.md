@@ -110,3 +110,16 @@ The final holdout is untouched for model and calibration fitting. Its frozen mod
 - **Hypothesis:** the manifest will now expose source classification coverage even when records are excluded for ambiguous IDs, missing participants, or non-played results.
 - **Risk:** manifest counts will be larger than exported rows and may include records later excluded; consumers must interpret them as raw joined-source diagnostics, not model cohort counts.
 - **Acceptance:** a duplicate-event fixture verifies that both excluded source rows remain represented in overall and per-source league-label counts; isolated CI must pass. No forecast-quality claim is made.
+
+
+## EXP-008 — Glicko-2 rating update primitive
+
+**Status:** implementation and published-example tests added to research sandbox; CI pending.
+
+- **Root cause / gap:** current candidate uses Elo and does not model rating uncertainty or volatility.
+- **Hypothesis:** Glicko-2 may improve early-career and sparse-history estimates, but it may also add variance and sensitivity to period design.
+- **Change:** add a pure period-update primitive with explicit pre-period opponent snapshots, volatility root solver, empty-period RD expansion, and input validation. No integration into predictions yet.
+- **Alternatives:** Elo-only, custom RD decay, third-party implementation.
+- **Risks:** rating-period semantics can cause leakage if callers update opponents within a period; tau and period duration require OOS selection, not holdout tuning.
+- **Experiment design:** compare standard Elo, surface-aware Elo, and Glicko-2 using identical expanding folds and per-day prequential batches; calibrate on training-only chronological tail; report sparse-history segments separately.
+- **Acceptance:** published reference example within tolerance, deterministic and validation tests pass, CI green. Predictive adoption requires independent OOS improvement with paired uncertainty intervals; no such claim is made now.
