@@ -40,6 +40,18 @@ def _seed_edge_status_db(tmp_path) -> Repository:
     return repo
 
 
+def test_betting_training_cmd_prints_gate(tmp_path, monkeypatch):
+    _fake_settings(tmp_path, monkeypatch)
+    Repository(str(tmp_path / "t.sqlite"))
+
+    result = _invoke(["betting-training", "--holdout-days", "60"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["gate"] == "NO_GO"
+    assert "matched_matches_below_minimum" in payload["gate_reasons"]
+
+
 def test_edge_status_reports_checkpoint_snapshots_and_artifact(tmp_path, monkeypatch):
     settings = _fake_settings(tmp_path, monkeypatch)
     _seed_edge_status_db(tmp_path)
