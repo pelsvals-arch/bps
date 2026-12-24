@@ -342,6 +342,27 @@ def test_signals_model_edge_path_and_bad_timestamp(tmp_path):
     assert by_event["e-badts"]["edge_pct"] == 20.0
 
 
+def test_betting_training_endpoint_reports_gate(tmp_path):
+    _repo(tmp_path)
+    client = _client()
+
+    response = client.get(f"/betting-training?db_path={tmp_path / 't.sqlite'}&holdout_days=60")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["gate"] == "NO_GO"
+    assert "matched_matches_below_minimum" in data["gate_reasons"]
+
+
+def test_betting_training_endpoint_rejects_holdout_out_of_range(tmp_path):
+    _repo(tmp_path)
+    client = _client()
+
+    response = client.get(f"/betting-training?db_path={tmp_path / 't.sqlite'}&holdout_days=366")
+
+    assert response.status_code == 422
+
+
 def test_api_main_wires_uvicorn_and_db_path_env(tmp_path, monkeypatch):
     import betdash.app.api as api_module
 
