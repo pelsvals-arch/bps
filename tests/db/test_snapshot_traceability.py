@@ -61,7 +61,7 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
             "supersedes, run_id FROM odds_snapshots"
         ).fetchone()
 
-    assert NEW_COLUMNS <= columns
+    assert columns >= NEW_COLUMNS
     assert row is not None
     assert row[0] == "legacy"
     assert row[1:] == (None, None, None, None, None)

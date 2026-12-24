@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
@@ -936,10 +937,8 @@ def audit_db(db_path: str | Path) -> dict[str, Any]:
             "event_observations",
         ):
             if t in tables:
-                try:
+                with contextlib.suppress(sqlite3.OperationalError):
                     counts[t] = int(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0])
-                except sqlite3.OperationalError:
-                    pass
         report["row_counts"] = counts
 
         # Same grouping the `dedup-events` merge uses, so freshness of the

@@ -113,4 +113,4 @@ def test_build_server_registers_expected_read_only_tools(tmp_path) -> None:
     assert "betdash_open_positions" in names
     assert "betdash_report" in names
     # No write/betting/execution tools.
-    assert not any("place" in n or "settle_bet" == n or "collect" in n for n in names)
+    assert not any("place" in n or n == "settle_bet" or "collect" in n for n in names)

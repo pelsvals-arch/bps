@@ -7,10 +7,10 @@ librocm_sysdeps_numa.so.1; preloading torch keeps the test order independent.
 
 from __future__ import annotations
 
-try:
+import importlib.util
+
+if importlib.util.find_spec("torch") is not None:
     import torch  # noqa: F401
-except Exception:
-    pass
 
 import pytest
 from pydantic_settings import SettingsConfigDict

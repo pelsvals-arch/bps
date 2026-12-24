@@ -89,6 +89,6 @@ def test_prediction_provenance_migration_preserves_rows(tmp_path):
         row = conn.execute(
             "SELECT prediction_id, model_prob FROM predictions WHERE prediction_id = 'p1'"
         ).fetchone()
-    assert NEW_COLUMNS <= columns
+    assert columns >= NEW_COLUMNS
     assert row["prediction_id"] == "p1"
     assert row["model_prob"] == 0.58

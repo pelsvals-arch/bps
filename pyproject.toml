@@ -78,7 +78,7 @@ src = ["src", "tests"]
 exclude = [".opencode"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "RUF100"]
+select = ["E", "F", "I", "UP", "RUF100", "SIM", "B905"]
 ignore = ["E501"]
 
 [tool.pyright]

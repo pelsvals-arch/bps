@@ -348,9 +348,12 @@ class SackmannNameResolver:
                         for c_surname, c_other in ((c1, c2), (c2, c1)):
                             if SequenceMatcher(None, q_surname, c_surname).ratio() < 0.86:
                                 continue
-                            if len(q_initial) == 1 and c_other:
-                                if not _initial_compatible(q_initial, c_other[0]):
-                                    continue
+                            if (
+                                len(q_initial) == 1
+                                and c_other
+                                and not _initial_compatible(q_initial, c_other[0])
+                            ):
+                                continue
                             matched_surname = True
                             break
                         if matched_surname:

@@ -344,10 +344,7 @@ class StreamlitRuntime:
             text = text.replace("_", " ").strip()
             if text:
                 names.append(text.title() if text.islower() else text)
-        if names:
-            label = " — ".join(names)
-        else:
-            label = str(getattr(event, "event_uid", "unknown"))
+        label = " — ".join(names) if names else str(getattr(event, "event_uid", "unknown"))
         start = getattr(event, "start_at", None)
         if start is not None:
             try:
@@ -1195,7 +1192,7 @@ class StreamlitRuntime:
         if "market_states" in df.columns:
             df["market_states"] = [
                 market_summary(value, str(row.get("home") or ""), str(row.get("away") or ""))
-                for value, row in zip(df["market_states"], df.to_dict("records"))
+                for value, row in zip(df["market_states"], df.to_dict("records"), strict=True)
             ]
         cols = [
             c

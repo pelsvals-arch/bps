@@ -123,7 +123,8 @@ def test_oof_metrics_use_actual_market_pairs_and_stakes(tmp_path):
             }
         )
     oof_rows = [
-        (0.65 if actual else 0.35, actual, row) for row, actual in zip(rows, [1, 0, 1, 0, 1, 0])
+        (0.65 if actual else 0.35, actual, row)
+        for row, actual in zip(rows, [1, 0, 1, 0, 1, 0], strict=False)
     ]
 
     metrics = trainer._build_metrics(rows, [], {"accuracy": None}, oof_rows=oof_rows)

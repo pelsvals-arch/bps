@@ -51,7 +51,7 @@ def test_init_db_creates_tables(tmp_path):
         names = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert EXPECTED_TABLES <= names
+    assert names >= EXPECTED_TABLES
 
 
 def test_init_db_enables_wal(tmp_path):

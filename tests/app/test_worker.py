@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import signal
@@ -182,10 +183,8 @@ def test_run_stops_components_when_start_fails():
         Settings(), object(), collector, trainer, scheduler, threading.Event()
     )
 
-    try:
+    with contextlib.suppress(RuntimeError):
         worker.run()
-    except RuntimeError:
-        pass
 
     assert trainer.calls == ["stop"]
     assert scheduler.calls[-1] == ("shutdown", False)

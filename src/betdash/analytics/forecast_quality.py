@@ -42,7 +42,9 @@ def _pairs_for_odds_field(
         if require_sane and not is_sane_book([odds_p1, odds_p2]):
             continue
         fair = implied_probs([odds_p1, odds_p2])
-        for side, fair_prob in zip(("p1", "p2"), fair):
+        for side, fair_prob in zip(
+            ("p1", "p2"), fair, strict=False
+        ):  # fair may be [] for invalid odds
             row = outcomes[side]
             try:
                 actual = int(row["actual"])

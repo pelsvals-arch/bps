@@ -973,6 +973,8 @@ def import_matches_cmd(
         match_ids.extend(
             str(m.get("id")) for m in _flatten_matches(payload) if m.get("id") not in (None, "")
         )
+    elif ids:
+        match_ids.extend(token for token in ids.replace(",", " ").split() if token)
     else:
         typer.echo(json.dumps({"error": "pass --ids, --live or --search"}, ensure_ascii=False))
         raise typer.Exit(code=2)
@@ -991,11 +993,7 @@ def import_matches_cmd(
         if found_entry is None:
             skipped += 1
             continue
-        _entry_dict: dict[str, Any] | None = found_entry
-        if _entry_dict is None:
-            skipped += 1
-            continue
-        entry: dict[str, Any] = _entry_dict
+        entry: dict[str, Any] = found_entry
         if not isinstance(entry, dict):
             typer.echo(
                 json.dumps(
@@ -1145,10 +1143,7 @@ def odds_arb_cmd(
     """Cross-book best prices and arbitrage checks from Flashscore odds."""
     try:
         client = _flashscore_client()
-        if match:
-            payload = client.match_odds(match)
-        else:
-            payload = client.live_matches("tennis")
+        payload = client.match_odds(match) if match else client.live_matches("tennis")
         report = quote_report(normalize_odds(payload), live_only=live_only)
         report = {"quote_count": len(normalize_odds(payload)), **report}
     except (FlashscoreError, ValueError) as exc:

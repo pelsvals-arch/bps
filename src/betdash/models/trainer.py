@@ -518,12 +518,11 @@ class Trainer:
             return None
         signature = self._artifact_signature_value()
         path = artifact_path(self.checkpoint_dir)
-        if signature == self._artifact_signature:
-            # Already up to date in memory; file may still exist from this/other process.
-            if path.exists():
-                self._artifact_mtime_ns = self._artifact_mtime()
-                return path
-            # In-memory signature set but file missing: fall through and rewrite.
+        # Already up to date in memory; file may still exist from this/other process.
+        # In-memory signature set but file missing: fall through and rewrite.
+        if signature == self._artifact_signature and path.exists():
+            self._artifact_mtime_ns = self._artifact_mtime()
+            return path
         rows = self._state.get("processed_rows") or []
         artifact = ModelArtifact(
             features_version=str(self._state.get("features_version") or FEATURES_VERSION),
@@ -1367,10 +1366,7 @@ class Trainer:
             if record_state:
                 self._maybe_tune_backends(selection_rows, comparison)
         elif requested == "auto":
-            if preferred_backend:
-                candidates = [preferred_backend]
-            else:
-                candidates = ["logreg"]
+            candidates = [preferred_backend] if preferred_backend else ["logreg"]
             if "logreg" not in candidates:
                 candidates.append("logreg")
         else:
@@ -1816,7 +1812,9 @@ class Trainer:
             and isinstance(cached_probs, list)
         ):
             cached_prob_values = cached_probs
-            for expected, cached in zip(uids, cached_uids):
+            for expected, cached in zip(
+                uids, cached_uids, strict=False
+            ):  # prefix compare stops at shorter
                 if expected != str(cached):
                     break
                 prefix += 1
@@ -2025,7 +2023,9 @@ class Trainer:
             return {}
         if importances is None or len(importances) != len(feature_names):
             return {}
-        ranked = sorted(zip(feature_names, importances), key=lambda kv: kv[1], reverse=True)[:10]
+        ranked = sorted(
+            zip(feature_names, importances, strict=True), key=lambda kv: kv[1], reverse=True
+        )[:10]
         return {
             "top_features": [name for name, _ in ranked],
             "top_feature_importance": [round(imp, 6) for _, imp in ranked],
@@ -2180,18 +2180,18 @@ class Trainer:
                 probs.append(p)
                 actuals.append(int(r["actual"]))
             if probs:
-                brier = sum((p - a) ** 2 for p, a in zip(probs, actuals)) / len(probs)
+                brier = sum((p - a) ** 2 for p, a in zip(probs, actuals, strict=True)) / len(probs)
                 logloss = -sum(
-                    a * log(p) + (1 - a) * log(1 - p) for p, a in zip(probs, actuals)
+                    a * log(p) + (1 - a) * log(1 - p) for p, a in zip(probs, actuals, strict=True)
                 ) / len(probs)
-                hit_rate = sum(1 for p, a in zip(probs, actuals) if (p >= 0.5) == bool(a)) / len(
-                    probs
-                )
+                hit_rate = sum(
+                    1 for p, a in zip(probs, actuals, strict=True) if (p >= 0.5) == bool(a)
+                ) / len(probs)
                 for i in range(10):
                     lo, hi = i / 10, (i + 1) / 10
                     bucket = [
                         (p, a)
-                        for p, a in zip(probs, actuals)
+                        for p, a in zip(probs, actuals, strict=True)
                         if (lo <= p < hi) or (i == 9 and p == 1.0)
                     ]
                     if bucket:

@@ -339,7 +339,7 @@ def _feature_names(rows: list[dict[str, Any]]) -> list[str]:
     for row in rows:
         features = row.get("features") or {}
         if isinstance(features, dict):
-            names.update(str(k) for k in features.keys())
+            names.update(str(k) for k in features)
     return sorted(names)
 
 
@@ -347,7 +347,7 @@ def _vector(row: dict[str, Any], feature_names: list[str] | None = None) -> list
     features = row.get("features") or {}
     if isinstance(features, dict):
         if feature_names is None:
-            feature_names = sorted(str(k) for k in features.keys())
+            feature_names = sorted(str(k) for k in features)
         values = [features.get(name, 0.0) for name in feature_names]
     else:
         values = list(features)
@@ -409,7 +409,7 @@ def collect_backend_oof(
                 continue
             predictions[name].extend(
                 (probability, int(row.get("actual") or 0), row)
-                for probability, row in zip(values, test_rows)
+                for probability, row in zip(values, test_rows, strict=True)
             )
     return predictions
 
@@ -453,7 +453,7 @@ def collect_backend_holdout(
             continue
         predictions[name].extend(
             (probability, int(row.get("actual") or 0), row)
-            for probability, row in zip(values, holdout_rows)
+            for probability, row in zip(values, holdout_rows, strict=True)
         )
     return predictions
 

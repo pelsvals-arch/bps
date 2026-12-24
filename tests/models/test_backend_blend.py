@@ -11,7 +11,10 @@ from betdash.models.trainer import Trainer
 
 
 def _pairs(probs: list[float], actuals: list[int], uids: list[str]):
-    return [(prob, actual, {"event_uid": uid}) for prob, actual, uid in zip(probs, actuals, uids)]
+    return [
+        (prob, actual, {"event_uid": uid})
+        for prob, actual, uid in zip(probs, actuals, uids, strict=False)
+    ]
 
 
 def test_blend_pairs_averages_only_common_rows():
@@ -96,7 +99,7 @@ def test_trainer_selects_blend_candidate_and_averages_predictions(tmp_path, monk
     actuals = [i % 2 for i in range(200)]
     rows = [
         {"event_uid": uid, "features": {"x": float(actual)}, "actual": actual}
-        for uid, actual in zip(uids, actuals)
+        for uid, actual in zip(uids, actuals, strict=False)
     ]
     # Both single backends are confidently wrong on every other row; their
     # average is much better than either of them.

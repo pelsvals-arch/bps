@@ -337,10 +337,11 @@ def _evaluate_backends(
             probs = [
                 min(max(float(predict_backend(model, vector)), 1e-9), 1 - 1e-9) for vector in X_test
             ]
-            correct = sum(1 for p, y in zip(probs, y_test) if (p >= 0.5) == bool(y))
-            brier = sum((p - y) ** 2 for p, y in zip(probs, y_test)) / len(y_test)
+            correct = sum(1 for p, y in zip(probs, y_test, strict=False) if (p >= 0.5) == bool(y))
+            brier = sum((p - y) ** 2 for p, y in zip(probs, y_test, strict=False)) / len(y_test)
             logloss = -sum(
-                y * math.log(p) + (1 - y) * math.log(1 - p) for p, y in zip(probs, y_test)
+                y * math.log(p) + (1 - y) * math.log(1 - p)
+                for p, y in zip(probs, y_test, strict=False)
             ) / len(y_test)
             return backend, {
                 "train": len(train),

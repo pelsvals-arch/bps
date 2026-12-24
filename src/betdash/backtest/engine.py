@@ -349,8 +349,8 @@ class BacktestEngine:
         if not all([n1, n2, na, nb]):
             return None
 
-        comment = str(result["comment"] or "") if "comment" in result.keys() else ""
-        source = str(result["source"] or "") if "source" in result.keys() else ""
+        comment = str(result["comment"] or "") if "comment" in result else ""
+        source = str(result["source"] or "") if "source" in result else ""
         winner_side = winner_side_with_source_fallback(str(score or ""), comment, source)
         if winner_side is None:
             return None
