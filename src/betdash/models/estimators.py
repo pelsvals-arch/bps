@@ -17,6 +17,32 @@ logger = logging.getLogger(__name__)
 
 BackendName = Literal["logreg", "hist_gb", "xgboost", "lightgbm", "catboost", "tabpfn"]
 
+OPTIONAL_BACKENDS: tuple[BackendName, ...] = ("xgboost", "lightgbm", "catboost", "tabpfn")
+# Production auto-selection candidates. LightGBM stays excluded until the
+# CVE-2026-92786 fix and a ROCm/Python 3.14 proof run; XGBoost and TabPFN are
+# research-only challengers validated through the holdout A/B script.
+AUTO_BACKEND_CANDIDATES: tuple[BackendName, ...] = ("logreg", "hist_gb", "catboost")
+
+
+class BackendPredictionError(RuntimeError):
+    """A fitted model could not produce a valid probability."""
+
+
+_SMOKE_X = [[0.0, 0.0], [0.2, 0.1], [0.8, 0.9], [1.0, 1.0], [1.5, 1.4], [2.0, 2.1]]
+_SMOKE_Y = [0, 0, 0, 1, 1, 1]
+_PROBE_CACHE: dict[
+    tuple[bool, tuple[tuple[BackendName, bool], ...]], dict[str, dict[str, Any]]
+] = {}
+_DEVICE_ERROR_TOKENS = (
+    "cuda",
+    "gpu",
+    "device",
+    "librccl",
+    "rocm",
+    "nccl",
+    "no kernel image",
+)
+
 _TABPFN_VERSIONS = {
     "v3.5": "V3_5",
     "v3_5": "V3_5",
@@ -38,29 +64,85 @@ def _tabpfn_version(name: str) -> Any:
 _EPS = 1e-12
 
 
-def available_backends() -> list[BackendName]:
-    """Return backends whose dependencies are importable in this environment."""
+def _dependency_present(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ImportError, ValueError:
+        return False
+
+
+def _error_text(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"[:500]
+
+
+def _is_device_error(exc: Exception) -> bool:
+    text = _error_text(exc).lower()
+    return any(token in text for token in _DEVICE_ERROR_TOKENS)
+
+
+def reset_backend_probe_cache() -> None:
+    """Clear cached readiness probes (primarily for tests and dynamic environments)."""
+    _PROBE_CACHE.clear()
+
+
+def backend_probe_report(*, smoke: bool = True) -> dict[str, dict[str, Any]]:
+    """Report backend readiness with reasons instead of only package presence."""
+    availability: tuple[tuple[BackendName, bool], ...] = tuple(
+        (name, _dependency_present(name)) for name in OPTIONAL_BACKENDS
+    )
+    key = (smoke, availability)
+    if key in _PROBE_CACHE:
+        return _PROBE_CACHE[key]
+    report: dict[str, dict[str, Any]] = {
+        "logreg": {"available": True, "smoke": True, "reason": None},
+        "hist_gb": {"available": True, "smoke": True, "reason": None},
+    }
+    for name, present in key[1]:
+        if not present:
+            report[name] = {
+                "available": False,
+                "smoke": False,
+                "reason": "dependency not importable",
+            }
+        elif not smoke:
+            report[name] = {"available": True, "smoke": None, "reason": "smoke skipped"}
+        elif name == "tabpfn":
+            # Heavy weights/licence/GPU risk: TabPFN stays research-only and is
+            # never smoke-fitted in unattended worker/maintenance selection.
+            report[name] = {"available": True, "smoke": None, "reason": "research_only"}
+        else:
+            try:
+                model = _fit_backend_unchecked(
+                    name, _SMOKE_X, _SMOKE_Y, model_path=None, model_version="v3.5-fast", params={}
+                )
+                predict_backend(model, [0.0, 0.0])
+                predict_backend(model, [2.0, 2.1])
+            except Exception as exc:  # noqa: BLE001 - probe must record any failure
+                logger.warning("backend %s failed readiness smoke: %s", name, _error_text(exc))
+                report[name] = {"available": False, "smoke": False, "reason": _error_text(exc)}
+            else:
+                report[name] = {"available": True, "smoke": True, "reason": None}
+    _PROBE_CACHE.clear()
+    _PROBE_CACHE[key] = report
+    return report
+
+
+def available_backends(*, smoke: bool = True) -> list[BackendName]:
+    """Return backends ready to fit/predict in this environment.
+
+    With ``smoke=True`` (default), optional backends must pass a tiny fit+predict
+    probe; ``find_spec`` alone is not enough to prove native libraries load.
+    ``smoke=False`` lists importable optional backends for explicit research use.
+    """
+    report = backend_probe_report(smoke=smoke)
     names: list[BackendName] = ["logreg", "hist_gb"]
-    try:
-        if importlib.util.find_spec("xgboost") is not None:
-            names.append("xgboost")
-    except ImportError, ValueError:
-        pass
-    try:
-        if importlib.util.find_spec("lightgbm") is not None:
-            names.append("lightgbm")
-    except ImportError, ValueError:
-        pass
-    try:
-        if importlib.util.find_spec("catboost") is not None:
-            names.append("catboost")
-    except ImportError, ValueError:
-        pass
-    try:
-        if importlib.util.find_spec("tabpfn") is not None:
-            names.append("tabpfn")
-    except ImportError, ValueError:
-        pass
+    for name in OPTIONAL_BACKENDS:
+        entry = report.get(name, {})
+        if smoke:
+            if entry.get("smoke") is True:
+                names.append(name)
+        elif entry.get("available"):
+            names.append(name)
     return names
 
 
@@ -95,6 +177,23 @@ def fit_backend(
     params: dict[str, Any] | None = None,
 ) -> Any:
     """Fit a backend on a numeric matrix and binary targets."""
+    if name in OPTIONAL_BACKENDS and name not in available_backends(smoke=False):
+        raise RuntimeError(f"{name} is not installed")
+    return _fit_backend_unchecked(
+        name, X, y, model_path=model_path, model_version=model_version, params=params
+    )
+
+
+def _fit_backend_unchecked(
+    name: BackendName,
+    X: list[list[float]],
+    y: list[int],
+    *,
+    model_path: str | None = None,
+    model_version: str = "v3.5-fast",
+    params: dict[str, Any] | None = None,
+) -> Any:
+    """Fit without the dependency guard; used by the readiness probe."""
     targets = [int(value) for value in y]
     if not targets or len(set(targets)) < 2:
         return _constant_model(targets or [0])
@@ -123,8 +222,6 @@ def fit_backend(
         settings.update(_tuned_overrides(name, params))
         return HistGradientBoostingClassifier(**settings).fit(X, targets)
     if name == "xgboost":
-        if "xgboost" not in available_backends():
-            raise RuntimeError("xgboost is not installed")
         from xgboost import XGBClassifier
 
         settings = {
@@ -144,12 +241,13 @@ def fit_backend(
         settings.update(_tuned_overrides(name, params))
         try:
             return XGBClassifier(**settings).fit(X, targets)
-        except Exception:
+        except Exception as exc:
+            if not _is_device_error(exc):
+                raise
+            logger.warning("xgboost CUDA fit failed (%s); retrying on CPU", _error_text(exc))
             settings.pop("device", None)
             return XGBClassifier(**settings).fit(X, targets)
     if name == "lightgbm":
-        if "lightgbm" not in available_backends():
-            raise RuntimeError("lightgbm is not installed")
         from lightgbm import LGBMClassifier
 
         settings = {
@@ -168,12 +266,13 @@ def fit_backend(
         settings.update(_tuned_overrides(name, params))
         try:
             return LGBMClassifier(**settings).fit(np.asarray(X, dtype=float), targets)
-        except Exception:
+        except Exception as exc:
+            if not _is_device_error(exc):
+                raise
+            logger.warning("lightgbm CUDA fit failed (%s); retrying on CPU", _error_text(exc))
             settings.pop("device", None)
             return LGBMClassifier(**settings).fit(np.asarray(X, dtype=float), targets)
     if name == "catboost":
-        if "catboost" not in available_backends():
-            raise RuntimeError("catboost is not installed")
         from catboost import CatBoostClassifier
 
         settings = {
@@ -188,8 +287,6 @@ def fit_backend(
         settings.update(_tuned_overrides(name, params))
         return CatBoostClassifier(**settings).fit(np.asarray(X, dtype=float), targets)
     if name == "tabpfn":
-        if "tabpfn" not in available_backends():
-            raise RuntimeError("tabpfn is not installed")
         import torch
         from tabpfn import TabPFNClassifier
 
@@ -206,16 +303,23 @@ def fit_backend(
 def predict_backend(model: Any, vector: list[float]) -> float:
     """Return P(class 1) for a fitted backend."""
     if isinstance(model, dict) and model.get("type") == "constant":
-        return float(model["p"])
-    estimator: Any = model
-    row = [vector]
-    probabilities = estimator.predict_proba(row)[0]
-    classes = list(getattr(estimator, "classes_", [0, 1]))
-    try:
-        index = classes.index(1)
-    except ValueError:
-        index = len(classes) - 1
-    return float(probabilities[index])
+        probability = float(model["p"])
+    else:
+        estimator: Any = model
+        row = [vector]
+        probabilities = estimator.predict_proba(row)[0]
+        classes = list(getattr(estimator, "classes_", [0, 1]))
+        try:
+            index = classes.index(1)
+        except ValueError:
+            index = len(classes) - 1
+        try:
+            probability = float(probabilities[index])
+        except (TypeError, ValueError) as exc:
+            raise BackendPredictionError(f"invalid probability: {probabilities[index]!r}") from exc
+    if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
+        raise BackendPredictionError(f"probability outside [0, 1]: {probability!r}")
+    return probability
 
 
 def _row_time(row: dict[str, Any]) -> datetime:
@@ -277,8 +381,13 @@ def collect_backend_oof(
     embargo: timedelta = timedelta(0),
     *,
     min_train_rows: int = 0,
+    errors: dict[str, str] | None = None,
 ) -> dict[str, list[tuple[float, int, dict[str, Any]]]]:
-    """Collect chronological OOF predictions per backend."""
+    """Collect chronological OOF predictions per backend.
+
+    Failed fits/predicts are recorded in ``errors`` and their partial pairs are
+    dropped, so a broken backend never contributes silently to scoring.
+    """
     usable: list[BackendName] = [name for name in names if name in available_backends()]
     predictions: dict[str, list[tuple[float, int, dict[str, Any]]]] = {name: [] for name in usable}
     ordered = sorted(rows, key=_row_time)
@@ -291,12 +400,17 @@ def collect_backend_oof(
         for name in usable:
             try:
                 model = fit_backend(name, X_train, y_train)
-            except Exception:
-                logger.debug("estimators: failed to fit %s", name, exc_info=True)
+                values = [predict_backend(model, _vector(row, feature_names)) for row in test_rows]
+            except Exception as exc:  # noqa: BLE001 - one backend must not break OOF
+                logger.warning("estimators: backend %s failed OOF: %s", name, _error_text(exc))
+                if errors is not None:
+                    errors[name] = _error_text(exc)
+                predictions[name].clear()
                 continue
-            for row in test_rows:
-                probability = predict_backend(model, _vector(row, feature_names))
-                predictions[name].append((probability, int(row.get("actual") or 0), row))
+            predictions[name].extend(
+                (probability, int(row.get("actual") or 0), row)
+                for probability, row in zip(values, test_rows)
+            )
     return predictions
 
 
@@ -307,6 +421,7 @@ def collect_backend_holdout(
     *,
     model_path: str | None = None,
     model_version: str = "v3.5-fast",
+    errors: dict[str, str] | None = None,
 ) -> dict[str, list[tuple[float, int, dict[str, Any]]]]:
     """Fit each backend on the pre-holdout rows and predict the holdout.
 
@@ -329,12 +444,17 @@ def collect_backend_holdout(
                 model_path=model_path if name == "tabpfn" else None,
                 model_version=model_version,
             )
-        except Exception:
-            logger.debug("estimators: failed to fit %s on holdout train", name, exc_info=True)
+            values = [predict_backend(model, _vector(row, feature_names)) for row in holdout_rows]
+        except Exception as exc:  # noqa: BLE001 - one backend must not break the A/B
+            logger.warning("estimators: backend %s failed holdout: %s", name, _error_text(exc))
+            if errors is not None:
+                errors[name] = _error_text(exc)
+            predictions[name].clear()
             continue
-        for row in holdout_rows:
-            probability = predict_backend(model, _vector(row, feature_names))
-            predictions[name].append((probability, int(row.get("actual") or 0), row))
+        predictions[name].extend(
+            (probability, int(row.get("actual") or 0), row)
+            for probability, row in zip(values, holdout_rows)
+        )
     return predictions
 
 
@@ -412,6 +532,8 @@ def compare_backends(
     names: list[BackendName],
     window: int = 5,
     embargo: timedelta = timedelta(0),
+    *,
+    errors: dict[str, str] | None = None,
 ) -> dict[str, dict[str, float]]:
     """Compare backends on chronological walk-forward folds.
 
@@ -419,7 +541,7 @@ def compare_backends(
     the time holdout is reserved for reporting
     (see :func:`betdash.analytics.holdout.time_holdout`).
     """
-    oof = collect_backend_oof(rows, names, window, embargo)
+    oof = collect_backend_oof(rows, names, window, embargo, errors=errors)
     return {name: _scores([(p, actual) for p, actual, _ in pairs]) for name, pairs in oof.items()}
 
 

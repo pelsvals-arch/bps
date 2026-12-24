@@ -29,7 +29,7 @@ def test_available_backends_includes_lightgbm_when_installed(monkeypatch):
     import betdash.models.estimators as estimators
 
     monkeypatch.setattr(estimators.importlib.util, "find_spec", lambda name: object())
-    assert "lightgbm" in estimators.available_backends()
+    assert "lightgbm" in estimators.available_backends(smoke=False)
 
 
 def test_lightgbm_uses_conservative_small_data_params(monkeypatch):
@@ -46,7 +46,7 @@ def test_lightgbm_uses_conservative_small_data_params(monkeypatch):
             return dict(self.kwargs)
 
     monkeypatch.setitem(sys.modules, "lightgbm", types.SimpleNamespace(LGBMClassifier=FakeLGBM))
-    monkeypatch.setattr(estimators, "available_backends", lambda: ["lightgbm"])
+    monkeypatch.setattr(estimators, "available_backends", lambda *a, **k: ["lightgbm"])
     model = fit_backend("lightgbm", [[0.0], [1.0]], [0, 1])
     assert model.get_params()["n_estimators"] == 50
     assert model.get_params()["num_leaves"] == 7
@@ -224,7 +224,7 @@ def test_collect_backend_oof_passes_min_train_rows_to_walk_forward(monkeypatch):
 def test_compare_backends_forwards_embargo(monkeypatch):
     seen = []
 
-    def fake_oof(rows, names, window=5, embargo=timedelta(0)):
+    def fake_oof(rows, names, window=5, embargo=timedelta(0), **kwargs):
         seen.append(embargo)
         return {}
 
@@ -244,7 +244,7 @@ def test_available_backends_skips_dependencies_that_fail_to_probe(monkeypatch):
 
 
 def test_fit_backend_rejects_unavailable_optional_backends(monkeypatch):
-    monkeypatch.setattr(estimators, "available_backends", lambda: ["logreg", "hist_gb"])
+    monkeypatch.setattr(estimators, "available_backends", lambda *a, **k: ["logreg", "hist_gb"])
 
     with pytest.raises(RuntimeError, match="xgboost is not installed"):
         estimators.fit_backend("xgboost", [[0.0], [1.0]], [0, 1])
@@ -275,7 +275,7 @@ def test_fit_backend_tabpfn_wires_version_path_and_device(monkeypatch):
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setitem(sys.modules, "tabpfn", fake_tabpfn)
     monkeypatch.setitem(sys.modules, "tabpfn.constants", fake_constants)
-    monkeypatch.setattr(estimators, "available_backends", lambda: ["tabpfn"])
+    monkeypatch.setattr(estimators, "available_backends", lambda *a, **k: ["tabpfn"])
 
     model = estimators.fit_backend("tabpfn", [[0.0], [1.0]], [0, 1], model_path="/models/tabpfn")
 
@@ -359,7 +359,7 @@ def test_collect_backend_holdout_passes_tabpfn_model_settings(monkeypatch):
         return FakeModel()
 
     monkeypatch.setattr(estimators, "fit_backend", fake_fit)
-    monkeypatch.setattr(estimators, "available_backends", lambda: ["tabpfn"])
+    monkeypatch.setattr(estimators, "available_backends", lambda *a, **k: ["tabpfn"])
 
     train = [{"features": {"x": 0.0}, "actual": 0}]
     holdout = [{"features": {"x": 1.0}, "actual": 1}]
@@ -420,3 +420,154 @@ def test_blend_pairs_skips_rows_with_conflicting_actuals():
     right = [(0.4, 1, {"event_uid": "e1"}), (0.8, 1, {"event_uid": "e2"})]
 
     assert estimators.blend_pairs(left, right) == [(0.7, 1, {"event_uid": "e2"})]
+
+
+def test_available_backends_requires_fit_smoke(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fail_xgboost(name, *args, **kwargs):
+        if name == "xgboost" or name.startswith("xgboost."):
+            raise ImportError("librccl.so.1 missing")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(
+        estimators.importlib.util,
+        "find_spec",
+        lambda name: object() if name == "xgboost" else None,
+    )
+    monkeypatch.setattr(builtins, "__import__", fail_xgboost)
+    estimators.reset_backend_probe_cache()
+
+    assert "xgboost" not in estimators.available_backends()
+    report = estimators.backend_probe_report()
+    assert "xgboost" in report
+    assert report["xgboost"]["available"] is False
+    assert "librccl.so.1" in report["xgboost"]["reason"]
+
+
+def test_available_backends_accepts_backend_passing_smoke(monkeypatch):
+    class SmokeXGB:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, rows):
+            return [[0.2, 0.8] for _ in rows]
+
+    monkeypatch.setattr(
+        estimators.importlib.util,
+        "find_spec",
+        lambda name: object() if name == "xgboost" else None,
+    )
+    monkeypatch.setitem(sys.modules, "xgboost", type("M", (), {"XGBClassifier": SmokeXGB}))
+    estimators.reset_backend_probe_cache()
+
+    assert "xgboost" in estimators.available_backends()
+    assert estimators.backend_probe_report()["xgboost"]["smoke"] is True
+
+
+def test_available_backends_smoke_false_lists_importable_research_backend(monkeypatch):
+    monkeypatch.setattr(
+        estimators.importlib.util,
+        "find_spec",
+        lambda name: object() if name == "tabpfn" else None,
+    )
+    estimators.reset_backend_probe_cache()
+
+    assert "tabpfn" in estimators.available_backends(smoke=False)
+    assert "tabpfn" not in estimators.available_backends()
+
+
+def test_predict_backend_rejects_nonfinite_probability():
+    class BrokenEstimator:
+        classes_ = [0, 1]
+
+        def predict_proba(self, rows):
+            return [[0.5, float("nan")] for _ in rows]
+
+    with pytest.raises(estimators.BackendPredictionError):
+        estimators.predict_backend(BrokenEstimator(), [1.0])
+
+
+def test_fit_backend_retries_xgboost_only_on_device_error(monkeypatch):
+    from betdash.models import estimators as module
+
+    attempts = []
+
+    class DeviceFailingXGB:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def fit(self, X, y):
+            attempts.append(dict(self.kwargs))
+            if self.kwargs.get("device") == "cuda":
+                raise RuntimeError("CUDA error: no kernel image")
+            return self
+
+    monkeypatch.setattr(
+        module.importlib.util,
+        "find_spec",
+        lambda name: object() if name == "xgboost" else None,
+    )
+    monkeypatch.setitem(sys.modules, "xgboost", type("M", (), {"XGBClassifier": DeviceFailingXGB}))
+    monkeypatch.setattr(module, "available_backends", lambda *a, **k: ["xgboost"])
+
+    estimators.fit_backend("xgboost", [[0.0], [1.0]], [0, 1])
+    assert len(attempts) == 2
+    assert attempts[0]["device"] == "cuda"
+    assert "device" not in attempts[1]
+
+    attempts.clear()
+
+    class ParamFailingXGB(DeviceFailingXGB):
+        def fit(self, X, y):
+            attempts.append(dict(self.kwargs))
+            raise ValueError("bad hyperparameter")
+
+    monkeypatch.setitem(sys.modules, "xgboost", type("M", (), {"XGBClassifier": ParamFailingXGB}))
+    with pytest.raises(ValueError, match="bad hyperparameter"):
+        estimators.fit_backend("xgboost", [[0.0], [1.0]], [0, 1])
+    assert len(attempts) == 1
+
+
+def test_collect_backend_oof_records_fit_errors(monkeypatch):
+    def broken_fit(name, X, y, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(estimators, "fit_backend", broken_fit)
+    errors: dict[str, str] = {}
+
+    result = estimators.collect_backend_oof(
+        [
+            {"features": {"x": 0.0}, "actual": 0, "event_start_at": "2026-01-01T00:00:00+00:00"},
+            {"features": {"x": 1.0}, "actual": 1, "event_start_at": "2026-01-02T00:00:00+00:00"},
+        ],
+        ["logreg"],
+        window=1,
+        errors=errors,
+    )
+
+    assert result == {"logreg": []}
+    assert "boom" in errors["logreg"]
+
+
+def test_collect_backend_holdout_records_fit_errors(monkeypatch):
+    def broken_fit(name, X, y, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(estimators, "fit_backend", broken_fit)
+    errors: dict[str, str] = {}
+
+    result = estimators.collect_backend_holdout(
+        [{"features": {"x": 0.0}, "actual": 0}],
+        [{"features": {"x": 1.0}, "actual": 1}],
+        ["logreg"],
+        errors=errors,
+    )
+
+    assert result == {"logreg": []}
+    assert "boom" in errors["logreg"]

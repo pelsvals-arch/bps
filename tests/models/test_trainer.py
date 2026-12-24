@@ -1446,22 +1446,108 @@ def test_collect_new_rows_stops_between_candidates(tmp_path, monkeypatch):
     assert [row["event_uid"] for row in rows] == ["e1"]
 
 
-def test_predict_with_model_handles_degenerate_models(tmp_path, monkeypatch):
+def test_predict_with_model_raises_on_degenerate_models(tmp_path, monkeypatch):
     import betdash.models.trainer as trainer_module
+    from betdash.models.estimators import BackendPredictionError
 
-    assert Trainer._predict_with_model({"type": "blend_top2", "models": []}, {}) == 0.5
+    with pytest.raises(BackendPredictionError):
+        Trainer._predict_with_model({"type": "blend_top2", "models": []}, {})
     monkeypatch.setattr(
         trainer_module,
         "predict_backend",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("model broke")),
     )
-    assert (
+    with pytest.raises(BackendPredictionError):
         Trainer._predict_with_model(
             {"type": "logreg", "features": ["f"], "model": object()}, {"f": 1.0}
         )
-        == 0.5
+    with pytest.raises(BackendPredictionError):
+        Trainer._predict_with_model({"type": "mystery"}, {})
+    with pytest.raises(BackendPredictionError):
+        Trainer._predict_with_model(None, {})
+
+
+def test_predict_with_model_supports_constant_and_blend():
+    assert Trainer._predict_with_model({"type": "constant", "p": 0.42}, {}) == pytest.approx(0.42)
+    model = {
+        "type": "blend_top2",
+        "models": [{"type": "constant", "p": 0.4}, {"type": "constant", "p": 0.8}],
+    }
+    assert Trainer._predict_with_model(model, {}) == pytest.approx(0.6)
+
+
+def test_generate_predictions_falls_back_on_model_error(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    repo = Repository(str(tmp_path / "fallback.sqlite"))
+    event = CanonicalEvent(
+        event_uid="e_future",
+        sport="tennis",
+        league="ATP",
+        participant_ids=("p1", "p2"),
+        start_at=START,
+        mapping_confidence=0.99,
     )
-    assert Trainer._predict_with_model({"type": "mystery"}, {}) == 0.5
+    repo.upsert_canonical_event(event)
+    repo.save_snapshots(
+        [
+            Snapshot("e_future", "b1", "match_winner", "p1", 2.0, NOW, "s1", "v1"),
+            Snapshot("e_future", "b1", "match_winner", "p2", 2.0, NOW, "s1", "v1"),
+        ]
+    )
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(
+        trainer_module,
+        "predict_backend",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("model broke")),
+    )
+    monkeypatch.setattr(trainer_module.EloRating, "probability", lambda *args, **kwargs: 0.7)
+    monkeypatch.setattr(trainer_module.GlickoRating, "probability", lambda *args, **kwargs: 0.7)
+
+    preds = trainer._generate_predictions(
+        "run-1",
+        {"type": "logreg", "features": ["f"], "model": object()},
+        {},
+        {},
+        alpha=0.5,
+        now=NOW,
+    )
+    winner = [p for p in preds if p["market"] == "match_winner" and p["outcome"] == "p1"]
+
+    assert len(winner) == 1
+    assert winner[0]["model_prob"] == pytest.approx(0.7)
+    assert any("обученная модель недоступна" in r for r in winner[0]["reasons"])
+
+
+def test_walk_forward_oof_rows_skips_prediction_error(tmp_path, monkeypatch):
+    import betdash.models.trainer as trainer_module
+
+    repo = Repository(str(tmp_path / "oof_err.sqlite"))
+    trainer = Trainer(repo, Settings(checkpoint_dir=str(tmp_path / "ckpt")))
+    monkeypatch.setattr(
+        trainer,
+        "_fit_fold_model",
+        lambda rows: {"type": "logreg", "features": ["f"], "model": object()},
+    )
+    monkeypatch.setattr(
+        trainer_module,
+        "predict_backend",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("model broke")),
+    )
+    rows = [
+        {
+            "event_uid": f"e{i}",
+            "event_start_at": (NOW + timedelta(days=i)).isoformat(),
+            "features": {"f": float(i)},
+            "actual": i % 2,
+        }
+        for i in range(10)
+    ]
+
+    oof = trainer._walk_forward_oof_rows(rows, window=2)
+
+    assert oof == []
+    assert trainer._state["oof_cache_probs"] == []
 
 
 def test_implied_probs_from_outcomes_skips_unparseable_odds():

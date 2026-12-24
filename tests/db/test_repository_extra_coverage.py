@@ -179,6 +179,12 @@ def test_status_recomputes_adapter_freshness_and_flags_stale(tmp_path):
     assert by_name["pari"]["freshness_sec"] > 8 * 86400
     assert by_name["pari"]["stale"] is True
 
+    # Doctor passes the currently polled adapters: decommissioned pari/bettery
+    # health rows must not count as stale.
+    payload = repo.status(expected_bookmakers=("fonbet", "winline"))
+    assert payload["stale_adapters"] == 0
+    assert payload["stale_adapter_names"] == []
+
 
 def test_status_reports_missing_adapter_health_table(tmp_path):
     repo = Repository(str(tmp_path / "b.sqlite"))

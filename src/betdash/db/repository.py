@@ -462,8 +462,14 @@ class Repository:
             )
         return runs
 
-    def status(self) -> dict[str, Any]:
-        """Read-only status snapshot. Never creates or mutates DB files."""
+    def status(self, *, expected_bookmakers: Any = None) -> dict[str, Any]:
+        """Read-only status snapshot. Never creates or mutates DB files.
+
+        ``expected_bookmakers`` optionally restricts the stale-adapter count
+        to adapters the worker currently polls; health rows of decommissioned
+        adapters (e.g. pari/bettery after the json_family dedup) would
+        otherwise warn forever.
+        """
         path = Path(self.path)
         from betdash import __version__
 
@@ -504,6 +510,9 @@ class Repository:
                     ]
                     payload["adapters"] = adapters
                     stale_names = _refresh_adapter_freshness(adapters)
+                    if expected_bookmakers is not None:
+                        expected = {str(name) for name in expected_bookmakers}
+                        stale_names = [name for name in stale_names if name in expected]
                     payload["stale_adapters"] = len(stale_names)
                     payload["stale_adapter_names"] = stale_names
                     degraded = [

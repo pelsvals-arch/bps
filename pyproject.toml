@@ -17,6 +17,7 @@ dependencies = [
     "APScheduler>=3.10",
     "pandas>=2.2",
     "scikit-learn>=1.5",
+    "skops>=0.11",
     "duckdb>=1.1",
     "streamlit>=1.39",
     "plotly>=5.24",
@@ -49,8 +50,10 @@ api = [
   "fastapi>=0.115",
   "uvicorn>=0.30",
 ]
-xgboost = ["xgboost>=2.0"]
-lightgbm = ["lightgbm>=4.0"]
+xgboost = ["xgboost>=3.5.0"]
+# lightgbm intentionally NOT declared: CVE-2026-92786 has no patched release
+# and the ROCm smoke fails (librccl.so.1). Re-add only after an upstream fix
+# plus a Python 3.14/ROCm proof run.
 catboost = ["catboost>=1.2.10"]
 tabpfn = ["tabpfn>=10.3"]
 

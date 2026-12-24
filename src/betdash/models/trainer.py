@@ -58,7 +58,9 @@ from betdash.models.backend_tuning import (
 )
 from betdash.models.baseline import EloRating, GlickoRating, _welo_weight, score_margin
 from betdash.models.estimators import (
+    AUTO_BACKEND_CANDIDATES,
     BackendName,
+    BackendPredictionError,
     available_backends,
     blend_pairs,
     blend_top_two,
@@ -1135,6 +1137,7 @@ class Trainer:
         X = [[row.get(k, 0.0) for k in feature_names] for row in numeric]
         y = [int(r["actual"]) for r in rows]
         requested = str(getattr(self.settings, "model_backend", "auto") or "auto")
+        fit_errors: dict[str, str] = {}
         fallback_to_backend = False
         # Explicit tabpfn request only. `auto` must run backend comparison/selection
         # (Track B) so production gets a measured, reproducible sklearn backend.
@@ -1164,8 +1167,9 @@ class Trainer:
                         if not skip_comparison:
                             self._state["backend_comparison"] = {}
                     return {"type": "tabpfn", "model": classifier, "features": feature_names}
-            except Exception:
+            except Exception as exc:
                 logger.exception("TabPFN training failed; falling back to available backend")
+                fit_errors["tabpfn"] = f"{type(exc).__name__}: {exc}"[:500]
                 fallback_to_backend = True
 
         if fallback_to_backend:
@@ -1183,15 +1187,24 @@ class Trainer:
                 ]
             )
             model.fit(X, y)
+            if record_state:
+                self._state["backend_selection"] = {
+                    "selected": "logreg",
+                    "reason": "tabpfn_failed",
+                    "fallback_reason": fit_errors["tabpfn"],
+                    "fit_errors": dict(fit_errors),
+                    "n": 0,
+                    "log_loss": None,
+                    "brier": None,
+                    "margin": None,
+                }
             return {"type": "logreg", "model": model, "features": feature_names}
 
         comparison: dict[str, dict[str, Any]] = {}
         candidates: list[str] = []
         if requested == "auto" and not skip_comparison:
             names: list[BackendName] = [
-                name
-                for name in available_backends()
-                if name != "tabpfn"  # tabpfn is reference-only; prod uses logreg/hist_gb/blend
+                name for name in available_backends() if name in AUTO_BACKEND_CANDIDATES
             ]
             # Backend selection never sees the time holdout: it is reserved
             # for the A/B report in scripts/ab_backends.py.
@@ -1213,6 +1226,7 @@ class Trainer:
                     window=DEFAULT_TEST_WINDOW,
                     embargo=self.embargo,
                     min_train_rows=MIN_OOF_TRAIN_ROWS,
+                    errors=fit_errors,
                 )
                 if selection_rows
                 else {}
@@ -1232,7 +1246,10 @@ class Trainer:
                 else:
                     brier = log_loss = math.nan
                 comparison[name] = {"n": n, "brier": brier, "log_loss": log_loss}
-            blend = blend_top_two(oof_by_backend, min_samples=MIN_BACKEND_SAMPLES)
+            blend = blend_top_two(
+                {name: pairs for name, pairs in oof_by_backend.items() if name not in fit_errors},
+                min_samples=MIN_BACKEND_SAMPLES,
+            )
             if blend is not None:
                 comparison["blend_top2"] = blend
             if record_state:
@@ -1283,31 +1300,38 @@ class Trainer:
                     name,
                 )
                 for name, scores in comparison.items()
-                if math.isfinite(float(scores.get("log_loss", math.nan)))
+                if name not in fit_errors
+                and math.isfinite(float(scores.get("log_loss", math.nan)))
                 and int(scores.get("n") or 0) >= MIN_BACKEND_SELECTION_SAMPLES
             )
             selection: dict[str, Any] = {
                 "selected": "logreg",
                 "reason": "insufficient_samples",
+                "fallback_reason": "insufficient_samples",
+                "fit_errors": dict(fit_errors),
                 "n": 0,
                 "log_loss": None,
+                "brier": None,
                 "margin": None,
             }
             if scored:
-                best_ll, _best_brier, _neg_n, best_name = scored[0]
+                best_ll, best_brier, _neg_n, best_name = scored[0]
                 logreg_entry = comparison.get("logreg") or {}
                 logreg_ll = float(logreg_entry.get("log_loss", math.nan))
                 selection.update(
                     {
                         "selected": best_name,
                         "reason": "best_oof",
+                        "fallback_reason": None,
                         "n": int((comparison.get(best_name) or {}).get("n") or 0),
                         "log_loss": best_ll,
+                        "brier": best_brier if math.isfinite(best_brier) else None,
                     }
                 )
                 if best_name != "logreg":
                     if not math.isfinite(logreg_ll):
                         selection["reason"] = "no_logreg_baseline"
+                        selection["fallback_reason"] = "no_logreg_baseline"
                     elif best_ll + BACKEND_SELECTION_MARGIN < logreg_ll:
                         selection["margin"] = round(logreg_ll - best_ll, 4)
                     else:
@@ -1315,14 +1339,25 @@ class Trainer:
                             {
                                 "selected": "logreg",
                                 "reason": "kept_logreg_margin",
+                                "fallback_reason": "kept_logreg_margin",
                                 "n": int(logreg_entry.get("n") or 0),
                                 "log_loss": logreg_ll,
+                                "brier": float(logreg_entry.get("brier", math.nan))
+                                if math.isfinite(float(logreg_entry.get("brier", math.nan)))
+                                else None,
                                 "margin": round(logreg_ll - best_ll, 4),
                             }
                         )
                 else:
                     selection["n"] = int(logreg_entry.get("n") or 0)
                     selection["log_loss"] = logreg_ll if math.isfinite(logreg_ll) else best_ll
+                    selection["brier"] = (
+                        float(logreg_entry.get("brier", best_brier))
+                        if math.isfinite(float(logreg_entry.get("brier", best_brier)))
+                        else None
+                    )
+            if fit_errors and selection["fallback_reason"] is None:
+                selection["fallback_reason"] = "candidate_fit_errors"
             if record_state:
                 self._state["backend_selection"] = selection
             selected = str(selection["selected"])
@@ -1363,21 +1398,33 @@ class Trainer:
                             else None,
                             model_version=self.settings.tabpfn_model_version,
                         )
-                        fitted.append(
-                            {
-                                "type": component,
-                                "model": estimator,
-                                "features": feature_names,
-                            }
-                        )
-                except Exception:
+                        if isinstance(estimator, dict) and estimator.get("type") == "constant":
+                            fitted.append(
+                                {
+                                    "type": "constant",
+                                    "p": float(estimator["p"]),
+                                    "features": feature_names,
+                                }
+                            )
+                        else:
+                            fitted.append(
+                                {
+                                    "type": component,
+                                    "model": estimator,
+                                    "features": feature_names,
+                                }
+                            )
+                except Exception as exc:
                     logger.warning("Trainer blend component failed; trying next", exc_info=True)
+                    fit_errors[f"blend_top2:{component}"] = f"{type(exc).__name__}: {exc}"[:500]
                     continue
                 if len(fitted) < 2:
                     continue
                 if record_state:
                     self._state["model_backend"] = "blend_top2"
                     self._state["blend_components"] = components
+                    if isinstance(self._state.get("backend_selection"), dict):
+                        self._state["backend_selection"]["fit_errors"] = dict(fit_errors)
                     if not skip_comparison:
                         self._state["backend_comparison"] = comparison
                 return {
@@ -1393,21 +1440,54 @@ class Trainer:
                     model_path=self.settings.tabpfn_model_path if name == "tabpfn" else None,
                     model_version=self.settings.tabpfn_model_version,
                 )
-            except Exception:
+            except Exception as exc:
                 logger.warning("Trainer backend %s failed; trying fallback", name, exc_info=True)
+                fit_errors[name] = f"{type(exc).__name__}: {exc}"[:500]
                 continue
             backend_type = str(model.get("type")) if isinstance(model, dict) else name
             if record_state:
                 self._state["model_backend"] = backend_type
+                if isinstance(self._state.get("backend_selection"), dict):
+                    self._state["backend_selection"]["fit_errors"] = dict(fit_errors)
                 if not skip_comparison:
                     self._state["backend_comparison"] = comparison
+            if isinstance(model, dict) and model.get("type") == "constant":
+                # fit_backend returns a bare constant dict for single-class data;
+                # unwrap it so _predict_with_model sees top-level "p".
+                return {
+                    "type": "constant",
+                    "p": float(model["p"]),
+                    "features": feature_names,
+                }
             return {
                 "type": backend_type,
                 "model": model,
                 "features": feature_names,
             }
         if record_state:
-            self._state["model_backend"] = "logreg"
+            self._state["model_backend"] = None
+            if "backend_selection" in self._state and isinstance(
+                self._state["backend_selection"], dict
+            ):
+                self._state["backend_selection"].update(
+                    {
+                        "selected": None,
+                        "reason": "all_candidates_failed",
+                        "fallback_reason": "all_candidates_failed",
+                        "fit_errors": dict(fit_errors),
+                    }
+                )
+            else:
+                self._state["backend_selection"] = {
+                    "selected": None,
+                    "reason": "all_candidates_failed",
+                    "fallback_reason": "all_candidates_failed",
+                    "fit_errors": dict(fit_errors),
+                    "n": 0,
+                    "log_loss": None,
+                    "brier": None,
+                    "margin": None,
+                }
             if not skip_comparison:
                 self._state["backend_comparison"] = comparison
         return None
@@ -1545,19 +1625,26 @@ class Trainer:
 
     @staticmethod
     def _predict_with_model(model: Any, features: dict[str, float]) -> float:
-        if not model:
-            return 0.5
-        if isinstance(model, dict) and model.get("type") == "constant":
-            return float(model.get("p", 0.5))
-        if isinstance(model, dict) and model.get("type") == "blend_top2":
+        if not isinstance(model, dict):
+            raise BackendPredictionError(f"invalid model object: {type(model).__name__}")
+        model_type = model.get("type")
+        if model_type == "constant":
+            try:
+                prob = float(model["p"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise BackendPredictionError(f"invalid constant model: {exc}") from exc
+            if not math.isfinite(prob):
+                raise BackendPredictionError("constant probability is not finite")
+            return min(max(prob, 1e-6), 1 - 1e-6)
+        if model_type == "blend_top2":
             components = model.get("models") or []
             if not components:
-                return 0.5
+                raise BackendPredictionError("blend_top2 has no components")
             probabilities = [
                 Trainer._predict_with_model(component, features) for component in components
             ]
             return min(max(sum(probabilities) / len(probabilities), 1e-6), 1 - 1e-6)
-        if isinstance(model, dict) and model.get("type") in {
+        if model_type in {
             "logreg",
             "hist_gb",
             "xgboost",
@@ -1565,17 +1652,27 @@ class Trainer:
             "catboost",
             "tabpfn",
         }:
-            names = model["features"]
-            clf = model["model"]
+            try:
+                names = model["features"]
+                clf = model["model"]
+            except (KeyError, TypeError) as exc:
+                raise BackendPredictionError(
+                    f"{model_type} model missing features or estimator"
+                ) from exc
             numeric = _numeric_features(features)
             vector = [numeric.get(k, 0.0) for k in names]
             try:
                 prob = predict_backend(clf, vector)
-            except Exception:
-                logger.debug("predict_backend failed, using 0.5", exc_info=True)
-                prob = 0.5
+            except BackendPredictionError:
+                raise
+            except Exception as exc:
+                raise BackendPredictionError(
+                    f"{model_type} predict failed: {type(exc).__name__}: {exc}"[:500]
+                ) from exc
+            if not math.isfinite(prob):
+                raise BackendPredictionError(f"{model_type} produced non-finite probability")
             return min(max(prob, 1e-6), 1 - 1e-6)
-        return 0.5
+        raise BackendPredictionError(f"unknown model type: {model_type!r}")
 
     @staticmethod
     def _implied_probs_from_outcomes(
@@ -1741,6 +1838,7 @@ class Trainer:
             offset = positions[id(test_rows[0])]
             model: Any = None
             fitted = False
+            fold_error_logged = False
             for step_index, row in enumerate(test_rows):
                 index = offset + step_index
                 cached_p = cache[index] if index < len(cache) else None
@@ -1750,7 +1848,17 @@ class Trainer:
                     if not fitted:
                         model = self._fit_fold_model(train_rows)
                         fitted = True
-                    p = self._predict_with_model(model, row.get("features") or {})
+                    try:
+                        p = self._predict_with_model(model, row.get("features") or {})
+                    except BackendPredictionError as exc:
+                        if not fold_error_logged:
+                            logger.error(
+                                "OOF prediction failed for fold ending %s: %s",
+                                row.get("event_uid"),
+                                exc,
+                            )
+                            fold_error_logged = True
+                        continue
                     p = min(max(float(p), 1e-6), 1.0 - 1e-6)
                     while len(cache) <= index:
                         cache.append(None)
@@ -2055,35 +2163,47 @@ class Trainer:
                 model_type = str(model.get("type")) if model.get("type") is not None else None
             probs: list[float] = []
             actuals: list[int] = []
+            diagnostic_error_logged = False
             for r in diagnostic_rows:
-                p = self._predict_with_model(model, r.get("features") or {})
+                try:
+                    p = self._predict_with_model(model, r.get("features") or {})
+                except BackendPredictionError as exc:
+                    if not diagnostic_error_logged:
+                        logger.error(
+                            "diagnostic prediction failed for %s: %s",
+                            r.get("event_uid"),
+                            exc,
+                        )
+                        diagnostic_error_logged = True
+                    continue
                 p = min(max(float(p), 1e-6), 1 - 1e-6)
                 probs.append(p)
                 actuals.append(int(r["actual"]))
-            brier = sum((p - a) ** 2 for p, a in zip(probs, actuals)) / len(diagnostic_rows)
-            logloss = -sum(a * log(p) + (1 - a) * log(1 - p) for p, a in zip(probs, actuals)) / len(
-                diagnostic_rows
-            )
-            hit_rate = sum(1 for p, a in zip(probs, actuals) if (p >= 0.5) == bool(a)) / len(
-                diagnostic_rows
-            )
-            for i in range(10):
-                lo, hi = i / 10, (i + 1) / 10
-                bucket = [
-                    (p, a)
-                    for p, a in zip(probs, actuals)
-                    if (lo <= p < hi) or (i == 9 and p == 1.0)
-                ]
-                if bucket:
-                    calib_bins.append(
-                        {
-                            "bin_lo": lo,
-                            "bin_hi": hi,
-                            "count": len(bucket),
-                            "avg_pred": sum(p for p, _ in bucket) / len(bucket),
-                            "avg_actual": sum(a for _, a in bucket) / len(bucket),
-                        }
-                    )
+            if probs:
+                brier = sum((p - a) ** 2 for p, a in zip(probs, actuals)) / len(probs)
+                logloss = -sum(
+                    a * log(p) + (1 - a) * log(1 - p) for p, a in zip(probs, actuals)
+                ) / len(probs)
+                hit_rate = sum(1 for p, a in zip(probs, actuals) if (p >= 0.5) == bool(a)) / len(
+                    probs
+                )
+                for i in range(10):
+                    lo, hi = i / 10, (i + 1) / 10
+                    bucket = [
+                        (p, a)
+                        for p, a in zip(probs, actuals)
+                        if (lo <= p < hi) or (i == 9 and p == 1.0)
+                    ]
+                    if bucket:
+                        calib_bins.append(
+                            {
+                                "bin_lo": lo,
+                                "bin_hi": hi,
+                                "count": len(bucket),
+                                "avg_pred": sum(p for p, _ in bucket) / len(bucket),
+                                "avg_actual": sum(a for _, a in bucket) / len(bucket),
+                            }
+                        )
         edge_allowed = len(rows) >= 30
         if oof_rows is None:
             oof_rows = self._walk_forward_oof_rows(rows)
@@ -2666,7 +2786,19 @@ class Trainer:
                 features = {}
             features["elo_p1"] = float(er.probability(p1, p2))
             features["glicko_p1"] = float(gr.probability(p1, p2))
-            p1_prob = self._predict_with_model(model, features)
+            prediction_error: str | None = None
+            try:
+                p1_prob = self._predict_with_model(model, features)
+            except BackendPredictionError as exc:
+                prediction_error = str(exc)
+                logger.error(
+                    "prediction failed for event %s; switching to Elo/Glicko fallback: %s",
+                    event.event_uid,
+                    prediction_error,
+                )
+                # Disable market blend for the fallback estimate (see _market_probs).
+                model = None
+                p1_prob = 0.5
             reason_model = model
             if model is None:
                 rt_elo = (
@@ -2685,12 +2817,13 @@ class Trainer:
                             sackmann_prob = 1.0 / (1.0 + 10.0 ** ((s2f - s1f) / 400.0))
                 except Exception:
                     sackmann_prob = None
+                error_field = {"error": prediction_error} if prediction_error else {}
                 if sackmann_prob is not None and abs(rt_elo - 0.5) < 1e-9:
                     p1_prob = sackmann_prob
-                    reason_model = {"type": "elo_sackmann_fallback"}
+                    reason_model = {"type": "elo_sackmann_fallback", **error_field}
                 else:
                     p1_prob = rt_elo
-                    reason_model = {"type": "elo_glicko_fallback"}
+                    reason_model = {"type": "elo_glicko_fallback", **error_field}
             p1_prob = min(max(float(p1_prob), 1e-6), 1 - 1e-6)
             p1_prob, calibration_group, calibration_samples = apply_market_calibration(
                 calibration, "match_winner", p1_prob

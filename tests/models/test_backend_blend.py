@@ -193,4 +193,5 @@ def test_fit_model_returns_none_when_every_candidate_fails(tmp_path, monkeypatch
     )
 
     assert trainer._fit_model(rows) is None
-    assert trainer._state["model_backend"] == "logreg"
+    assert trainer._state["model_backend"] is None
+    assert trainer._state["backend_selection"]["fallback_reason"] == "all_candidates_failed"

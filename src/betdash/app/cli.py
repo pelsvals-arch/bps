@@ -33,7 +33,7 @@ from betdash.backtest.closing import refresh_closing_lines
 from betdash.backtest.clv import backfill_clv, clv_report
 from betdash.bets.journal import BetJournal
 from betdash.bets.signals import list_signals
-from betdash.config import Settings
+from betdash.config import ACTIVE_BOOKMAKERS, Settings
 from betdash.db.repository import Repository
 from betdash.live.arb import quote_report
 from betdash.live.flashscore import FlashscoreClient, FlashscoreError
@@ -383,7 +383,9 @@ def doctor_cmd() -> None:
     settings = Settings()
     checks: dict[str, object] = {"ok": True}
     try:
-        status = Repository(settings.db_path, init=False).status()
+        status = Repository(settings.db_path, init=False).status(
+            expected_bookmakers=ACTIVE_BOOKMAKERS
+        )
         checks["db"] = status
         checks["autostart"] = autostart_status()
         checks["service"] = service_status()

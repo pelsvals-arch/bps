@@ -15,6 +15,12 @@ DEFAULT_BOOKMAKER_HOSTS: dict[str, str] = {
     "winline": "https://winline.ru",
 }
 
+# Bookmakers actually polled by the worker (see dashboard.default_adapters).
+# pari/bettery share the json_family feed with fonbet and are intentionally
+# not polled (commit a464a24); their old adapter_health rows must not be
+# reported as stale by doctor.
+ACTIVE_BOOKMAKERS: tuple[str, ...] = ("fonbet", "marathon", "winline", "polymarket")
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 

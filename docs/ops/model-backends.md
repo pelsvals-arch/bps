@@ -1,15 +1,71 @@
 # Model backends
 
 The trainer picks a backend from `available_backends()` (`logreg`, `hist_gb`,
-plus `xgboost`/`lightgbm`/`catboost`/`tabpfn` when their dependencies are
-installed). `MODEL_BACKEND=auto` compares them on chronological out-of-fold
-predictions; an explicit value pins the backend. `ENABLE_TABPFN` gates TabPFN,
-`TABPFN_MODEL_VERSION` defaults to `v3.5-fast`, and `TABPFN_MODEL_PATH` points
-at local weights (the worker service loads the ROCm libraries for it).
+plus optional backends that pass readiness checks). `available_backends(smoke=True)`
+requires a tiny fit+predict smoke test for `xgboost`/`lightgbm`/`catboost`: package
+presence (`find_spec`) alone no longer counts as readiness, because native CUDA/
+ROCm libraries can fail at load or fit time. `backend_probe_report()` returns the
+reason for each refusal; `available_backends(smoke=False)` lists importable
+optional backends for explicit research use (`MODEL_BACKEND=tabpfn`,
+`scripts/ab_backends.py`). TabPFN is never smoke-fitted in unattended selection.
+
+`MODEL_BACKEND=auto` compares only `AUTO_BACKEND_CANDIDATES = (logreg, hist_gb,
+catboost)` on chronological out-of-fold predictions; LightGBM stays excluded
+until CVE-2026-92786 is fixed upstream and a ROCm/Python 3.14 proof passes, and
+XGBoost/TabPFN remain research-only challengers validated via holdout A/B. An
+explicit `MODEL_BACKEND` is not restricted by this policy. `ENABLE_TABPFN` gates
+TabPFN, `TABPFN_MODEL_VERSION` defaults to `v3.5-fast`, and `TABPFN_MODEL_PATH`
+points at local weights (the worker service loads the ROCm libraries for it).
+
+Quarantine details (2026-12-24): `lightgbm` is no longer a declared extra (it
+remains only as a transitive tabpfn dependency in the lockfile), has no entry
+in `backend_tuning.DEFAULT_GRIDS`, and fails the readiness smoke in the ROCm
+environment (`librccl.so.1`). The `xgboost` extra is pinned to `>=3.5.0`
+(the local ROCm environment uses the `amd-xgboost` fork, installed manually).
+`skops` is a runtime dependency used for sklearn artifact serialization.
 
 Tree defaults are regularized (XGBoost `n_estimators=100`, learning rate 0.05,
 subsample/colsample, min child weight and L2; LightGBM subsampling/colsample
 and L2), and CatBoost is part of the tuning whitelist/grid.
+
+## Failure contract and artifact integrity
+
+- CUDA→CPU retry in `fit_backend` only happens on device/CUDA/ROCm/librccl/NCCL
+  errors; hyperparameter or data errors propagate immediately.
+- `collect_backend_oof`, `collect_backend_holdout` and `compare_backends` accept
+  `errors: dict[str, str] | None` and record a short reason on fit/predict
+  failure instead of silently continuing; partial predictions for that backend
+  are dropped.
+- `Trainer._fit_model` stores `backend_selection.fit_errors` and
+  `backend_selection.fallback_reason`. Failed backends are excluded from scoring
+  and `blend_top_two`; if every candidate fails, `model_backend` is `None` (not
+  a false `logreg` claim).
+- `Trainer._predict_with_model` raises `BackendPredictionError` for unknown,
+  empty or broken models instead of substituting `0.5`. OOF/diagnostic callers
+  log ERROR and skip affected rows; prediction generation logs ERROR and
+  switches the event to the Elo/Glicko fallback with `error` in the reason and
+  `model=None` (so no market blend is applied to the fallback estimate).
+- Model artifacts use `ARTIFACT_FORMAT=3`: a signed ZIP container with a JSON
+  manifest and per-component native payloads — skops for sklearn
+  (`logreg`/`hist_gb`, restricted to `sklearn.*` trusted types on load),
+  CatBoost `.cbm`, XGBoost JSON booster, JSON for `constant`. `tabpfn` and
+  `lightgbm` components (torch-backed / quarantined) fall back to a
+  component-level pickle inside the signed container. The sidecar carries
+  `schema_version`, `features_version`, `backend_versions` and HMAC-SHA256
+  (`signature_hmac`) over canonical sidecar + payload. Loading refuses a
+  missing/wrong key, tampered payload, unknown `backend_type`, or mismatched
+  installed backend versions. Legacy format-1 (unsigned pickle) and format-2
+  (signed pickle at the legacy checkpoint key location) artifacts remain
+  loadable and are upgraded on the next save.
+- Signing-key resolution: `BETDASH_ARTIFACT_HMAC_KEY` (value) →
+  `BETDASH_ARTIFACT_KEY_FILE` (path) → per-user data path
+  `$XDG_DATA_HOME/betdash/artifact-hmac.key` (created 0600, parent 0700) →
+  legacy `checkpoint_dir/.artifact_hmac.key` (read-only fallback, never
+  created). Keeping the key outside `checkpoint_dir` means an attacker who
+  can rewrite the artifact and sidecar still cannot re-sign them.
+- `doctor` counts stale adapters only among actively polled bookmakers
+  (`ACTIVE_BOOKMAKERS` in `config.py`); decommissioned pari/bettery health
+  rows (json_family dedup, a464a24) no longer warn forever.
 
 ## Cross-uid result links
 
@@ -157,7 +213,7 @@ explore a bounded grid and persist the winner (CatBoost is included):
   period.
 
 Grid: `models/backend_tuning.py:DEFAULT_GRIDS` (three configs per tunable
-backend: `hist_gb`, `xgboost`, `lightgbm`); at most 4 configs are evaluated per
+backend: `hist_gb`, `xgboost`, `catboost`; lightgbm is quarantined, see above); at most 4 configs are evaluated per
 run (`BACKEND_TUNING_MAX_CONFIGS`). Ranking is OOF log-loss with Brier as the
 tie-break, and the report always includes the stock-defaults baseline. A config
 is saved to `data/backend_tuning.json` only when it beats the baseline by at

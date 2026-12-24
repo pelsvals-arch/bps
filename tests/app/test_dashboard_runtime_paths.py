@@ -126,6 +126,55 @@ def test_default_adapters_skips_adapters_that_fail_to_construct(monkeypatch):
     assert adapters == []
 
 
+def test_default_adapters_matches_active_bookmakers(monkeypatch):
+    from betdash.config import ACTIVE_BOOKMAKERS
+
+    constructed: list[str] = []
+
+    json_family = ModuleType("betdash.adapters.json_family")
+
+    class JsonFamilyAdapter:
+        def __init__(self, bookmaker, settings):
+            self.bookmaker = bookmaker
+            constructed.append(bookmaker)
+
+    json_family.JsonFamilyAdapter = JsonFamilyAdapter
+    marathon = ModuleType("betdash.adapters.marathon")
+
+    class MarathonAdapter:
+        def __init__(self, settings):
+            self.bookmaker = "marathon"
+            constructed.append("marathon")
+
+    marathon.MarathonAdapter = MarathonAdapter
+    winline = ModuleType("betdash.adapters.winline")
+
+    class WinlineAdapter:
+        def __init__(self, settings):
+            self.bookmaker = "winline"
+            constructed.append("winline")
+
+    winline.WinlineAdapter = WinlineAdapter
+    polymarket = ModuleType("betdash.adapters.polymarket")
+
+    class PolymarketAdapter:
+        def __init__(self, settings):
+            self.bookmaker = "polymarket"
+            constructed.append("polymarket")
+
+    polymarket.PolymarketAdapter = PolymarketAdapter
+    monkeypatch.setitem(sys.modules, "betdash.adapters.json_family", json_family)
+    monkeypatch.setitem(sys.modules, "betdash.adapters.marathon", marathon)
+    monkeypatch.setitem(sys.modules, "betdash.adapters.winline", winline)
+    monkeypatch.setitem(sys.modules, "betdash.adapters.polymarket", polymarket)
+
+    adapters = dashboard.default_adapters(object())
+
+    # doctor's ACTIVE_BOOKMAKERS must match what the worker actually polls.
+    assert constructed == list(ACTIVE_BOOKMAKERS)
+    assert [a.bookmaker for a in adapters] == list(ACTIVE_BOOKMAKERS)
+
+
 def test_default_adapters_survives_missing_json_family_symbol(monkeypatch):
     broken = ModuleType("betdash.adapters.json_family")
     monkeypatch.setitem(sys.modules, "betdash.adapters.json_family", broken)
