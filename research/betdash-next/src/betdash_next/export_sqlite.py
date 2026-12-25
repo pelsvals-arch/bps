@@ -94,6 +94,8 @@ def export_sqlite(
     if manifest_file == output:
         raise ValueError("CSV output and manifest paths must be different")
     database_hash = _sha256_file(database)
+    if database_hash != snapshot_manifest["snapshot_sha256"]:
+        raise RuntimeError("snapshot changed after manifest verification")
     uri = f"file:{quote(database.as_posix(), safe='/')}?mode=ro"
     connection = sqlite3.connect(uri, uri=True)
     connection.row_factory = sqlite3.Row
