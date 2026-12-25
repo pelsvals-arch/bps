@@ -52,14 +52,35 @@ def _canonical_key(value: Any) -> str:
 
 
 def _resolver_for(repo: Any) -> Any:
-    """Build a cross-script name resolver from the local Sackmann corpus."""
+    """Build a combined cross-script name resolver from local result sources."""
     path = getattr(repo, "path", None)
     if not path:
         return None
     try:
         from betdash.normalize.name_resolver import SackmannNameResolver
 
-        return SackmannNameResolver.from_db(path)
+        names: dict[str, str] = {}
+        with repo.connection(read_only=True) as conn:
+            # Result names are the settlement truth and must be preferred over
+            # bookmaker/Cyrillic canonical names. Fuzzy resolution to them
+            # prevents a cyrillic exact-match winner from shadowing Latin names.
+            queries = (
+                "SELECT participant_a FROM results UNION ALL SELECT participant_b FROM results",
+                "SELECT winner_name FROM sackmann_matches UNION ALL SELECT loser_name FROM sackmann_matches",
+                "SELECT value FROM canonical_events, json_each(canonical_events.participant_ids)",
+            )
+            for query in queries:
+                try:
+                    for row in conn.execute(query).fetchall():
+                        if row[0]:
+                            names.setdefault(normalize_name(str(row[0])), str(row[0]))
+                except Exception:
+                    continue
+                if names:
+                    break
+        if not names:
+            return None
+        return SackmannNameResolver(list(names.values()))
     except Exception:  # pragma: no cover - missing corpus is a normal state
         return None
 

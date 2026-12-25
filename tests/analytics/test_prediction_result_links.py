@@ -7,6 +7,8 @@ from _sqlite import sqlite_connection
 from betdash.analytics.prediction_links import link_prediction_results
 from betdash.analytics.prediction_outcomes import backfill_prediction_outcomes
 from betdash.db.repository import SCHEMA_PATH, Repository, init_db
+from betdash.normalize.models import CanonicalEvent
+from betdash.results.ingest import ResultRow
 
 
 def test_link_prediction_results_scores_outcome_when_uids_differ(tmp_path):
@@ -337,6 +339,61 @@ def test_link_prediction_results_skips_unusable_rows(tmp_path):
         )
 
     assert link_prediction_results(repo) == {"linked": 0, "skipped": 3}
+
+
+def test_resolver_prefers_result_name_over_cyrillic_canonical(tmp_path):
+    from betdash.analytics.prediction_links import _resolver_for
+
+    repo = Repository(str(tmp_path / "resolver.sqlite"))
+    repo.save_result(
+        "te:1",
+        ResultRow(
+            participant_a="Adams J.",
+            participant_b="Desai N.",
+            date="2026-12-24",
+            score="2-0",
+            league="ATP",
+        ),
+    )
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="ev1",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("адамс джасмин", "десаи н"),
+            start_at="2026-12-24T12:00:00+00:00",
+            mapping_confidence=0.99,
+        )
+    )
+
+    resolver = _resolver_for(repo)
+
+    assert resolver is not None
+    assert resolver.resolve("адамс джасмин").canonical_name == "Adams J."
+    assert resolver.resolve("десаи н").canonical_name == "Desai N."
+
+
+def test_resolver_falls_back_to_canonical_event_names(tmp_path):
+    from betdash.analytics.prediction_links import _resolver_for
+
+    repo = Repository(str(tmp_path / "resolver.sqlite"))
+    # No Sackmann corpus names; the canonical event is the source of truth.
+    repo.upsert_canonical_event(
+        CanonicalEvent(
+            event_uid="espn:e1",
+            sport="tennis",
+            league="ATP",
+            participant_ids=("Djokovic N.", "Sinner J."),
+            start_at="2026-12-24T12:00:00+00:00",
+            mapping_confidence=0.99,
+        )
+    )
+
+    resolver = _resolver_for(repo)
+
+    assert resolver is not None
+    resolved = resolver.resolve("Djokovic N.")
+    assert resolved is not None
 
 
 def test_resolver_for_returns_none_without_path():
