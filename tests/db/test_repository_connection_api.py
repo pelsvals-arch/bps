@@ -35,3 +35,43 @@ def test_connection_is_decorated_and_private_calls_are_migrated():
         if path.resolve() != repository_path and "._connect()" in path.read_text(encoding="utf-8")
     ]
     assert offenders == []
+
+
+def test_connection_bounds_sqlite_memory(tmp_path):
+    repo = Repository(str(tmp_path / "bounded.sqlite"))
+    with repo.connection() as connection:
+        page_size = int(connection.execute("PRAGMA page_size").fetchone()[0])
+        cache_pages = int(connection.execute("PRAGMA cache_size").fetchone()[0])
+        mmap_size = int(connection.execute("PRAGMA mmap_size").fetchone()[0])
+        temp_store = int(connection.execute("PRAGMA temp_store").fetchone()[0])
+    assert cache_pages * page_size == 8 * 1024 * 1024
+    assert mmap_size == 0
+    assert temp_store == 1  # FILE
+
+
+def test_connection_bounds_wal(tmp_path):
+    repo = Repository(str(tmp_path / "wal.sqlite"))
+    with repo.connection() as connection:
+        mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+        synchronous = int(connection.execute("PRAGMA synchronous").fetchone()[0])
+        journal_limit = int(connection.execute("PRAGMA journal_size_limit").fetchone()[0])
+        autocheckpoint = int(connection.execute("PRAGMA wal_autocheckpoint").fetchone()[0])
+    assert str(mode).lower() == "wal"
+    assert synchronous == 1  # NORMAL
+    assert journal_limit == 8 * 1024 * 1024
+    assert autocheckpoint == 1000
+
+
+def test_checkpoint_wal_passive_when_idle(tmp_path):
+    from betdash.db.repository import checkpoint_wal
+
+    repo = Repository(str(tmp_path / "checkpoint.sqlite"))
+    with repo.connection() as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS wal_probe (x INTEGER)")
+        connection.execute("INSERT INTO wal_probe (x) VALUES (1)")
+    row = checkpoint_wal(repo.path)
+    assert row is not None
+    busy, _wal_pages, checkpointed = row
+    assert busy == 0
+    assert checkpointed >= 0
+    assert checkpoint_wal(tmp_path / "missing.sqlite") is None

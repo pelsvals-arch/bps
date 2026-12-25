@@ -43,7 +43,7 @@ def _clean_pairs(pairs: Iterable[Pair]) -> list[Pair]:
         try:
             prob = float(p)
             actual = int(a)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
         if not math.isfinite(prob) or actual not in (0, 1):
             continue
@@ -82,7 +82,7 @@ def predict_isotonic(
     for raw in probs:
         try:
             p = float(raw)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             p = 0.5
         chosen = breakpoints[0][2]
         for lo, hi, value in breakpoints:
@@ -151,7 +151,7 @@ def predict_platt(model: Mapping[str, Any], probs: Iterable[float]) -> list[floa
     for raw in probs:
         try:
             p = float(raw)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             p = 0.5
         out.append(min(max(_sigmoid(a * _logit(p) + b), 1e-6), 1.0 - 1e-6))
     return out
@@ -164,7 +164,7 @@ def _clean_breakpoints(value: Any) -> list[tuple[float, float, float]]:
     for item in value:
         try:
             lo, hi, prob = (float(part) for part in item)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
         if not all(math.isfinite(part) for part in (lo, hi, prob)):
             continue
@@ -204,7 +204,7 @@ def migrate_calibration_checkpoint(raw: Any) -> dict[str, dict[str, Any]]:
             platt = shrink = method = None
         try:
             n = int(samples) if samples is not None else None
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             n = None
         normalized: dict[str, Any] = {"breakpoints": breakpoints, "n": n}
         if isinstance(platt, Mapping):
@@ -262,7 +262,7 @@ def _calibration_method(entry: Mapping[str, Any]) -> str:
         return "platt"
     try:
         shrink = float(entry.get("shrink") or 0.0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         shrink = 0.0
     if shrink > 0.0:
         return "isotonic_shrunk"
@@ -284,7 +284,7 @@ def _apply_spec(entry: Mapping[str, Any], prob: float) -> float:
     if method == "isotonic_shrunk":
         try:
             shrink = min(max(float(entry.get("shrink") or 0.0), 0.0), 1.0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             shrink = 0.0
         value = (1.0 - shrink) * value + shrink * raw
     return min(max(value, 1e-6), 1.0 - 1e-6)
@@ -303,7 +303,7 @@ def apply_market_calibration(
     """
     try:
         raw = float(prob)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         raw = 0.5
     if not math.isfinite(raw):
         raw = 0.5
@@ -314,7 +314,7 @@ def apply_market_calibration(
         return raw, group, 0
     try:
         samples = int(entry.get("n") or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         samples = 0
     if samples < max(0, int(min_samples)):
         return raw, group, samples
@@ -331,7 +331,7 @@ def calibration_group_counts(calibration: Mapping[str, Any] | None) -> dict[str,
             continue
         try:
             counts[str(group)] = int(entry.get("n") or 0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             counts[str(group)] = 0
     return counts
 

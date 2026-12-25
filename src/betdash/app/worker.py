@@ -32,7 +32,7 @@ from betdash.db.maintenance import (
     prune_old_snapshots,
     prune_prediction_artifacts,
 )
-from betdash.db.repository import Repository
+from betdash.db.repository import Repository, checkpoint_wal
 from betdash.ingest.collector import Collector, emit_alert
 from betdash.live.tennis_explorer import ingest_recent_results
 from betdash.logging_setup import configure_logging
@@ -48,6 +48,7 @@ _CLOSING_LINES_MINUTE = 5
 _CLV_MINUTE = 20
 _OUTCOMES_MINUTE = 35
 _MAINTENANCE_MINUTE = 40
+_WAL_CHECKPOINT_MINUTE = 50
 _CALIBRATION_DRIFT_THRESHOLD = 0.05
 _CALIBRATION_DRIFT_WINDOW_DAYS = 30
 _STORED_ECE_KEYS = ("ece", "holdout_ece", "oof_ece", "calibration_ece")
@@ -63,7 +64,7 @@ def _ece(rows) -> float | None:
         try:
             prob = float(row["model_prob"])
             actual = int(row["actual"])
-        except KeyError, TypeError, ValueError:
+        except (KeyError, TypeError, ValueError):
             continue
         if not math.isfinite(prob) or actual not in (0, 1):
             continue
@@ -130,7 +131,7 @@ def calibration_drift_report(
         if run is not None and run["metrics_json"]:
             try:
                 metrics = json.loads(run["metrics_json"])
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 metrics = {}
             if isinstance(metrics, dict):
                 for key in _STORED_ECE_KEYS:
@@ -139,7 +140,7 @@ def calibration_drift_report(
                         continue
                     try:
                         baseline_ece = float(value)
-                    except TypeError, ValueError:
+                    except (TypeError, ValueError):
                         continue
                     baseline_source = f"model_runs.{key}"
                     break
@@ -180,7 +181,7 @@ def _memory_usage_kb() -> tuple[int | None, int | None]:
                     values[key] = int(value.split()[0])
         if values.get("VmRSS") is not None:
             return values.get("VmRSS"), values.get("VmHWM")
-    except OSError, ValueError:
+    except (OSError, ValueError):
         logger.debug("worker: failed to read /proc/self/status", exc_info=True)
     try:
         import resource
@@ -228,7 +229,7 @@ def acquire_worker_lock(lock_path: Path) -> bool:
     except FileExistsError:
         try:
             pid = int(lock_path.read_text().strip())
-        except OSError, ValueError:
+        except (OSError, ValueError):
             # Corrupt/unparseable lock is treated as stale and discarded.
             lock_path.unlink(missing_ok=True)
             try:
@@ -326,6 +327,38 @@ class Worker:
             logger.exception("worker: CLV backfill failed")
             return
         logger.info("worker: CLV backfilled for %d predictions", filled)
+
+
+    def _checkpoint_wal(self) -> None:
+        """Move WAL frames into the database, then shrink the file if idle.
+
+        PASSIVE never waits on readers. TRUNCATE runs only when that call
+        reports busy=0, so the -wal file is cut back to the journal size
+        limit without blocking a live poll.
+        """
+        try:
+            row = checkpoint_wal(self.settings.db_path)
+        except sqlite3.Error:
+            logger.exception("worker: WAL checkpoint failed")
+            return
+        if row is None:
+            return
+        busy, wal_pages, checkpointed = row
+        truncated = False
+        if busy == 0 and wal_pages > 0:
+            try:
+                truncated_row = checkpoint_wal(self.settings.db_path, mode="TRUNCATE")
+            except sqlite3.Error:
+                logger.exception("worker: WAL truncate failed")
+                truncated_row = None
+            truncated = truncated_row is not None and truncated_row[0] == 0
+        logger.info(
+            "worker: WAL checkpoint passive busy=%s wal_pages=%s checkpointed=%s truncated=%s",
+            busy,
+            wal_pages,
+            checkpointed,
+            truncated,
+        )
 
     def _vacuum_if_idle(self) -> bool:
         """VACUUM only when no other connection is using the database."""
@@ -494,6 +527,15 @@ class Worker:
             self._backfill_outcomes,
             "cron",
             minute=_OUTCOMES_MINUTE,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=300,
+            replace_existing=True,
+        )
+        self.scheduler.add_job(
+            self._checkpoint_wal,
+            "cron",
+            minute=_WAL_CHECKPOINT_MINUTE,
             max_instances=1,
             coalesce=True,
             misfire_grace_time=300,

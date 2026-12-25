@@ -17,7 +17,7 @@ def _clean(pairs: Iterable[Pair]) -> list[Pair]:
             continue
         try:
             value = float(prob)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
         if value != value:  # NaN
             continue

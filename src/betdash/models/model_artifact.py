@@ -519,7 +519,7 @@ def load_model_artifact(
 def _read_sidecar_meta(checkpoint_dir: str | Path) -> dict[str, Any] | None:
     try:
         meta = json.loads(_meta_path(checkpoint_dir).read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None
     return meta if isinstance(meta, dict) else None
 

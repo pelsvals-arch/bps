@@ -31,7 +31,7 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
     else:
         try:
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             return None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
@@ -42,7 +42,7 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     try:
         result = float(value)
         return result if math.isfinite(result) else default
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return default
 
 

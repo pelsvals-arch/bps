@@ -226,7 +226,7 @@ class PolymarketAdapter:
                 continue
             try:
                 price = float(price)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
             if not (0.0 < price < 1.0):
                 continue

@@ -257,7 +257,7 @@ def load_backend_tuning(path: str | Path | None = None) -> dict[str, Any] | None
     target = tuning_path(path)
     try:
         payload = json.loads(target.read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None
     try:
         _validate_report(payload)

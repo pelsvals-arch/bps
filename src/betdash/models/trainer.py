@@ -48,6 +48,12 @@ from betdash.analytics.oof_performance import (
     oof_performance_report,
 )
 from betdash.config import Settings
+from betdash.models.limits import (
+    MAX_NEW_ROWS_PER_STEP,
+    MAX_PENDING_PREDICTION_UIDS,
+    MAX_PROCESSED_ROWS,
+    MAX_SCORE_CACHE_ENTRIES,
+)
 from betdash.db.repository import Repository, Snapshot
 from betdash.markets.consensus import consensus_prob
 from betdash.models.backend_tuning import (
@@ -205,18 +211,7 @@ MIN_OOF_TRAIN_ROWS = int(os.getenv("BETDASH_MIN_OOF_TRAIN_ROWS", "500"))
 # step never scans the whole training history.
 CHEAP_OOF_ROWS = int(os.getenv("BETDASH_CHEAP_OOF_ROWS", "200"))
 BACKEND_COMPARISON_RUN_INTERVAL = 10
-# Keep the checkpoint bounded: only the most recent resolved events need
-# their full feature dicts for warm-start metrics. All processed event uids
-# are still remembered separately so nothing is trained twice.
-MAX_PROCESSED_ROWS = 2000
-# Bound one step's work when a large backlog of results arrives; the rest is
-# picked up on the next poll because processed uids are persisted.
-MAX_NEW_ROWS_PER_STEP = 200
-# In-process cache of score distributions; they only depend on the event, the
-# model probability and the run, not on the latest odds.
-MAX_SCORE_CACHE_ENTRIES = 128
-# Deferred events kept in the pending queue; farthest events are dropped first.
-MAX_PENDING_PREDICTION_UIDS = 1000
+# Hot-path caps are defined in betdash.models.limits and re-exported above.
 MIN_SETTLED_CLV_SAMPLES = 30
 MIN_POSITIVE_CLV_AVG = 0.0
 
@@ -240,7 +235,7 @@ def build_score_distribution_rows(
     p1, p2 = event.participant_ids[0], event.participant_ids[1]
     try:
         best_of = int(features.get("best_of") or 3)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         best_of = 3
     if best_of not in (3, 5):
         best_of = 3
@@ -302,7 +297,7 @@ def _to_dt(value: str | datetime | None) -> datetime | None:
     else:
         try:
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             return None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
@@ -333,7 +328,7 @@ def _calibration_exposure(calibration: Mapping[str, Any], market: str) -> tuple[
     if isinstance(entry, Mapping):
         try:
             samples = int(entry.get("n") or 0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             samples = 0
     return group or None, samples
 
@@ -1970,7 +1965,7 @@ class Trainer:
         def _clamp(p: float) -> float:
             try:
                 p = float(p)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 return 0.5
             if not math.isfinite(p):
                 return 0.5
@@ -2387,7 +2382,7 @@ class Trainer:
                 continue
             try:
                 odds_value = float(odds)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
             p_value = stake_probability(p, row.get("market_p1"))
             if p_value <= 0.0:
@@ -2642,7 +2637,7 @@ class Trainer:
                 return None
             try:
                 num = float(val)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 return None
             return num if math.isfinite(num) else None
 
@@ -2896,7 +2891,9 @@ class Trainer:
                         event, p1_prob, run_id, now, cached_results=all_results
                     )
                     if len(self._score_cache) >= MAX_SCORE_CACHE_ENTRIES:
-                        self._score_cache.clear()
+                        # Insertion-ordered dict: drop the oldest distribution
+                        # instead of throwing away the whole cache.
+                        self._score_cache.pop(next(iter(self._score_cache)), None)
                     self._score_cache[score_key] = [dict(row) for row in event_score_rows]
                     score_rows.extend(event_score_rows)
             except Exception:

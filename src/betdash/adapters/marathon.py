@@ -478,7 +478,7 @@ def _parse_start(value: object) -> datetime | None:
         seconds = value / 1000 if abs(value) > 1e11 else float(value)
         try:
             return datetime.fromtimestamp(seconds, UTC)
-        except OverflowError, OSError, ValueError:
+        except (OverflowError, OSError, ValueError):
             return None
     if not isinstance(value, str):
         return None
@@ -496,7 +496,7 @@ def _parse_start(value: object) -> datetime | None:
 def _parse_odds(value: object) -> float | None:
     try:
         odds = float(str(value).strip().replace(",", "."))
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     if not math.isfinite(odds) or odds <= 1:
         return None
@@ -606,7 +606,7 @@ def _price_to_decimal(price: Any) -> float | None:
     try:
         n_f = float(n)
         d_f = float(d)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     if d_f == 0:
         return None

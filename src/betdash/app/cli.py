@@ -118,7 +118,7 @@ def benchmark_backends(limit: int = 1) -> None:
     if metrics is None:
         try:
             metrics = json.loads(run.get("metrics_json") or "{}")
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             metrics = {}
     if not isinstance(metrics, dict):
         metrics = {}
