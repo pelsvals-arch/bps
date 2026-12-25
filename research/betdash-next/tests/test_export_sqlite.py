@@ -102,7 +102,7 @@ def test_exporter_excludes_retirements_and_unmapped_names(tmp_path) -> None:
     connection.commit()
     connection.close()
 
-    manifest = export_sqlite(database, tmp_path / "matches.csv")
+    manifest = export_sqlite(_snapshot(database), tmp_path / "matches.csv")
     assert manifest["rows_exported"] == 0
     assert manifest["rows_skipped"]["retirement_walkover_or_non_played_match"] == 1
 
@@ -143,7 +143,7 @@ def test_exporter_includes_espn_source_by_default(tmp_path) -> None:
     connection.close()
 
     output = tmp_path / "matches.csv"
-    manifest = export_sqlite(database, output)
+    manifest = export_sqlite(_snapshot(database), output)
 
     assert manifest["rows_exported"] == 1
     assert manifest["source_filter"] == "all sources"
@@ -204,7 +204,7 @@ def test_exporter_normalizes_offset_aware_dates_to_utc_day(tmp_path) -> None:
     connection.close()
 
     output = tmp_path / "matches.csv"
-    manifest = export_sqlite(database, output)
+    manifest = export_sqlite(_snapshot(database), output)
 
     assert manifest["rows_exported"] == 1
     with output.open(encoding="utf-8", newline="") as handle:
@@ -248,7 +248,7 @@ def test_exporter_player_orientation_is_independent_of_winner(tmp_path) -> None:
     connection.close()
 
     output = tmp_path / "matches.csv"
-    manifest = export_sqlite(database, output)
+    manifest = export_sqlite(_snapshot(database), output)
     matches = load_csv(output)
 
     assert manifest["rows_exported"] == 1
@@ -286,7 +286,7 @@ def test_exporter_supports_sqlite_paths_with_uri_special_characters(tmp_path) ->
     connection.commit()
     connection.close()
 
-    manifest = export_sqlite(database, tmp_path / "matches.csv")
+    manifest = export_sqlite(_snapshot(database), tmp_path / "matches.csv")
     assert manifest["rows_exported"] == 0
 
 
@@ -298,15 +298,27 @@ def test_exporter_rejects_output_path_collisions_without_mutating_source(tmp_pat
     original = database.read_bytes()
     output = tmp_path / "matches.csv"
 
+    snapshot = _snapshot(database)
     with pytest.raises(ValueError, match="paths"):
         if collision == "csv_database":
-            export_sqlite(database, database)
+            export_sqlite(snapshot, snapshot)
         elif collision == "manifest_database":
-            export_sqlite(database, output, database)
+            export_sqlite(snapshot, output, snapshot)
         else:
-            export_sqlite(database, output, output)
+            export_sqlite(snapshot, output, output)
 
     assert database.read_bytes() == original
+
+
+def test_exporter_rejects_unverified_database_even_when_opened_read_only(tmp_path):
+    database = tmp_path / "ordinary.sqlite"
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE harmless (value TEXT)")
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(FileNotFoundError, match="snapshot manifest"):
+        export_sqlite(database, tmp_path / "matches.csv")
 
 
 def test_name_normalization_preserves_non_latin_scripts_and_diacritic_equivalence() -> None:
@@ -348,7 +360,7 @@ def test_exporter_uses_canonical_tour_when_result_league_is_tournament_name(tmp_
     connection.close()
 
     output = tmp_path / "matches.csv"
-    manifest = export_sqlite(database, output)
+    manifest = export_sqlite(_snapshot(database), output)
     with output.open(encoding="utf-8", newline="") as handle:
         row = next(csv.DictReader(handle))
 
@@ -389,7 +401,7 @@ def test_exporter_does_not_guess_when_source_tour_labels_conflict(tmp_path) -> N
     connection.commit()
     connection.close()
 
-    manifest = export_sqlite(database, tmp_path / "matches.csv")
+    manifest = export_sqlite(_snapshot(database), tmp_path / "matches.csv")
     assert manifest["tour_counts"] == {"OTHER": 1}
 
 
@@ -429,7 +441,7 @@ def test_exporter_excludes_all_rows_for_ambiguous_duplicate_event_uid(tmp_path) 
     connection.close()
 
     output = tmp_path / "matches.csv"
-    manifest = export_sqlite(database, output)
+    manifest = export_sqlite(_snapshot(database), output)
 
     assert manifest["rows_exported"] == 0
     assert manifest["rows_skipped"]["duplicate_event_uid_ambiguous"] == 2
