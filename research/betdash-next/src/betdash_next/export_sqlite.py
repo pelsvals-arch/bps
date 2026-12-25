@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
+from .snapshot_sqlite import verify_snapshot_manifest
 from .types import normalise_tour
 
 _NON_MATCH_RE = re.compile(
@@ -85,6 +86,7 @@ def export_sqlite(
     )
     if not database.is_file():
         raise FileNotFoundError(f"SQLite database not found: {database}")
+    snapshot_manifest = verify_snapshot_manifest(database)
     if output == database or manifest_file == database:
         raise ValueError("export output paths must not overwrite the source SQLite database")
     if manifest_file == output:
@@ -259,6 +261,7 @@ def export_sqlite(
         "created_at_utc": datetime.now(UTC).isoformat(),
         "source_database": database.name,
         "source_database_sha256": database_hash,
+        "snapshot_manifest_sha256": snapshot_manifest["snapshot_sha256"],
         "source_filter": source_filter or "all sources",
         "source_counts": dict(source_counts),
         "exported_source_counts": dict(exported_source_counts),
