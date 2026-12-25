@@ -6,7 +6,14 @@ import sqlite3
 import pytest
 
 from betdash_next.export_sqlite import _NON_MATCH_RE, _normalise_name, export_sqlite
+from betdash_next.snapshot_sqlite import create_snapshot
 from betdash_next.types import load_csv
+
+
+def _snapshot(database):
+    snapshot = database.with_name(f"verified-{database.name}")
+    create_snapshot(database, snapshot, min_free_bytes=0)
+    return snapshot
 
 
 def test_exporter_is_read_only_and_maps_result_names_to_canonical_ids(tmp_path) -> None:
@@ -46,7 +53,7 @@ def test_exporter_is_read_only_and_maps_result_names_to_canonical_ids(tmp_path) 
 
     before = database.read_bytes()
     output = tmp_path / "matches.csv"
-    manifest = export_sqlite(database, output)
+    manifest = export_sqlite(_snapshot(database), output)
     after = database.read_bytes()
 
     assert before == after
