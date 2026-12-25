@@ -8,6 +8,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Bump to force a fresh Actions cache when the uv layout changes.
+  UV_CACHE_VERSION: v1
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -17,50 +21,59 @@ jobs:
         python-version: ["3.14"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: "pip"
-          cache-dependency-path: pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+          cache-suffix: ${{ env.UV_CACHE_VERSION }}-py${{ matrix.python-version }}-dev
+      - name: Set up Python
+        run: uv python install ${{ matrix.python-version }}
       - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e '.[dev,api]'
+        run: uv pip install --system -e '.[dev,api]'
       - name: Ruff check
-        run: ruff check src tests scripts
+        run: uvx ruff check src tests scripts
       - name: Ruff format
-        run: ruff format --check src tests scripts
+        run: uvx ruff format --check src tests scripts
       - name: Pyright (basic)
-        run: pyright
+        run: uvx pyright
       - name: Pytest + coverage
-        run: pytest -q -m "not slow"
+        run: uv run --no-project pytest -q -m "not slow"
       - name: Pip audit
-        run: make audit PIP_AUDIT=pip-audit
+        run: make audit PIP_AUDIT="uvx pip-audit"
+      - name: Prune uv cache for CI
+        if: always()
+        run: uv cache prune --ci
 
   slow:
-    # Optional job for tests marked @pytest.mark.slow. The suite may contain none:
-    # pytest exits with code 5 when no tests are collected, which we treat as a
-    # successful, explicitly reported no-op instead of a CI failure.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.14"
-          cache: "pip"
-          cache-dependency-path: pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+          cache-suffix: ${{ env.UV_CACHE_VERSION }}-py3.14-dev
+      - name: Set up Python
+        run: uv python install 3.14
       - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e '.[dev,api]'
+        run: uv pip install --system -e '.[dev,api]'
       - name: Pytest (slow)
         run: |
           set +e
-          pytest -q -m slow --no-cov
+          uv run --no-project pytest -q -m slow --no-cov
           code=$?
           if [ "$code" -eq 5 ]; then
             echo "::notice::No tests marked slow; nothing to run."
             exit 0
           fi
           exit "$code"
+      - name: Prune uv cache for CI
+        if: always()
+        run: uv cache prune --ci
