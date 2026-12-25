@@ -242,6 +242,18 @@ def runs(
     return out
 
 
+@app.get("/betting-training")
+def betting_training(
+    holdout_days: int = Query(default=60, ge=7, le=365),
+    settings_path: str | None = Query(default=None, alias="db_path"),
+) -> dict[str, Any]:
+    """Research-only matched-subset GO/NO_GO betting-training report."""
+    settings = Settings(db_path=settings_path) if settings_path else Settings()
+    from betdash.analytics.betting_training import matched_subset_report
+
+    return matched_subset_report(_repo(settings), holdout_days=holdout_days)
+
+
 @app.get("/metrics")
 def metrics(
     settings_path: str | None = Query(default=None, alias="db_path"),

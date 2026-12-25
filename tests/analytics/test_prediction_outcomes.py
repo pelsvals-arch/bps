@@ -514,3 +514,211 @@ def test_backfill_outcomes_commits_in_short_chunks(tmp_path, monkeypatch):
     assert len(prediction_outcomes(repo)) == 5
     # Re-running still re-settles every row (result corrections must propagate).
     assert backfill_prediction_outcomes(repo)["settled"] == 5
+
+
+def test_participant_side_wrong_participant_count():
+    row = {
+        "participant_a": "Roger Federer",
+        "participant_b": "Novak Djokovic",
+        "score": "6-4 6-4",
+        "source": "test",
+    }
+    assert prediction_outcomes_module._participant_side(["name:A"], row) is None
+
+
+def test_participant_side_empty_participant_a():
+    row = {
+        "participant_a": "",
+        "participant_b": "Novak Djokovic",
+        "score": "6-4 6-4",
+        "source": "test",
+    }
+    assert prediction_outcomes_module._participant_side(["name:A", "name:B"], row) is None
+
+
+def test_participant_side_ambiguous_canonical():
+    row = {
+        "participant_a": "Roger Federer",
+        "participant_b": "Roger Federer",
+        "score": "6-4 6-4",
+        "source": "test",
+    }
+    assert (
+        prediction_outcomes_module._participant_side(
+            ["name:Roger Federer", "name:Roger Federer"], row
+        )
+        is None
+    )
+
+
+def test_participant_side_resolver_comparison_fails():
+    class WrongResolver:
+        def resolve(self, key):
+            return SimpleNamespace(canonical_name="canonical " + key)
+
+    row = {
+        "participant_a": "Some Other Player",
+        "participant_b": "Another Player",
+        "score": "6-4 6-4",
+        "source": "test",
+    }
+    assert (
+        prediction_outcomes_module._participant_side(
+            ["name:Roger Federer", "name:Novak Djokovic"], row, WrongResolver(), {}
+        )
+        is None
+    )
+
+
+def test_line_actual_invalid_market():
+    assert (
+        prediction_outcomes_module._line_actual("set_handicap", 1.5, "p1", SimpleNamespace(), "p1")
+        is None
+    )
+
+
+def test_line_actual_invalid_line():
+    assert (
+        prediction_outcomes_module._line_actual(
+            "total_games", "not a number", "over", SimpleNamespace(), "p1"
+        )
+        is None
+    )
+
+
+def test_line_actual_non_finite_line():
+    assert (
+        prediction_outcomes_module._line_actual(
+            "total_games", float("inf"), "over", SimpleNamespace(), "p1"
+        )
+        is None
+    )
+
+
+class _Row:
+    def __init__(self, **kwargs):
+        self._data = kwargs
+
+    def __getitem__(self, key):
+        return self._data[key]
+
+
+def test_line_actual_unreliable_score():
+    row = _Row(comment="RET", score="6-4 3-2 RET")
+    assert prediction_outcomes_module._line_actual("total_games", 20.5, "over", row, "p1") is None
+
+
+def test_line_failure_reason_invalid_line():
+    assert (
+        prediction_outcomes_module._line_failure_reason(
+            "total_games", "not a number", "over", SimpleNamespace(), "p1"
+        )
+        == "invalid_line"
+    )
+
+
+def test_line_failure_reason_non_finite():
+    assert (
+        prediction_outcomes_module._line_failure_reason(
+            "total_games", float("inf"), "over", SimpleNamespace(), "p1"
+        )
+        == "invalid_line"
+    )
+
+
+def test_line_failure_reason_unreliable_score():
+    row = _Row(comment="RET", score="6-4 3-2 RET")
+    assert (
+        prediction_outcomes_module._line_failure_reason("total_games", 20.5, "over", row, "p1")
+        == "unreliable_score"
+    )
+
+
+def test_unknown_winner_reason(tmp_path):
+    repo = _seed(tmp_path / "unknown-winner.db", score="unparseable")
+    report = backfill_prediction_outcomes(repo)
+    assert report["skipped_by_reason"] == {"unknown_winner": 1}
+
+
+def test_pair_mismatch_line_market(tmp_path):
+    repo = _seed_line(
+        tmp_path / "pair-mismatch-line.db",
+        market="total_games",
+        outcome="over",
+        line=20.5,
+        score="6-4 6-4",
+        result_a="Someone Else",
+        result_b="Another Player",
+    )
+    report = backfill_prediction_outcomes(repo)
+    assert report["skipped_by_reason"] == {"pair_mismatch": 1}
+
+
+def test_pair_mismatch_line_market_with_resolver(tmp_path, monkeypatch):
+    class WrongResolver:
+        def resolve(self, key):
+            return SimpleNamespace(canonical_name="unrelated")
+
+    monkeypatch.setattr(prediction_outcomes_module, "_resolver_for", lambda _repo: WrongResolver())
+    repo = _seed_line(
+        tmp_path / "pair-mismatch-resolver.db",
+        market="total_games",
+        outcome="over",
+        line=20.5,
+        score="6-4 6-4",
+        result_a="Someone Else",
+        result_b="Another Player",
+    )
+    report = backfill_prediction_outcomes(repo)
+    assert report["skipped_by_reason"] == {"pair_mismatch": 1}
+
+
+def test_invalid_probability_reason(tmp_path):
+    repo = _seed(tmp_path / "invalid-prob.db", model_prob="invalid")
+    report = backfill_prediction_outcomes(repo)
+    assert report["skipped_by_reason"] == {"invalid_probability": 1}
+
+
+def test_line_actual_unreliable_score_forced(monkeypatch):
+    monkeypatch.setattr(
+        prediction_outcomes_module, "parse_tennis_score", lambda *args, **kwargs: None
+    )
+    row = _Row(comment="", score="anything")
+    assert prediction_outcomes_module._line_actual("total_games", 20.5, "over", row, "p1") is None
+
+
+def test_line_failure_reason_unreliable_score_forced(monkeypatch):
+    monkeypatch.setattr(
+        prediction_outcomes_module, "parse_tennis_score", lambda *args, **kwargs: None
+    )
+    row = _Row(comment="", score="anything")
+    assert (
+        prediction_outcomes_module._line_failure_reason("total_games", 20.5, "over", row, "p1")
+        == "unreliable_score"
+    )
+
+
+class _RowNoComment:
+    def __getitem__(self, key):
+        if key == "comment":
+            raise KeyError("comment")
+        return ""
+
+
+def test_line_actual_comment_key_error(monkeypatch):
+    monkeypatch.setattr(
+        prediction_outcomes_module, "parse_tennis_score", lambda *args, **kwargs: None
+    )
+    row = _RowNoComment()
+    assert prediction_outcomes_module._line_actual("total_games", 20.5, "over", row, "p1") is None
+
+
+def test_line_failure_reason_comment_key_error(monkeypatch):
+    monkeypatch.setattr(
+        prediction_outcomes_module, "parse_tennis_score", lambda *args, **kwargs: None
+    )
+    row = _RowNoComment()
+    assert (
+        prediction_outcomes_module._line_failure_reason("total_games", 20.5, "over", row, "p1")
+        == "unreliable_score"
+    )

@@ -671,6 +671,24 @@ class Trainer:
         edge_verdict = metrics.get("edge_verdict") if isinstance(metrics, dict) else None
         gate = edge_gate_payload(edge_verdict, settled_clv_summary, min_n=MIN_SETTLED_CLV_SAMPLES)
 
+        betting_training_report: dict[str, Any]
+        try:
+            from betdash.analytics.betting_training import matched_subset_report
+
+            betting_training_report = matched_subset_report(
+                self.repo,
+                holdout_days=max(int(getattr(self.settings, "holdout_days", 60) or 60), 7),
+            )
+        except Exception:
+            logger.debug("maintenance: matched-subset betting gate failed", exc_info=True)
+            betting_training_report = {
+                "gate": "NO_GO",
+                "gate_reasons": ["matched_subset_report_failed"],
+                "matched_matches": 0,
+                "matched_pairs": 0,
+                "cluster_count": 0,
+            }
+
         report = {
             "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "duration_seconds": round(time.perf_counter() - started, 3),
@@ -690,6 +708,7 @@ class Trainer:
             "clv_gate": gate["clv_gate"],
             "gate": gate["gate"],
             "gate_reasons": gate["gate_reasons"],
+            "betting_training": betting_training_report,
             "metrics": metrics,
             "settled_clv": settled_clv_summary,
             "rows": len(maintenance_rows),

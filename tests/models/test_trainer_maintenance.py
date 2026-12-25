@@ -121,6 +121,8 @@ def test_run_maintenance_includes_settled_clv_summary(tmp_path, monkeypatch):
     report = t.run_maintenance()
     assert report["settled_clv"]["match_winner"]["n"] == 1
     assert report["settled_clv"]["match_winner"]["avg_clv"] == 0.02
+    assert "betting_training" in report
+    assert report["betting_training"]["gate"] == "NO_GO"
 
 
 def test_run_maintenance_records_oof_errors(tmp_path, monkeypatch):

@@ -223,6 +223,17 @@ def maintenance_report_cmd() -> None:
         typer.echo("Нет отчёта maintenance")
 
 
+@app.command("betting-training")
+def betting_training_cmd(
+    holdout_days: int = typer.Option(60, "--holdout-days", min=7, max=365),
+) -> None:
+    """Research-only matched-subset GO/NO_GO betting-training report."""
+    from betdash.analytics.betting_training import matched_subset_report
+
+    report = matched_subset_report(_repo(), holdout_days=holdout_days)
+    typer.echo(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+
+
 @app.command("edge-status")
 def edge_status_cmd() -> None:
     """Show whether the model has proven edge over the market (read-only)."""
