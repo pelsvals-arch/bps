@@ -72,7 +72,9 @@ def _clean_name(value: str) -> str:
     return text
 
 
-@lru_cache(maxsize=512)
+# Fuzzy resolution scans the whole candidate corpus per query; a 512-entry
+# cache thrashes on real 8k+ name corpuses and costs minutes per linker pass.
+@lru_cache(maxsize=32768)
 def _norm_forms(text: str) -> tuple[str, ...]:
     t = normalize_name(text)
     t = translit_cyrillic(t)
@@ -133,6 +135,27 @@ def _all_token_sets(text: str) -> list[set[str]]:
         if toks:
             out.append(set(toks))
     return out
+
+
+_FUZZY_THRESHOLD = 0.86
+# SequenceMatcher ratio <= 2*min(len)/(len(a)+len(b)); skip pairs whose length
+# spread alone makes the fuzzy threshold unreachable.
+_MAX_LEN_SPREAD = 2.0 / _FUZZY_THRESHOLD - 1.0
+
+
+@lru_cache(maxsize=131072)
+def _token_ratio(a: str, b: str) -> float:
+    """Cached SequenceMatcher ratio; queries repeat heavily across corpuses."""
+    return SequenceMatcher(None, a, b).ratio()
+
+
+def _fuzzy_token_equal(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    if len(long) > _MAX_LEN_SPREAD * len(short):
+        return False
+    return _token_ratio(short, long) >= _FUZZY_THRESHOLD
 
 
 def _initial_compatible(a: str, b: str) -> bool:
@@ -328,8 +351,7 @@ class SackmannNameResolver:
                     1
                     for qt in qset
                     if any(
-                        qt == ct
-                        or SequenceMatcher(None, qt, ct).ratio() >= 0.86
+                        _fuzzy_token_equal(qt, ct)
                         or (len(qt) == 1 and len(ct) == 1 and _initial_compatible(qt, ct))
                         for ct in cset
                     )
@@ -337,9 +359,7 @@ class SackmannNameResolver:
                 has_initial = any(len(token) == 1 for token in qset)
                 multi_q = [token for token in qset if len(token) > 1]
                 matched_multi = sum(
-                    1
-                    for qt in multi_q
-                    if any(qt == ct or SequenceMatcher(None, qt, ct).ratio() >= 0.86 for ct in cset)
+                    1 for qt in multi_q if any(_fuzzy_token_equal(qt, ct) for ct in cset)
                 )
                 if multi_q and matched_multi == 0:
                     continue
@@ -348,7 +368,7 @@ class SackmannNameResolver:
                 if len(qset) >= 2 and matched < (1 if has_initial else 2):
                     continue  # pragma: no cover - a found candidate always matches one token
                 overlap = matched / max(1, len(qset) + len(cset) - matched)
-                sm = SequenceMatcher(None, " ".join(sorted(qset)), " ".join(sorted(cset))).ratio()
+                sm = _token_ratio(" ".join(sorted(qset)), " ".join(sorted(cset)))
                 s0 = max(sm, overlap)
                 # surname/initial heuristics
                 if len(qtoks) == 2 and len(ctoks) == 2:
@@ -356,7 +376,7 @@ class SackmannNameResolver:
                     matched_surname = False
                     for q_surname, q_initial in ((qtoks[0], qtoks[1]), (qtoks[1], qtoks[0])):
                         for c_surname, c_other in ((c1, c2), (c2, c1)):
-                            if SequenceMatcher(None, q_surname, c_surname).ratio() < 0.86:
+                            if not _fuzzy_token_equal(q_surname, c_surname):
                                 continue
                             if (
                                 len(q_initial) == 1

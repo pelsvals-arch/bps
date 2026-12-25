@@ -191,5 +191,29 @@ def test_norm_forms_is_cached_for_repeated_input() -> None:
     assert isinstance(first, tuple)
 
 
+def test_fuzzy_token_equal_matches_sequence_matcher_threshold() -> None:
+    from difflib import SequenceMatcher
+
+    from betdash.normalize.name_resolver import _fuzzy_token_equal
+
+    tokens = ("sanchez", "sanches", "s", "a", "martinez", "martines", "djokovic", "dzhokovich")
+    for a in tokens:
+        for b in tokens:
+            expected = a == b or SequenceMatcher(None, a, b).ratio() >= 0.86
+            assert _fuzzy_token_equal(a, b) is expected
+
+
+def test_resolve_reuses_norm_forms_across_large_corpus() -> None:
+    """Fuzzy resolution across >512 corpus names must not thrash the norm cache."""
+    from betdash.normalize.name_resolver import SackmannNameResolver
+
+    names = [f"Surname{i} Player{i}" for i in range(600)]
+    resolver = SackmannNameResolver(names)
+    _norm_forms.cache_clear()
+    for i in range(0, 20):
+        resolver.resolve(f"Surname{i} Plyr{i}")
+    assert _norm_forms.cache_info().hits > 0
+
+
 def test_norm_forms_different_input_returns_different_result() -> None:
     assert _norm_forms("Ivanov Ivan") != _norm_forms("Petrov Petr")
