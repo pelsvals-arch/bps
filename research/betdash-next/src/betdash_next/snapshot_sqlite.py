@@ -41,6 +41,60 @@ def _schema_fingerprint(connection: sqlite3.Connection) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+
+def verify_snapshot_manifest(
+    snapshot_path: str | Path,
+    manifest_path: str | Path | None = None,
+) -> dict:
+    """Fail closed unless the file matches a valid, standalone snapshot manifest."""
+    snapshot = Path(snapshot_path).expanduser().resolve()
+    manifest = (
+        Path(manifest_path).expanduser().resolve()
+        if manifest_path
+        else snapshot.with_suffix(snapshot.suffix + ".manifest.json")
+    )
+    if not snapshot.is_file():
+        raise FileNotFoundError(f"SQLite snapshot not found: {snapshot}")
+    if not manifest.is_file():
+        raise FileNotFoundError(f"snapshot manifest not found: {manifest}")
+    try:
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"snapshot manifest is unreadable: {manifest}") from exc
+    required = {
+        "manifest_version",
+        "snapshot_name",
+        "snapshot_sha256",
+        "snapshot_size_bytes",
+        "schema_sha256",
+        "integrity_check",
+        "backup_method",
+    }
+    if not isinstance(payload, dict) or not required.issubset(payload):
+        raise ValueError("snapshot manifest is missing required provenance fields")
+    if payload["manifest_version"] != "1":
+        raise ValueError("unsupported snapshot manifest version")
+    if payload["snapshot_name"] != snapshot.name:
+        raise ValueError("snapshot manifest names a different database file")
+    if payload["integrity_check"] != "ok" or payload["backup_method"] != "sqlite3.Connection.backup":
+        raise ValueError("manifest does not certify a validated Online Backup API snapshot")
+    if payload["snapshot_size_bytes"] != snapshot.stat().st_size:
+        raise ValueError("snapshot size does not match its manifest")
+    if payload["snapshot_sha256"] != _sha256(snapshot):
+        raise ValueError("snapshot SHA-256 does not match its manifest")
+
+    connection = sqlite3.connect(_sqlite_uri(snapshot), uri=True, timeout=30)
+    try:
+        connection.execute("PRAGMA query_only = ON")
+        integrity_rows = [row[0] for row in connection.execute("PRAGMA integrity_check")]
+        if integrity_rows != ["ok"]:
+            raise ValueError(f"snapshot integrity_check failed: {integrity_rows!r}")
+        if payload["schema_sha256"] != _schema_fingerprint(connection):
+            raise ValueError("snapshot schema fingerprint does not match its manifest")
+    finally:
+        connection.close()
+    return payload
+
 def create_snapshot(
     source_path: str | Path,
     snapshot_path: str | Path,
