@@ -10,17 +10,21 @@ concurrency:
 
 env:
   # Bump when the cache layout or install strategy changes.
-  UV_CACHE_VERSION: v2
+  UV_CACHE_VERSION: v3
   # Avoid hardlink failures across cache restore boundaries on Actions.
   UV_LINK_MODE: copy
+  # Shared by every job so parallel runners restore the same wheel archive.
+  # Format: version-python-extras. Do not put the job name here.
+  UV_CACHE_SUFFIX: v3-py3.14-dev-api
 
 jobs:
-  test:
+  # ---------------------------------------------------------------------------
+  # Parallel jobs. All restore the same uv cache key; only `test` prunes before
+  # save so concurrent writers do not race on a cleaned archive.
+  # ---------------------------------------------------------------------------
+
+  lint:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.14"]
     steps:
       - uses: actions/checkout@v4
 
@@ -28,14 +32,11 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          python-version: ${{ matrix.python-version }}
-          # Invalidate when the lock or declared deps change.
+          python-version: "3.14"
           cache-dependency-glob: |
             uv.lock
             pyproject.toml
-          # Version + Python + which extras we install. Bump UV_CACHE_VERSION
-          # to force a cold cache without editing the lockfile.
-          cache-suffix: ${{ env.UV_CACHE_VERSION }}-py${{ matrix.python-version }}-dev-api
+          cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
 
       - name: Sync project (frozen lock)
         run: uv sync --frozen --extra dev --extra api
@@ -49,21 +50,55 @@ jobs:
       - name: Pyright (basic)
         run: uv run pyright
 
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.14"
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+          cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
+
+      - name: Sync project (frozen lock)
+        run: uv sync --frozen --extra dev --extra api
+
       - name: Pytest + coverage
         run: uv run pytest -q -m "not slow"
 
-      - name: Pip audit
-        run: uv run pip-audit
-
-      # Drop source distributions and temporary build artifacts before setup-uv
-      # saves the cache. Keeps the Actions archive small and stable.
+      # Own the cache write hygiene: prune once so parallel jobs do not race.
       - name: Prune uv cache for CI
         if: always()
         run: uv cache prune --ci
 
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.14"
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+          cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
+
+      - name: Sync project (frozen lock)
+        run: uv sync --frozen --extra dev --extra api
+
+      - name: Pip audit
+        run: uv run pip-audit
+
   slow:
-    # Optional job for @pytest.mark.slow. Exit code 5 (no tests collected)
-    # is treated as success.
+    # Optional @pytest.mark.slow suite. Exit code 5 (nothing collected) = ok.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -77,8 +112,7 @@ jobs:
           cache-dependency-glob: |
             uv.lock
             pyproject.toml
-          # Same suffix as the test job so both share one Actions cache entry.
-          cache-suffix: ${{ env.UV_CACHE_VERSION }}-py3.14-dev-api
+          cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
 
       - name: Sync project (frozen lock)
         run: uv sync --frozen --extra dev --extra api
@@ -93,7 +127,3 @@ jobs:
             exit 0
           fi
           exit "$code"
-
-      - name: Prune uv cache for CI
-        if: always()
-        run: uv cache prune --ci
