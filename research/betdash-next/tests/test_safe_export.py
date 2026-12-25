@@ -55,3 +55,21 @@ def test_safe_export_cli_accepts_verified_snapshot(tmp_path, capsys):
     assert payload["rows_exported"] == 0
     assert payload["snapshot_manifest_sha256"] == verify_snapshot_manifest(snapshot)["snapshot_sha256"]
     assert output.is_file()
+    export_manifest = json.loads(output.with_suffix(".manifest.json").read_text(encoding="utf-8"))
+    assert export_manifest["snapshot_manifest_sha256"] == payload["snapshot_manifest_sha256"]
+
+
+def test_safe_export_cli_rejects_manifest_for_another_snapshot(tmp_path):
+    source = tmp_path / "source.sqlite"
+    _source_db(source)
+    first = tmp_path / "first.sqlite"
+    second = tmp_path / "second.sqlite"
+    create_snapshot(source, first, min_free_bytes=0)
+    create_snapshot(source, second, min_free_bytes=0)
+
+    with pytest.raises(ValueError, match="different database file"):
+        main([
+            "--db", str(first),
+            "--snapshot-manifest", str(second.with_suffix(".sqlite.manifest.json")),
+            "--output", str(tmp_path / "matches.csv"),
+        ])
