@@ -78,6 +78,8 @@ def export_sqlite(
     output_csv: str | Path,
     manifest_path: str | Path | None = None,
     source_filter: str | None = None,
+    *,
+    snapshot_manifest_path: str | Path | None = None,
 ) -> dict:
     database = Path(db_path).expanduser().resolve()
     output = Path(output_csv).expanduser().resolve()
@@ -86,7 +88,7 @@ def export_sqlite(
     )
     if not database.is_file():
         raise FileNotFoundError(f"SQLite database not found: {database}")
-    snapshot_manifest = verify_snapshot_manifest(database)
+    snapshot_manifest = verify_snapshot_manifest(database, snapshot_manifest_path)
     if output == database or manifest_file == database:
         raise ValueError("export output paths must not overwrite the source SQLite database")
     if manifest_file == output:
@@ -306,8 +308,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db", required=True, help="Path to a separate SQLite snapshot (read-only)")
     parser.add_argument("--output", required=True, help="Output canonical CSV path")
     parser.add_argument("--manifest", help="Output JSON manifest path")
+    parser.add_argument("--snapshot-manifest", help="Snapshot provenance manifest; defaults beside --db")
     parser.add_argument("--source", help="Optional result source substring filter; default exports all sources")
     args = parser.parse_args(argv)
-    manifest = export_sqlite(args.db, args.output, args.manifest, args.source)
+    manifest = export_sqlite(
+        args.db,
+        args.output,
+        args.manifest,
+        args.source,
+        snapshot_manifest_path=args.snapshot_manifest,
+    )
     print(json.dumps(manifest, indent=2, ensure_ascii=False))
     return 0
