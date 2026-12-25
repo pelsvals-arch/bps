@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
         else Path(args.output).expanduser().resolve().with_suffix(".manifest.json")
     )
     export_manifest_path.write_text(
-        json.dumps(export_manifest, indent=2, ensure_ascii=False) + "\\n",
+        json.dumps(export_manifest, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     print(json.dumps(export_manifest, indent=2, ensure_ascii=False))
