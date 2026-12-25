@@ -18,7 +18,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", help="Optional result source substring filter")
     args = parser.parse_args(argv)
 
-    export_manifest = export_sqlite(args.db, args.output, args.manifest, args.source)
+    export_manifest = export_sqlite(
+        args.db,
+        args.output,
+        args.manifest,
+        args.source,
+        snapshot_manifest_path=args.snapshot_manifest,
+    )
     export_manifest_path = (
         Path(args.manifest).expanduser().resolve()
         if args.manifest
