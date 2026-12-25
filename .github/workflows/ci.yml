@@ -9,8 +9,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Bump to force a fresh Actions cache when the uv layout changes.
-  UV_CACHE_VERSION: v1
+  # Bump when the cache layout or install strategy changes.
+  UV_CACHE_VERSION: v2
+  # Avoid hardlink failures across cache restore boundaries on Actions.
+  UV_LINK_MODE: copy
 
 jobs:
   test:
@@ -21,59 +23,77 @@ jobs:
         python-version: ["3.14"]
     steps:
       - uses: actions/checkout@v4
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          python-version: ${{ matrix.python-version }}
+          # Invalidate when the lock or declared deps change.
           cache-dependency-glob: |
             uv.lock
             pyproject.toml
-          cache-suffix: ${{ env.UV_CACHE_VERSION }}-py${{ matrix.python-version }}-dev
-      - name: Set up Python
-        run: uv python install ${{ matrix.python-version }}
-      - name: Install
-        run: uv pip install --system -e '.[dev,api]'
+          # Version + Python + which extras we install. Bump UV_CACHE_VERSION
+          # to force a cold cache without editing the lockfile.
+          cache-suffix: ${{ env.UV_CACHE_VERSION }}-py${{ matrix.python-version }}-dev-api
+
+      - name: Sync project (frozen lock)
+        run: uv sync --frozen --extra dev --extra api
+
       - name: Ruff check
-        run: uvx ruff check src tests scripts
+        run: uv run ruff check src tests scripts
+
       - name: Ruff format
-        run: uvx ruff format --check src tests scripts
+        run: uv run ruff format --check src tests scripts
+
       - name: Pyright (basic)
-        run: uvx pyright
+        run: uv run pyright
+
       - name: Pytest + coverage
-        run: uv run --no-project pytest -q -m "not slow"
+        run: uv run pytest -q -m "not slow"
+
       - name: Pip audit
-        run: make audit PIP_AUDIT="uvx pip-audit"
+        run: uv run pip-audit
+
+      # Drop source distributions and temporary build artifacts before setup-uv
+      # saves the cache. Keeps the Actions archive small and stable.
       - name: Prune uv cache for CI
         if: always()
         run: uv cache prune --ci
 
   slow:
+    # Optional job for @pytest.mark.slow. Exit code 5 (no tests collected)
+    # is treated as success.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          python-version: "3.14"
           cache-dependency-glob: |
             uv.lock
             pyproject.toml
-          cache-suffix: ${{ env.UV_CACHE_VERSION }}-py3.14-dev
-      - name: Set up Python
-        run: uv python install 3.14
-      - name: Install
-        run: uv pip install --system -e '.[dev,api]'
+          # Same suffix as the test job so both share one Actions cache entry.
+          cache-suffix: ${{ env.UV_CACHE_VERSION }}-py3.14-dev-api
+
+      - name: Sync project (frozen lock)
+        run: uv sync --frozen --extra dev --extra api
+
       - name: Pytest (slow)
         run: |
           set +e
-          uv run --no-project pytest -q -m slow --no-cov
+          uv run pytest -q -m slow --no-cov
           code=$?
           if [ "$code" -eq 5 ]; then
             echo "::notice::No tests marked slow; nothing to run."
             exit 0
           fi
           exit "$code"
+
       - name: Prune uv cache for CI
         if: always()
         run: uv cache prune --ci
