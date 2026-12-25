@@ -310,6 +310,16 @@ class SackmannNameResolver:
                 continue  # pragma: no cover - indexed candidates always have tokens
             ctoks = norm_tokens(cand)
             score = 0.0
+            # Cyrillic full name vs Latin surname/initial result name:
+            # transliterate the query and compare exact surname to candidate
+            # first/last token. This is deliberately limited to mixed-script
+            # queries so Latin/Latin tests remain strict.
+            if any("а" <= ch <= "я" or ch == "ё" for ch in name.casefold()):
+                cyr_surname = translit_cyrillic(normalize_name(name)).split()
+                for candidate_token in ctoks:
+                    if cyr_surname and cyr_surname[0] == candidate_token:
+                        score = 0.94
+                        break
             for qset in q_sets:
                 qtoks = sorted(qset)
                 # Fuzzy token matching handles transliteration and typo variants

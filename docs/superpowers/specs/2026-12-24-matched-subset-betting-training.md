@@ -66,19 +66,25 @@ It consumes existing repository predictions/results/links/snapshots and returns:
 - `bootstrap_unit`, `bootstrap_samples`, `cluster_count`
 - `gate`, `gate_reasons`
 
-## Current evidence (2026-12-24)
+## Current evidence (2026-12-25)
 
-Real 60-day report from the current local SQLite:
+Real 60-day report from the current local SQLite after fixing result-name resolution and
+running `link_prediction_results` (links 588 → 945):
 
 - `gate`: `NO_GO`
-- matched matches: 152
-- matched pairs: 304
-- excluded: 4976 `no_result_link`, 178 low coverage, 121 not pre-match, 107 invalid odds/probability, 22 no result, 4 ambiguous links
-- model log-loss: 0.690306
-- market log-loss: 0.625534
-- settled CLV: n=298, avg=-0.019528
+- matched matches: 219
+- matched pairs: 438
+- excluded: 4613 `no_result_link`, 274 low coverage, 167 not pre-match, 152 invalid odds/probability, 12 no result, 7 ambiguous links
+- model log-loss: 0.706094
+- market log-loss: 0.527867
+- bootstrap delta log-loss (market − model): mean −0.178689, CI [−0.253349, −0.104642]
+- settled CLV: n=432, avg=-0.019136
 
-The gate does not pass and must not trigger deployment or staking. Increasing market odds coverage and resolved links is prerequisite to a future GO result.
+Linking is near saturation: ~4858 remaining unlinked events have no surname overlap with
+results within ±1 day, so more result coverage (not looser name matching) is needed to grow
+the matched subset. On the matched holdout, blending `model_prob` toward `market_prob`
+monotonically lowers log-loss and pure market is best, i.e. the current model adds no
+incremental edge. The gate does not pass and must not trigger deployment or staking.
 
 ## Non-goals
 
