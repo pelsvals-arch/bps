@@ -58,8 +58,8 @@ Snapshot and export outputs should live outside the Git working tree. Do not upl
 ## Evidence status
 
 - Synthetic unit tests verify contracts and temporal logic; they do not establish tennis forecasting skill.
-- The initial snapshot implementation previously passed isolated CI. The later exporter API guard and its expanded tests are not yet confirmed green on the latest candidate commit.
-- The latest research branch is 20 commits ahead and 1 commit behind main. It is intentionally not force-synchronized; root main remains untouched.
+- Latest observed GitHub Actions on candidate head `bc1092a950892868c504ea198658fc1440de7bdc`: both repository CI and isolated BetDash Next CI completed successfully on 2026-12-25.
+- The research branch is 21 commits ahead and 1 commit behind main (comparison checked 2026-12-25). It is intentionally not force-synchronized; root main remains untouched.
 - Real-data benchmark, market-matched comparison and local replay are pending a user-created snapshot.
 - Candidate and baseline must be evaluated on identical eligible matches, timestamps and information sets before any integration decision.
 
