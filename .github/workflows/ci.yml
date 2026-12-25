@@ -8,21 +8,32 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# ---------------------------------------------------------------------------
+# Cache invalidation layers (narrow → broad)
+#
+# 1. Dependency content — setup-uv hashes files in cache-dependency-glob.
+#    We key only on uv.lock: install is `uv sync --frozen`, so the lock is the
+#    sole source of resolved versions. Editing pyproject tool config, docs, or
+#    README must NOT bust the wheel cache.
+#
+# 2. Resolution profile — UV_CACHE_SUFFIX carries Python + extras. Same lock
+#    with different `--extra` sets produces different site-packages; they must
+#    not share an Actions archive.
+#
+# 3. Layout / policy — bump UV_CACHE_VERSION when prune rules, link mode, or
+#    job topology change, without waiting for a lockfile edit.
+#
+# Writes: only `test` saves the cache (save-cache: true). Sibling jobs restore
+# the same key but set save-cache: false so parallel runs cannot race on save.
+# ---------------------------------------------------------------------------
 env:
-  # Bump when the cache layout or install strategy changes.
-  UV_CACHE_VERSION: v3
-  # Avoid hardlink failures across cache restore boundaries on Actions.
+  UV_CACHE_VERSION: v4
   UV_LINK_MODE: copy
-  # Shared by every job so parallel runners restore the same wheel archive.
-  # Format: version-python-extras. Do not put the job name here.
-  UV_CACHE_SUFFIX: v3-py3.14-dev-api
+  UV_PYTHON: "3.14"
+  UV_EXTRAS: dev-api
+  UV_CACHE_SUFFIX: v4-py3.14-dev-api
 
 jobs:
-  # ---------------------------------------------------------------------------
-  # Parallel jobs. All restore the same uv cache key; only `test` prunes before
-  # save so concurrent writers do not race on a cleaned archive.
-  # ---------------------------------------------------------------------------
-
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -32,11 +43,12 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          python-version: "3.14"
+          python-version: ${{ env.UV_PYTHON }}
           cache-dependency-glob: |
             uv.lock
-            pyproject.toml
           cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
+          restore-cache: true
+          save-cache: false
 
       - name: Sync project (frozen lock)
         run: uv sync --frozen --extra dev --extra api
@@ -59,11 +71,13 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          python-version: "3.14"
+          python-version: ${{ env.UV_PYTHON }}
           cache-dependency-glob: |
             uv.lock
-            pyproject.toml
           cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
+          restore-cache: true
+          # Sole writer: prune then save a clean archive for the next run.
+          save-cache: true
 
       - name: Sync project (frozen lock)
         run: uv sync --frozen --extra dev --extra api
@@ -71,7 +85,6 @@ jobs:
       - name: Pytest + coverage
         run: uv run pytest -q -m "not slow"
 
-      # Own the cache write hygiene: prune once so parallel jobs do not race.
       - name: Prune uv cache for CI
         if: always()
         run: uv cache prune --ci
@@ -85,11 +98,12 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          python-version: "3.14"
+          python-version: ${{ env.UV_PYTHON }}
           cache-dependency-glob: |
             uv.lock
-            pyproject.toml
           cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
+          restore-cache: true
+          save-cache: false
 
       - name: Sync project (frozen lock)
         run: uv sync --frozen --extra dev --extra api
@@ -98,7 +112,6 @@ jobs:
         run: uv run pip-audit
 
   slow:
-    # Optional @pytest.mark.slow suite. Exit code 5 (nothing collected) = ok.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -108,11 +121,12 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          python-version: "3.14"
+          python-version: ${{ env.UV_PYTHON }}
           cache-dependency-glob: |
             uv.lock
-            pyproject.toml
           cache-suffix: ${{ env.UV_CACHE_SUFFIX }}
+          restore-cache: true
+          save-cache: false
 
       - name: Sync project (frozen lock)
         run: uv sync --frozen --extra dev --extra api
