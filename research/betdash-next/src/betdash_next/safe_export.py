@@ -21,6 +21,15 @@ def main(argv: list[str] | None = None) -> int:
     snapshot_manifest = verify_snapshot_manifest(args.db, args.snapshot_manifest)
     export_manifest = export_sqlite(args.db, args.output, args.manifest, args.source)
     export_manifest["snapshot_manifest_sha256"] = snapshot_manifest["snapshot_sha256"]
+    export_manifest_path = (
+        __import__("pathlib").Path(args.manifest).expanduser().resolve()
+        if args.manifest
+        else __import__("pathlib").Path(args.output).expanduser().resolve().with_suffix(".manifest.json")
+    )
+    export_manifest_path.write_text(
+        json.dumps(export_manifest, indent=2, ensure_ascii=False) + "\\n",
+        encoding="utf-8",
+    )
     print(json.dumps(export_manifest, indent=2, ensure_ascii=False))
     return 0
 
