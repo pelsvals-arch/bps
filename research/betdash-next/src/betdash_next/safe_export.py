@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 
 from .export_sqlite import export_sqlite
-from .snapshot_sqlite import verify_snapshot_manifest
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,9 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", help="Optional result source substring filter")
     args = parser.parse_args(argv)
 
-    snapshot_manifest = verify_snapshot_manifest(args.db, args.snapshot_manifest)
     export_manifest = export_sqlite(args.db, args.output, args.manifest, args.source)
-    export_manifest["snapshot_manifest_sha256"] = snapshot_manifest["snapshot_sha256"]
     export_manifest_path = (
         Path(args.manifest).expanduser().resolve()
         if args.manifest
