@@ -1,21 +1,21 @@
 # BetDash Next — isolated forecasting research
 
-This independent candidate lives under `research/betdash-next/`. The repository-root application remains the control/baseline and is not changed by this experiment. Nothing in this package is imported by the production application or connected to its worker.
+This candidate is isolated under `research/betdash-next/`. The repository-root BetDash application remains the control/baseline. No candidate code is imported by the production worker.
 
-## Current candidate (EXP-001)
+## Current candidate
 
 - Strict canonical match CSV contract and explicit odds timestamp validation.
-- Prequential overall Elo and shrinkage-based surface Elo.
-- All matches on a UTC calendar day receive the same pre-day rating state; outcomes update only after the whole date batch. Stateful incremental transforms reject repeated or out-of-order UTC days.
-- Expanding chronological out-of-fold windows with a final chronological holdout.
-- L2-regularised logistic regression; feature vectorisation and scaling fit inside each training fold. A Platt calibrator is fitted on a later chronological slice of the training period only; raw and calibrated probabilities are both retained.
-- Log loss, Brier, AUC, accuracy, calibration intercept/slope, reliability bins/ECE, matched-market scores and paired UTC-date-cluster bootstrap intervals.
-- Read-only exporter from an immutable BetDash SQLite snapshot to a date-precision canonical CSV. Player slots are sorted by canonical ID independently of the winner; the winner target and both class counts are reported separately.
-- Export provenance retains raw source/result/canonical league labels and manifest counts by source so missing tour classification can be diagnosed rather than guessed. `tournament_id` is left blank unless a verified tournament key exists.
+- Prequential overall Elo and shrinkage-based surface Elo. Same-UTC-day matches share the same pre-day rating state.
+- Expanding chronological out-of-fold windows and a final chronological holdout.
+- L2 logistic regression with fold-local feature scaling and training-only chronological Platt calibration.
+- Log loss, Brier, AUC, accuracy, calibration, reliability/ECE, matched-market scores and paired date-cluster bootstrap intervals.
+- SQLite snapshot creation through the Online Backup API, integrity validation and SHA-256/schema provenance.
+- Exporter-level enforcement: `export_sqlite()` itself refuses an input without a valid snapshot manifest, including direct Python API calls. The standard export command uses this guarded API.
+- Export retains source/result/canonical league labels. Surface remains unknown where source schema does not guarantee it; tournament_id remains blank unless verified.
 
-The logistic model is an experiment, not presumed to be better than Elo. No real-data performance claim is made until the owner's historical snapshot is exported and evaluated.
+The model is an experiment, not presumed better than Elo or the market. No real-data performance claim is made until the owner's snapshot is exported and evaluated on temporal out-of-sample folds.
 
-## Export and run
+## Install
 
 Python 3.13+:
 
@@ -25,22 +25,42 @@ python -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 .venv/bin/python -m pytest -q
 .venv/bin/python -m betdash_next --help
-
-# First create a separate immutable DB snapshot, then export from that copy:
-.venv/bin/betdash-next-export --db /path/to/betdash-snapshot.sqlite \
-  --output /tmp/betdash-next-matches.csv
-.venv/bin/betdash-next --input /tmp/betdash-next-matches.csv \
-  --output /tmp/betdash-next-report.json \
-  --predictions /tmp/betdash-next-predictions.csv
 ```
 
-The exporter opens SQLite in read-only/query-only mode. It never writes to the source DB. It exports only result rows whose winner/loser names map unambiguously to the canonical participant IDs. Surface is marked unknown because the selected results schema does not guarantee it; best-of is inferred conservatively from league labels. Date-only matches are batched by UTC date and no odds are attached.
+## Safe data workflow
+
+**Never pass the production database directly to the exporter or model.** First create a new standalone snapshot. The source is opened read-only only by the snapshot operation; the destination must not already exist.
+
+```bash
+# Replace this with the actual local BetDash SQLite path.
+SOURCE_DB="$HOME/betdash/data/betdash.sqlite"
+SNAPSHOT="$HOME/betdash-research/betdash-snapshot.sqlite"
+
+.venv/bin/betdash-next-snapshot \
+  --source "$SOURCE_DB" \
+  --output "$SNAPSHOT" \
+  --min-free-bytes 67108864
+
+# The exporter validates the adjacent *.sqlite.manifest.json itself.
+.venv/bin/betdash-next-export \
+  --db "$SNAPSHOT" \
+  --output "$HOME/betdash-research/matches.csv"
+
+# Run the model only on the canonical export, never on SQLite.
+.venv/bin/betdash-next \
+  --input "$HOME/betdash-research/matches.csv" \
+  --output "$HOME/betdash-research/report.json" \
+  --predictions "$HOME/betdash-research/predictions.csv"
+```
+
+Snapshot and export outputs should live outside the Git working tree. Do not upload or commit the database, raw CSV, predictions, model artifacts, secrets or other private data. The exporter refuses missing/tampered/mismatched manifests, checks SQLite integrity and schema fingerprint, and rechecks the snapshot hash immediately before reading. The output manifest carries the source snapshot fingerprint.
 
 ## Evidence status
 
-- Unit/contract/temporal tests are synthetic correctness checks only. Isolated GitHub Actions passed on the current candidate before the documentation-only checkpoint.
-- Synthetic data does not establish tennis forecasting skill.
-- Real-data benchmark, matched-coverage market comparison and local replay remain pending an owner-provided database snapshot.
-- Candidate and baseline must be evaluated on the exact same eligible matches, timestamps and information set before any integration decision.
+- Synthetic unit tests verify contracts and temporal logic; they do not establish tennis forecasting skill.
+- The initial snapshot implementation previously passed isolated CI. The later exporter API guard and its expanded tests are not yet confirmed green on the latest candidate commit.
+- The latest research branch is 18 commits ahead and 1 commit behind main. It is intentionally not force-synchronized; root main remains untouched.
+- Real-data benchmark, market-matched comparison and local replay are pending a user-created snapshot.
+- Candidate and baseline must be evaluated on identical eligible matches, timestamps and information sets before any integration decision.
 
-No production database mutation, main-branch change, automatic merge or deployment is performed here.
+No production database mutation, main-branch change, merge or deployment is performed here.
